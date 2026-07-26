@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,14 +15,46 @@ const initialMigrationVersion = "001_initial"
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
-// Migrate applies the versioned control-plane schema. The statements are
-// deliberately executed individually so the same migration works with local
-// SQLite and Turso's remote database/sql connector.
+// Migrate applies the versioned control-plane schema. Each attempt obtains an
+// immediate SQLite write lock before it creates or reads the migration ledger,
+// so concurrent control-plane instances cannot observe an unrecorded schema.
 func Migrate(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
-		return fmt.Errorf("enable foreign keys: %w", err)
+	for attempt := 0; attempt < 5; attempt++ {
+		err := migrateOnce(ctx, db)
+		if err == nil {
+			return nil
+		}
+		if !isBusy(err) || attempt == 4 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 10 * time.Millisecond):
+		}
 	}
-	if _, err := db.ExecContext(ctx, `
+	return nil
+}
+
+func migrateOnce(ctx context.Context, db *sql.DB) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open migration connection: %w", err)
+	}
+	defer conn.Close()
+	if err := enableForeignKeys(ctx, conn); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("begin migration write lock: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
 			applied_at INTEGER NOT NULL
@@ -31,32 +64,50 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	}
 
 	var exists int
-	err := db.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, initialMigrationVersion).Scan(&exists)
-	if err == nil {
-		return nil
-	}
-	if err != sql.ErrNoRows {
+	err = conn.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, initialMigrationVersion).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		for _, statement := range strings.Split(initialMigration, ";") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply %s: %w", initialMigrationVersion, err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, initialMigrationVersion, time.Now().UTC().UnixNano()); err != nil {
+			return fmt.Errorf("record %s: %w", initialMigrationVersion, err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("read migration ledger: %w", err)
 	}
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin migration: %w", err)
-	}
-	defer tx.Rollback()
-	for _, statement := range strings.Split(initialMigration, ";") {
-		if strings.TrimSpace(statement) == "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("apply %s: %w", initialMigrationVersion, err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, initialMigrationVersion, time.Now().UTC().UnixNano()); err != nil {
-		return fmt.Errorf("record %s: %w", initialMigrationVersion, err)
-	}
-	if err := tx.Commit(); err != nil {
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return fmt.Errorf("commit %s: %w", initialMigrationVersion, err)
 	}
+	committed = true
 	return nil
+}
+
+func enableForeignKeys(ctx context.Context, conn interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) error {
+	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 5000`); err != nil {
+		return fmt.Errorf("set busy timeout: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+		return fmt.Errorf("enable foreign keys: %w", err)
+	}
+	var enabled int
+	if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&enabled); err != nil {
+		return fmt.Errorf("verify foreign keys: %w", err)
+	}
+	if enabled != 1 {
+		return fmt.Errorf("foreign keys are disabled")
+	}
+	return nil
+}
+
+func isBusy(err error) bool {
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "sqlite_busy") || strings.Contains(message, "database is locked")
 }

@@ -2,11 +2,16 @@ package libsql
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailsendbox/internal/store"
+	client "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
 )
 
@@ -30,12 +35,231 @@ func TestDatabaseRejectsMoreThanTwoExtensions(t *testing.T) {
 	}
 }
 
+func TestDatabaseRejectsBatchExpiryPastThirtySevenDays(t *testing.T) {
+	db := openTestStore(t)
+	if err := insertBatchWithLifetime(db, 37*24*time.Hour+time.Nanosecond); err == nil {
+		t.Fatal("expected 37-day lifetime constraint")
+	}
+}
+
+func TestDatabaseRejectsDuplicateNodeID(t *testing.T) {
+	db := openTestStore(t)
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	if err := db.exec(context.Background(), `
+		INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.exec(context.Background(), `
+		INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, "node-01", "other.smtp.mail.test", "other.imap.mail.test", 100, true, createdAt); err == nil {
+		t.Fatal("expected duplicate node ID violation")
+	}
+}
+
+func TestDatabaseRejectsDuplicateMailboxAddress(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchTrial)
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	if err := db.exec(context.Background(), `
+		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "mailbox-1", "batch-1", "node-01", "uuid-1", "uuid@mail.test", "hash", createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.exec(context.Background(), `
+		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "mailbox-2", "batch-1", "node-01", "uuid-2", "UUID@mail.test", "hash", createdAt); err == nil {
+		t.Fatal("expected duplicate mailbox address violation")
+	}
+}
+
+func TestWithTxRollsBackBatchInsertion(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	rollback := errors.New("rollback")
+	err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		if err := tx.InsertBatch(context.Background(), domain.Batch{
+			ID: "batch-1", UserID: user.ID, NodeID: "node-01", Kind: domain.BatchTrial,
+			CreatedAt: createdAt, ExpiresAt: createdAt.Add(24 * time.Hour),
+		}); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("WithTx error = %v, want rollback sentinel", err)
+	}
+	var count int
+	if err := db.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM batches WHERE user_id = ?`, user.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("rolled back batch count = %d, want 0", count)
+	}
+}
+
+// This fails if GetUserForUpdate regresses to a read-only SELECT: a second
+// transaction would enter before the first transaction releases the user lock.
+func TestGetUserForUpdateSerializesConcurrentTransactions(t *testing.T) {
+	db := openTestStore(t)
+	db.db.SetMaxOpenConns(2)
+	insertUser(t, db, domain.RoleUser)
+
+	firstLocked := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- db.WithTx(context.Background(), func(tx store.Tx) error {
+			if _, err := tx.GetUserForUpdate(context.Background(), "user-1"); err != nil {
+				return err
+			}
+			close(firstLocked)
+			<-releaseFirst
+			return nil
+		})
+	}()
+	<-firstLocked
+
+	secondLocked := make(chan struct{})
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- db.WithTx(context.Background(), func(tx store.Tx) error {
+			if _, err := tx.GetUserForUpdate(context.Background(), "user-1"); err != nil {
+				return err
+			}
+			close(secondLocked)
+			return nil
+		})
+	}()
+
+	select {
+	case <-secondLocked:
+		t.Fatal("second transaction acquired user before first transaction committed")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
+	path := "file:" + filepath.Join(t.TempDir(), "concurrent-migrate.db")
+	first := openRawTestDatabase(t, path)
+	second := openRawTestDatabase(t, path)
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var workers sync.WaitGroup
+	for _, database := range []*sql.DB{first, second} {
+		workers.Add(1)
+		go func(database *sql.DB) {
+			defer workers.Done()
+			<-start
+			errs <- Migrate(context.Background(), database)
+		}(database)
+	}
+	close(start)
+	workers.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Migrate error: %v", err)
+		}
+	}
+	var versions int
+	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, initialMigrationVersion).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions != 1 {
+		t.Fatalf("migration ledger rows = %d, want 1", versions)
+	}
+}
+
+// This checks observable cascade behavior after each statement is forced onto
+// a newly opened connection. A connection-local foreign_keys PRAGMA is not
+// enough to make this pass.
+func TestStoreEnforcesForeignKeysAfterConnectionReplacement(t *testing.T) {
+	db := openTestStore(t)
+	db.db.SetMaxIdleConns(0)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchTrial)
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	if err := db.exec(context.Background(), `
+		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, "mailbox-1", "batch-1", "node-01", "uuid-1", "uuid-1@mail.test", "hash", createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.exec(context.Background(), `DELETE FROM batches WHERE id = ?`, "batch-1"); err != nil {
+		t.Fatal(err)
+	}
+	var mailboxes int
+	if err := db.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mailboxes WHERE batch_id = ?`, "batch-1").Scan(&mailboxes); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxes != 0 {
+		t.Fatalf("mailboxes left after batch delete = %d, want 0", mailboxes)
+	}
+}
+
+func TestConsumeActivationCodeReturnsRedeemedState(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	codeHash := []byte("hashed-code")
+	if err := db.exec(context.Background(), `
+		INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, "code-1", codeHash, domain.ActivationCodeFormal, false, now); err != nil {
+		t.Fatal(err)
+	}
+	var consumed domain.ActivationCode
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		var err error
+		consumed, err = tx.ConsumeActivationCode(context.Background(), codeHash, "user-1", now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if consumed.RedeemedByUserID == nil || *consumed.RedeemedByUserID != "user-1" {
+		t.Fatalf("RedeemedByUserID = %v, want user-1", consumed.RedeemedByUserID)
+	}
+	if consumed.RedeemedAt == nil || !consumed.RedeemedAt.Equal(now) || consumed.RedeemedAt.Location() != time.UTC {
+		t.Fatalf("RedeemedAt = %v, want UTC %v", consumed.RedeemedAt, now)
+	}
+}
+
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "control-plane.db"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
+func openRawTestDatabase(t *testing.T, databaseURL string) *sql.DB {
+	t.Helper()
+	connector, err := client.NewConnector(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sql.OpenDB(connector)
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			t.Error(err)
@@ -93,6 +317,16 @@ func insertBatchWithExtensionCount(db *Store, extensions int) error {
 		return err
 	}
 	return insertBatch(db, "batch-1", "user-1", domain.BatchFormal, extensions)
+}
+
+func insertBatchWithLifetime(db *Store, lifetime time.Duration) error {
+	if err := insertBatchWithExtensionCount(db, 0); err != nil {
+		return err
+	}
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	return db.exec(context.Background(), `
+		UPDATE batches SET expires_at = ? WHERE id = ?
+	`, createdAt.Add(lifetime), "batch-1")
 }
 
 func insertBatch(db *Store, id, userID string, kind domain.BatchKind, extensions int) error {

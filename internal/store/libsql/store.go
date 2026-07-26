@@ -4,8 +4,10 @@ package libsql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/limao/mailsendbox/internal/domain"
@@ -32,10 +34,7 @@ func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create libsql connector: %w", err)
 	}
-	db := sql.OpenDB(connector)
-	// A single connection keeps PRAGMA foreign_keys effective for local SQLite
-	// and avoids an in-process test database splitting state across connections.
-	db.SetMaxOpenConns(1)
+	db := sql.OpenDB(foreignKeyConnector{Connector: connector})
 	if err := Migrate(ctx, db); err != nil {
 		db.Close()
 		return nil, err
@@ -78,7 +77,18 @@ var _ store.Tx = transaction{}
 func (t transaction) GetUserForUpdate(ctx context.Context, id string) (domain.User, error) {
 	var user domain.User
 	var createdAt int64
-	err := t.tx.QueryRowContext(ctx, `
+	result, err := t.tx.ExecContext(ctx, `UPDATE users SET id = id WHERE id = ?`, id)
+	if err != nil {
+		return domain.User{}, fmt.Errorf("lock user: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return domain.User{}, fmt.Errorf("read user lock result: %w", err)
+	}
+	if changed == 0 {
+		return domain.User{}, store.ErrNotFound
+	}
+	err = t.tx.QueryRowContext(ctx, `
 		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
 		FROM users WHERE id = ?
 	`, id).Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Role, &user.HomeNodeID, &createdAt)
@@ -165,16 +175,15 @@ func (t transaction) DeleteBatchData(ctx context.Context, batchID string) error 
 func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte, userID string, now time.Time) (domain.ActivationCode, error) {
 	var code domain.ActivationCode
 	var createdAt int64
-	var expiresAt, redeemedAt sql.NullInt64
-	var redeemedByUserID sql.NullString
+	var expiresAt sql.NullInt64
 	err := t.tx.QueryRowContext(ctx, `
-		SELECT id, code_hash, kind, disabled, created_at, expires_at, redeemed_by_user_id, redeemed_at
+		SELECT id, code_hash, kind, disabled, created_at, expires_at
 		FROM activation_codes
 		WHERE code_hash = ? AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
 	`, codeHash, unixNano(now)).Scan(
 		&code.ID, &code.CodeHash, &code.Kind, &code.Disabled, &createdAt,
-		&expiresAt, &redeemedByUserID, &redeemedAt,
+		&expiresAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ActivationCode{}, store.ErrNotFound
@@ -200,19 +209,76 @@ func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte,
 		return domain.ActivationCode{}, store.ErrNotFound
 	}
 	code.CreatedAt = fromUnixNano(createdAt)
+	redeemedBy := userID
+	code.RedeemedByUserID = &redeemedBy
+	redeemedAtValue := fromUnixNano(unixNano(now))
+	code.RedeemedAt = &redeemedAtValue
 	if expiresAt.Valid {
 		value := fromUnixNano(expiresAt.Int64)
 		code.ExpiresAt = &value
 	}
-	if redeemedByUserID.Valid {
-		value := redeemedByUserID.String
-		code.RedeemedByUserID = &value
-	}
-	if redeemedAt.Valid {
-		value := fromUnixNano(redeemedAt.Int64)
-		code.RedeemedAt = &value
-	}
 	return code, nil
+}
+
+// foreignKeyConnector initializes every newly opened physical connection.
+// Turso's driver exposes a database/sql driver.Connector, so this wrapper is
+// the connection hook that makes the SQLite PRAGMA connection-scoped rather
+// than relying on one pooled connection remaining alive.
+type foreignKeyConnector struct {
+	driver.Connector
+}
+
+func (c foreignKeyConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := initializeConnection(ctx, conn); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func initializeConnection(ctx context.Context, conn driver.Conn) error {
+	if err := executeDriverStatement(ctx, conn, `PRAGMA busy_timeout = 5000`); err != nil {
+		return fmt.Errorf("set busy timeout: %w", err)
+	}
+	if err := executeDriverStatement(ctx, conn, `PRAGMA foreign_keys = ON`); err != nil {
+		return fmt.Errorf("enable foreign keys: %w", err)
+	}
+	query, ok := conn.(driver.QueryerContext)
+	if !ok {
+		return fmt.Errorf("driver does not support foreign key verification")
+	}
+	rows, err := query.QueryContext(ctx, `PRAGMA foreign_keys`, nil)
+	if err != nil {
+		return fmt.Errorf("verify foreign keys: %w", err)
+	}
+	defer rows.Close()
+	values := make([]driver.Value, 1)
+	if err := rows.Next(values); err != nil {
+		return fmt.Errorf("read foreign key state: %w", err)
+	}
+	enabled, err := strconv.ParseInt(fmt.Sprint(values[0]), 10, 64)
+	if err != nil || enabled != 1 {
+		return fmt.Errorf("foreign keys are disabled")
+	}
+	return nil
+}
+
+func executeDriverStatement(ctx context.Context, conn driver.Conn, statement string) error {
+	if executor, ok := conn.(driver.ExecerContext); ok {
+		_, err := executor.ExecContext(ctx, statement, nil)
+		return err
+	}
+	statementHandle, err := conn.Prepare(statement)
+	if err != nil {
+		return err
+	}
+	defer statementHandle.Close()
+	_, err = statementHandle.Exec(nil)
+	return err
 }
 
 func databaseArgs(args []any) []any {
