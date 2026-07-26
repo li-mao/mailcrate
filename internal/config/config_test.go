@@ -43,6 +43,69 @@ func TestLoadRejectsPublicOriginWithPath(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsUnknownAppEnv(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		appEnv string
+	}{
+		{name: "empty", appEnv: ""},
+		{name: "unknown", appEnv: "staging"},
+		{name: "wrong case", appEnv: "Production"},
+		{name: "trailing space", appEnv: "production "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("APP_ENV", test.appEnv)
+
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "APP_ENV") {
+				t.Fatalf("expected APP_ENV error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidMailDomain(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("MAIL_DOMAIN", "mail_domain")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "MAIL_DOMAIN") {
+		t.Fatalf("expected MAIL_DOMAIN error, got %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidServiceURLs(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "Turso", key: "TURSO_URL", value: "postgres://database.example.com"},
+		{name: "Redis", key: "REDIS_URL", value: "https://cache.example.com"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv(test.key, test.value)
+
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), test.key) {
+				t.Fatalf("expected %s error, got %v", test.key, err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsDuplicateNormalizedBootstrapUsernames(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("BOOTSTRAP_USER_1_USERNAME", " Admin ")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "BOOTSTRAP") {
+		t.Fatalf("expected bootstrap username error, got %v", err)
+	}
+}
+
 func TestLoadReadsProductionConfiguration(t *testing.T) {
 	setValidEnv(t)
 
@@ -51,20 +114,53 @@ func TestLoadReadsProductionConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.AppEnv != "production" || got.HTTPAddr != ":8080" || got.PublicOrigin != "https://control.mail.example.com" {
-		t.Fatalf("unexpected server configuration: %#v", got)
+	if got.AppEnv != "production" {
+		t.Errorf("AppEnv = %q, want production", got.AppEnv)
 	}
-	if got.MailDomain != "mail.example.com" || got.NodeID != "node-01" || got.SMTPHostname != "smtp.mail.example.com" || got.IMAPHostname != "imap.mail.example.com" {
-		t.Fatalf("unexpected mail configuration: %#v", got)
+	if got.HTTPAddr != ":8080" {
+		t.Errorf("HTTPAddr = %q, want :8080", got.HTTPAddr)
 	}
-	if got.TursoURL != "libsql://example.turso.io" || got.TursoAuthToken != "turso-token" || got.RedisURL != "rediss://example.upstash.io:6379" || got.SessionSecret != "session-secret" {
-		t.Fatalf("unexpected dependency configuration: %#v", got)
+	if got.PublicOrigin != "https://control.mail.example.com" {
+		t.Errorf("PublicOrigin = %q, want https://control.mail.example.com", got.PublicOrigin)
 	}
-	if got.BootstrapAdmin.Username != "admin" || got.BootstrapAdmin.Password != "admin-password" {
-		t.Fatalf("unexpected bootstrap admin: %#v", got.BootstrapAdmin)
+	if got.MailDomain != "mail.example.com" {
+		t.Errorf("MailDomain = %q, want mail.example.com", got.MailDomain)
 	}
-	if len(got.BootstrapUsers) != 3 || got.BootstrapUsers[0].Username != "user-1" || got.BootstrapUsers[2].Password != "user-3-password" {
-		t.Fatalf("unexpected bootstrap users: %#v", got.BootstrapUsers)
+	if got.NodeID != "node-01" {
+		t.Errorf("NodeID = %q, want node-01", got.NodeID)
+	}
+	if got.SMTPHostname != "smtp.mail.example.com" {
+		t.Errorf("SMTPHostname = %q, want smtp.mail.example.com", got.SMTPHostname)
+	}
+	if got.IMAPHostname != "imap.mail.example.com" {
+		t.Errorf("IMAPHostname = %q, want imap.mail.example.com", got.IMAPHostname)
+	}
+	if got.TursoURL != "libsql://example.turso.io" {
+		t.Errorf("TursoURL = %q, want libsql://example.turso.io", got.TursoURL)
+	}
+	if got.TursoAuthToken != "turso-token" {
+		t.Error("TursoAuthToken was not loaded")
+	}
+	if got.RedisURL != "rediss://example.upstash.io:6379" {
+		t.Errorf("RedisURL = %q, want rediss://example.upstash.io:6379", got.RedisURL)
+	}
+	if got.SessionSecret != "session-secret" {
+		t.Error("SessionSecret was not loaded")
+	}
+	if got.BootstrapAdmin.Username != "admin" {
+		t.Errorf("BootstrapAdmin.Username = %q, want admin", got.BootstrapAdmin.Username)
+	}
+	if got.BootstrapAdmin.Password != "admin-password" {
+		t.Error("BootstrapAdmin.Password was not loaded")
+	}
+	if len(got.BootstrapUsers) != 3 {
+		t.Fatalf("BootstrapUsers length = %d, want 3", len(got.BootstrapUsers))
+	}
+	if got.BootstrapUsers[0].Username != "user-1" {
+		t.Errorf("BootstrapUsers[0].Username = %q, want user-1", got.BootstrapUsers[0].Username)
+	}
+	if got.BootstrapUsers[2].Password != "user-3-password" {
+		t.Error("BootstrapUsers[2].Password was not loaded")
 	}
 }
 
