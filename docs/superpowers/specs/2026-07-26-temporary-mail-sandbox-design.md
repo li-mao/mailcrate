@@ -1,357 +1,357 @@
-# Temporary Mail Sandbox Design
+# 临时邮件沙箱设计规格
 
-## 1. Purpose
+## 1. 项目目标
 
-Build a lightweight, public-facing temporary email sandbox for software testing. Users obtain short-lived mailbox batches and use Thunderbird over SMTP and IMAP. The web application manages accounts and lifecycle only; it never displays email content.
+建设一个面向软件测试场景的轻量级公网临时邮件沙箱。用户领取短期邮箱批次，通过 Thunderbird 使用 SMTP 和 IMAP 收发邮件。网页只负责账号与生命周期管理，绝不展示邮件内容。
 
-The service is intentionally not a general-purpose email provider. Mail can only be exchanged between mailboxes in the same batch. It does not receive mail from the Internet, deliver mail to external domains, support attachments, or retain expired mail.
+本服务不是通用邮件服务商。邮件只能在同一批次的邮箱之间传递；不接收互联网邮件、不向外部域名投递、不支持附件，也不保留过期邮件。
 
-The initial capacity target is one server with 1 CPU core and 1 GB RAM, serving about 100 active users and roughly 500 formal mailboxes. The design permits simple horizontal expansion without requiring a distributed mail platform.
+首版容量目标是在 1 核 CPU、1 GB 内存的服务器上，承载约 100 个活跃用户和约 500 个正式邮箱。架构应允许以后简单地横向增加节点，但不建设复杂的分布式邮件平台。
 
-## 2. Product boundaries
+## 2. 产品边界
 
-### Included
+### 2.1 首版包含
 
-- Vue 3 web console.
-- Go HTTP API, authenticated SMTP Submission service, restricted IMAP service, and lifecycle cleanup worker.
-- Turso/libSQL for durable data.
-- Upstash Redis for sessions, authentication throttles, quotas, and short-lived coordination.
-- One administrator account and three ordinary test accounts at launch.
-- Trial and formal mailbox batches.
-- One-time formal activation codes.
-- Future 15-day extension codes, limited to two extensions per formal batch.
-- `INBOX`, `Sent`, and `Trash` in Thunderbird.
-- Plain text, HTML, and `multipart/alternative` messages.
-- Fixed user-to-node ownership for future horizontal expansion.
+- Vue 3 管理前端。
+- Go HTTP API、需认证的 SMTP Submission 服务、受限 IMAP 服务和生命周期清理任务。
+- Turso/libSQL 持久化数据。
+- Upstash Redis 保存会话、认证限流、发送额度和短期协调状态。
+- 上线时预置 1 个管理员账号和 3 个普通测试账号。
+- 试用版与正式版邮箱批次。
+- 一次性正式版开通码。
+- 为后续每次延长 15 天的延期码预留数据模型；每个正式批次最多延期两次。
+- Thunderbird 中的 `INBOX`、`Sent`、`Trash`。
+- 纯文本、HTML 和 `multipart/alternative` 邮件。
+- 为未来水平扩展预留固定的用户节点归属。
 
-### Explicitly excluded
+### 2.2 明确不包含
 
-- Direct user registration.
-- Receiving Internet mail, sending Internet mail, MX handling, or listening on public SMTP port 25.
-- Webmail or any web API that returns message subjects or bodies.
-- Attachments, inline images, binary MIME parts, drafts, custom folders, aliases, custom domains, server-side full-text search, spam filtering, or mail recovery.
-- Automatic user migration, distributed consensus, cross-node mail proxying, or a general-purpose mail-server control plane.
-- Extensions beyond 37 days.
+- 用户直接注册。
+- 接收互联网邮件、发送互联网邮件、处理 MX，或监听公网 SMTP 25 端口。
+- 网页邮箱，或任何返回邮件主题、正文的 Web API。
+- 附件、内嵌图片、二进制 MIME、草稿、自定义文件夹、别名、自定义域名、服务端全文搜索、垃圾邮件过滤和邮件恢复。
+- 自动迁移用户、分布式共识、跨节点邮件代理，以及通用邮件服务器控制平台。
+- 超过 37 天的延期能力。
 
-Future GitHub login may bind a GitHub identity to an existing application user. It does not change the mailbox, batch, or node-ownership model.
+未来可增加 GitHub 登录，将 GitHub 身份绑定到现有应用用户，不改变邮箱、批次或节点归属模型。
 
-## 3. Architecture
+## 3. 总体架构
 
-The recommended implementation is a single Go application plus a Vue 3 static frontend.
+采用一个 Go 应用加一个 Vue 3 静态前端。
 
-The Go application exposes four bounded components:
+Go 应用包含四个边界清晰的组件：
 
-1. **HTTP API** — authenticates web users, manages mailbox batches and redemption codes, returns Thunderbird configuration, and exposes administrator operations.
-2. **SMTP Submission** — accepts authenticated mail only, validates all sandbox rules, applies quotas, and stores successful deliveries.
-3. **Restricted IMAP** — provides the minimum Thunderbird-compatible behavior for `INBOX`, `Sent`, and `Trash`.
-4. **Lifecycle worker** — expires batches and deletes their mail, accounts, and related state using idempotent jobs.
+1. **HTTP API**：处理网页登录、邮箱批次、兑换码、Thunderbird 配置和管理员操作。
+2. **SMTP Submission**：只接收认证邮件，校验全部沙箱规则，执行额度限制并保存成功投递。
+3. **受限 IMAP**：提供 Thunderbird 所需的 `INBOX`、`Sent`、`Trash` 基础操作。
+4. **生命周期任务**：使用幂等任务使批次过期，并删除邮箱、邮件和相关状态。
 
-The components share domain services for authentication, batch policy, quota policy, node ownership, and storage. Protocol adapters must not duplicate these rules.
+四个组件共用身份认证、批次策略、额度策略、节点归属和存储等领域服务。协议层不得各自复制业务规则。
 
-Turso stores durable records: users, external identities, nodes, batches, mailboxes, password hashes, redemption codes, messages, folders, flags, expiry jobs, and audit events. Upstash stores web sessions, authentication-failure counters, SMTP quota counters, and short-lived coordination keys.
+Turso 保存用户、外部身份、节点、批次、邮箱、密码哈希、兑换码、邮件、文件夹、邮件标记、到期任务和审计事件。Upstash 保存 Web 会话、认证失败计数、SMTP 额度计数和短期协调键。
 
-The initial deployment has one node named `node-01`. All ordinary users have `home_node=node-01`.
+首版只有一个 `node-01` 节点，所有普通用户的 `home_node` 都是 `node-01`。
 
-## 4. User roles and authentication
+## 4. 用户角色与认证
 
-### Initial users
+### 4.1 初始用户
 
-- One administrator account, which cannot create or use mailbox batches.
-- Three ordinary test accounts, which receive mailbox batches.
-- Direct registration is disabled.
+- 1 个管理员账号，不能创建或使用邮箱批次。
+- 3 个普通测试账号，可以获得邮箱批次。
+- 不开放直接注册。
 
-Bootstrap credentials are supplied through server-side secrets or a one-time initialization command. On first initialization, the service writes only Argon2id password hashes to Turso. Bootstrap plaintext passwords must not be logged.
+初始凭据通过服务端 Secret 或一次性初始化命令提供。首次初始化只向 Turso 写入 Argon2id 密码哈希，明文初始密码不得写入日志。
 
-Web authentication uses server-side sessions stored in Upstash. Session cookies are `HttpOnly`, `Secure`, and `SameSite`. State-changing requests require CSRF protection. CORS is restricted to the configured web origin.
+网页登录使用保存在 Upstash 中的服务端 Session。Cookie 必须启用 `HttpOnly`、`Secure` 和 `SameSite`。所有修改状态的请求必须校验 CSRF，CORS 仅允许配置的前端来源。
 
-SMTP and IMAP use individual mailbox addresses and mailbox passwords. Web credentials never authenticate mail protocols. A generated mailbox password is shown once. The old password cannot be retrieved; a user may reset an individual mailbox password without changing the address, stored mail, batch type, or expiry.
+SMTP 和 IMAP 使用各自的邮箱地址与邮箱密码。Web 登录密码不能用于邮件协议。邮箱随机密码只展示一次，旧密码不可找回；用户可重置单个邮箱密码，重置不会改变邮箱地址、已有邮件、批次类型或到期时间。
 
-Administrator authorization is separate from ordinary-user authorization. Production administration should require TOTP as a second factor. Sensitive administrator actions generate audit events.
+管理员授权与普通用户授权分离。生产环境管理员应强制启用 TOTP 二次验证，敏感管理员操作必须记录审计事件。
 
-## 5. Batch lifecycle
+## 5. 批次生命周期
 
-Each ordinary user may have at most one live batch. Batch creation and transitions are serialized per user and protected by database uniqueness constraints.
+每个普通用户同时最多拥有一个有效批次。批次创建与状态切换按用户串行执行，并由数据库唯一约束兜底。
 
-### Trial batch
+### 5.1 试用版批次
 
-- Created lazily when an authenticated ordinary user opens or refreshes the console and has no live batch.
-- Contains exactly two mailboxes.
-- Expires exactly 24 hours after creation.
-- Cannot be extended.
-- Cannot be voluntarily destroyed merely to refresh its quota.
-- Can only be replaced early by successfully redeeming a formal activation code.
+- 普通用户登录后打开或刷新控制台时，如果没有有效批次，系统按需创建。
+- 固定包含 2 个邮箱。
+- 创建 24 小时后到期。
+- 不可延期。
+- 不能为了刷新额度而主动销毁或重新生成。
+- 只有成功兑换正式版开通码时，才可以提前被正式版替换。
 
-When a trial expires, its mailboxes and messages become inaccessible immediately. Cleanup permanently deletes them. The service does not create another trial in the background; the next authenticated console access creates a new one.
+试用批次到期后，邮箱与邮件立即不可访问，清理任务随后永久删除数据。系统不会在后台自动生成下一批试用邮箱；用户下一次通过身份验证并访问控制台时才创建新批次。
 
-### Formal batch
+### 5.2 正式版批次
 
-- Created by atomically redeeming a valid, unused formal activation code.
-- Replaces and permanently destroys the current trial batch.
-- Contains exactly five mailboxes.
-- Initially expires seven days after creation.
-- Cannot be voluntarily destroyed or regenerated.
-- An expired formal batch cannot be restored or extended.
+- 通过原子操作兑换有效且未使用的正式版开通码后创建。
+- 创建时永久销毁并替换当前试用批次。
+- 固定包含 5 个邮箱。
+- 初始有效期为 7 天。
+- 不可主动销毁或重新生成。
+- 已过期的正式批次不能恢复，也不能再延期。
 
-The first release exposes activation codes only. The data model reserves a 15-day extension-code type for a later release. Each successful extension adds 15 days to the current expiry. A formal batch may use at most two extension codes:
+首版界面只提供正式版开通码。数据模型为以后售价 1 美元、每次增加 15 天的延期码预留能力。每个正式批次最多使用两次延期码：
 
-- Initial term: 7 days.
-- After one extension: 22 days total.
-- After two extensions: 37 days total.
+- 初始：共 7 天。
+- 第一次延期后：共 22 天。
+- 第二次延期后：共 37 天。
 
-The service enforces both `extension_count <= 2` and `expires_at <= created_at + 37 days` in domain logic and database constraints where practical. No administrator operation may bypass the limit.
+领域逻辑必须同时保证 `extension_count <= 2` 和 `expires_at <= created_at + 37天`，并尽可能增加数据库约束。管理员也不能绕过该上限。
 
-After a formal batch expires and is deleted, the user's next authenticated console access creates a new trial batch.
+正式批次到期并被删除后，用户下一次访问控制台时重新获得试用批次。
 
-### Redemption transactions
+### 5.3 兑换事务
 
-Activation and extension codes are random, one-time values stored as secure hashes. Each code records its type, status, creation time, optional expiry, redemption user, and redemption time.
+开通码与延期码使用安全随机值，数据库只保存安全哈希。兑换码记录类型、状态、创建时间、可选到期时间、兑换用户和兑换时间。
 
-Formal activation is one atomic operation: validate and consume the code, invalidate the trial, delete the trial mailboxes and messages, and create the formal batch and its five mailboxes. Either every change commits or none does. Invalid, expired, disabled, or already-used codes leave the current batch unchanged.
+正式版开通必须是一个原子操作：校验并占用兑换码、使试用批次失效、删除试用邮箱和邮件、创建正式批次及 5 个邮箱。所有步骤要么全部提交，要么全部不发生。无效、过期、禁用或已使用的兑换码不得影响当前批次。
 
-## 6. Mailbox identity and node ownership
+## 6. 邮箱身份与节点归属
 
-Mailbox local parts are UUIDs with a database uniqueness constraint. The email domain is configurable. A development address may look like `uuid@mail.test`; a production address may use a real subdomain.
+邮箱本地部分使用 UUID，并增加数据库唯一约束。邮箱域名可配置。开发环境地址可使用 `uuid@mail.test`，生产环境可使用真实子域名。
 
-Email address domain and protocol hostname are separate. A future multi-node deployment can retain one email domain while showing a node-specific Thunderbird hostname:
+邮箱地址域名与协议服务器地址相互独立。未来多节点部署时可以保持统一邮箱域名，同时向用户展示节点专属的 Thunderbird 地址：
 
 ```text
-Email: uuid@mail.example.com
-IMAP: node-01.mail.example.com
-SMTP: node-01.mail.example.com
+邮箱：uuid@mail.example.com
+IMAP：node-01.mail.example.com
+SMTP：node-01.mail.example.com
 ```
 
-Each user has a stable `home_node`; all current and future batches and mailboxes for that user belong to that node. Each protocol request validates node ownership. A node must reject users assigned elsewhere and direct them, through the web console, to the correct hostname.
+每个用户拥有稳定的 `home_node`，该用户现在和以后创建的全部批次、邮箱都属于此节点。每次协议请求都必须校验节点归属。节点收到其他节点用户的认证请求时必须拒绝，正确服务器地址通过 Web 控制台展示。
 
-Expansion uses a fixed-ownership, add-only model:
+扩容采用“固定归属、只增不迁”模型：
 
-- New nodes receive new users.
-- Existing users are not automatically migrated.
-- No cross-node mail proxy is required.
-- An administrator-only offline migration tool may be designed later if operationally necessary.
+- 新节点只接收新分配的用户。
+- 已有用户不自动迁移。
+- 不需要跨节点邮件代理。
+- 如果未来确有需要，可单独设计管理员离线迁移工具。
 
-Initially all nodes may share Turso and Upstash. At larger scale, each node may receive a separate Turso database while a small central directory retains only user-to-node mapping. This later isolation prevents a compromised node credential from reading mail assigned to another node.
+初期所有节点可以共用 Turso 和 Upstash。规模扩大后，每个节点可使用独立 Turso 数据库，中央目录只保存用户到节点的映射。这样即使单个节点凭据泄露，也无法读取其他节点的邮件数据。
 
-## 7. SMTP behavior
+## 7. SMTP 行为
 
-Production exposes authenticated SMTP Submission on port 587 with STARTTLS. It does not expose public port 25, query MX records, accept unauthenticated mail, or connect to external SMTP servers. Development may explicitly enable a non-TLS listener on a non-privileged port such as 1587.
+生产环境在 587 端口提供带 STARTTLS 的认证 SMTP Submission。服务不开放公网 25 端口、不查询 MX、不接收未认证邮件，也不连接外部 SMTP 服务器。开发环境可明确开启 1587 等非特权端口的非 TLS 监听。
 
-A submission succeeds only when all conditions hold:
+只有满足以下全部条件时才允许发送：
 
-1. The mailbox authenticates successfully and its batch is active.
-2. The authenticated mailbox belongs to the current node.
-3. The envelope sender exactly matches the authenticated mailbox.
-4. Every recipient is an active mailbox in the same batch.
-5. The number of recipients does not exceed four.
-6. The complete raw message is at most 16 KiB.
-7. Decoded text bodies total at most 2 KiB.
-8. The MIME structure is allowed and contains no attachment or inline binary content.
-9. Account and batch quotas permit every recipient delivery.
-10. Turso durably commits every delivery.
+1. 邮箱认证成功且批次仍有效。
+2. 已认证邮箱属于当前节点。
+3. 信封发件人必须与已认证邮箱完全一致。
+4. 所有收件人都是同一批次内的有效邮箱。
+5. 收件人数不超过 4 个。
+6. 完整原始邮件不超过 16 KiB。
+7. 解码后的全部文本正文合计不超过 2 KiB。
+8. MIME 结构在白名单内，不包含附件或内嵌二进制内容。
+9. 发件账号和批次均有足够额度完成全部投递。
+10. Turso 成功持久化全部收件副本。
 
-The transaction is all-or-nothing. It never partially delivers to a recipient list. Failed validation, quota checks, or storage operations do not consume quota.
+多收件人投递必须全部成功或全部失败，不能部分投递。校验、额度检查或存储失败时不消耗额度。
 
-One successfully delivered recipient copy consumes one quota unit. A message sent to four eligible recipients consumes four units.
+每成功投递给一个收件人消耗 1 个额度单位。例如一封邮件投递给 4 个合法收件人，将消耗 4 个额度单位。
 
-### Quotas
+### 7.1 发送额度
 
-Trial batch:
+试用版：
 
-- Each sender: at most 5 units per UTC clock-hour bucket (for example, 10:00:00 through 10:59:59 UTC).
-- Entire batch: at most 20 successful units during its lifetime.
+- 每个发件邮箱在每个 UTC 自然小时内最多 5 个单位，例如 UTC 10:00:00 至 10:59:59。
+- 整个批次在生命周期内最多 20 个成功投递单位。
 
-Formal batch:
+正式版：
 
-- Each sender: at most 15 units per UTC clock-hour bucket.
-- Entire batch: at most 100 successful units per UTC day.
+- 每个发件邮箱在每个 UTC 自然小时内最多 15 个单位。
+- 整个批次在每个 UTC 自然日内最多 100 个成功投递单位。
 
-Upstash updates quotas atomically. Quota capacity must be reserved consistently with database delivery so that concurrency cannot exceed a limit. The implementation plan must define rollback or reconciliation for the rare case where quota reservation succeeds and durable delivery fails.
+Upstash 必须原子更新额度。系统需要协调额度预留和数据库投递，保证并发情况下也不会突破上限。实施计划必须明确一种补偿或对账机制，处理额度预留成功但邮件持久化失败的极少数情况。
 
-If Upstash is unavailable, SMTP defaults to rejecting submissions. It never sends without quota enforcement.
+Upstash 不可用时，SMTP 必须默认拒绝发送，绝不能绕过额度继续投递。
 
-## 8. Message format policy
+## 8. 邮件格式规则
 
-Allowed content types are:
+只允许以下内容类型：
 
 - `text/plain`
 - `text/html`
-- `multipart/alternative` containing only allowed text parts
+- 仅包含上述文本部分的 `multipart/alternative`
 
-Common transfer encodings and character sets may be decoded, with UTF-8 used internally where normalization is required. Decoded body sizes are summed across all text parts.
+允许常见的传输编码和字符集；需要规范化时，内部统一使用 UTF-8。正文大小按所有解码后文本部分的总和计算。
 
-Attachments, `multipart/mixed`, inline images, binary MIME parts, nested unsupported multiparts, and malformed structures are rejected. Parsing is whitelist-based and fail-closed. The raw-message limit is enforced while reading SMTP data, before unbounded allocation. Header count, individual line length, command length, connection count, concurrent connections, and idle duration also receive conservative limits.
+附件、`multipart/mixed`、内嵌图片、二进制 MIME、嵌套的不支持 multipart 和畸形 MIME 一律拒绝。解析必须采用白名单并默认拒绝。SMTP 读取数据时就要执行原始邮件大小限制，避免无界内存分配；同时限制邮件头数量、单行长度、协议命令长度、连接数、并发连接数和空闲时间。
 
-HTML is stored and returned only through IMAP. No HTTP endpoint returns it, and the web console never renders it.
+HTML 只保存并通过 IMAP 返回。HTTP API 不得返回 HTML 邮件内容，网页控制台也不得渲染邮件内容。
 
-## 9. IMAP behavior
+## 9. IMAP 行为
 
-Production exposes IMAPS on port 993. Development may explicitly enable a non-TLS listener on a non-privileged port such as 1993.
+生产环境在 993 端口提供 IMAPS。开发环境可明确开启 1993 等非特权端口的非 TLS 监听。
 
-The implementation supports the minimum command and state subset required by the targeted Thunderbird version for:
+只实现目标 Thunderbird 版本完成以下功能所需的最小命令和状态集合：
 
-- Authentication.
-- Listing and selecting `INBOX`, `Sent`, and `Trash`.
-- Fetching messages and flags.
-- Marking messages read or unread.
-- Moving messages between the three folders.
-- Marking and permanently deleting messages.
-- Appending Thunderbird's sent copy to `Sent`.
+- 身份认证。
+- 列出并选择 `INBOX`、`Sent`、`Trash`。
+- 获取邮件及标记。
+- 标记已读或未读。
+- 在三个固定文件夹之间移动邮件。
+- 标记删除和永久删除。
+- 接受 Thunderbird 将已发送副本追加到 `Sent`。
 
-Users cannot create, rename, or delete folders. Drafts and server-side full-text search are not supported. SMTP does not create a second sent copy; Thunderbird is responsible for `APPEND` to `Sent`.
+用户不能创建、重命名或删除文件夹。不支持草稿和服务端全文搜索。SMTP 服务不额外生成已发送副本，由 Thunderbird 使用 IMAP `APPEND` 保存到 `Sent`。
 
-Every command revalidates batch activity at an appropriate boundary. If a batch expires during a connection, the next command is rejected and the connection is closed. An expired batch cannot authenticate.
+每条命令都应在合适边界重新确认批次有效性。如果连接期间批次到期，下一条命令应被拒绝并关闭连接。过期批次不能重新认证。
 
-## 10. Web console and administration
+## 10. Web 控制台与管理端
 
-The ordinary-user console displays:
+普通用户控制台展示：
 
-- Batch type and lifecycle status.
-- Creation and expiry times.
-- Mailbox addresses.
-- One-time generated passwords or password-reset actions.
-- Quota usage and limits.
-- Node-specific Thunderbird server, port, and TLS settings.
-- Formal activation-code entry.
-- Clearly labelled future commercial-email referral links.
+- 批次类型与生命周期状态。
+- 创建时间和到期时间。
+- 邮箱地址。
+- 创建时的一次性密码，或密码重置操作。
+- 额度使用情况与上限。
+- 节点专属 Thunderbird 服务器、端口和 TLS 配置。
+- 正式版开通码输入框。
+- 后续明确标注推广关系的成熟商业邮箱推荐链接。
 
-It does not display message lists, senders, recipients, subjects, bodies, or raw mail.
+控制台不显示邮件列表、发件人、收件人、主题、正文或原始邮件。
 
-The administrator console displays operational metadata only:
+管理员控制台只展示运行元数据：
 
-- Users, status, role, and assigned node.
-- Batch type, timestamps, aggregate quotas, and extension count.
-- Node health.
-- Activation-code generation and disabling.
-- Future extension-code generation and disabling.
-- Security audit events.
+- 用户、状态、角色和所属节点。
+- 批次类型、时间、额度汇总和延期次数。
+- 节点健康状态。
+- 开通码的生成和禁用。
+- 后续延期码的生成和禁用。
+- 安全审计事件。
 
-Administrators cannot read mail content, recover expired mail, edit messages, exceed the extension limit, or impersonate mailbox protocol sessions.
+管理员不能读取邮件内容、恢复过期邮件、编辑邮件、突破延期上限或冒用邮箱协议会话。
 
-Referral features remain separate from email data. The UI identifies affiliate relationships, and the service does not disclose mailbox or message data to commercial providers.
+推广功能与邮件数据完全解耦。界面必须明确说明推广或佣金关系，服务不得向商业邮箱提供商披露邮箱或邮件数据。
 
-## 11. Security model
+## 11. 安全模型
 
-The design minimizes attack surface rather than claiming absolute absence of vulnerabilities.
+本设计通过尽量缩小攻击面降低风险，不宣称公网服务可以绝对不存在漏洞。
 
-Primary controls include:
+核心安全措施包括：
 
-- No Internet mail path and no open relay behavior.
-- TLS for all production web and mail protocols.
-- Exact sender authentication and same-batch recipient authorization.
-- Strict raw-message, decoded-body, recipient, command, connection, concurrency, and timeout limits.
-- Fail-closed MIME parsing.
-- Argon2id password hashing and one-time credential display.
-- IP-level and account-level throttling for Web, SMTP, and IMAP authentication failures.
-- Strict CORS, CSRF protection, CSP, secure cookies, request-body limits, and output encoding.
-- Parameterized database access and centralized authorization checks.
-- Least-privilege Turso and Upstash credentials stored only as deployment secrets.
-- Metadata-only logs that exclude passwords, message subjects, and bodies.
-- Idempotent cleanup scoped by batch, user, and node.
-- UTC timestamps for all policy decisions.
-- Dependency scanning, static analysis, protocol fuzzing, and backup/restore exercises.
+- 不存在互联网邮件路径，也不存在开放中继行为。
+- 所有生产 Web 和邮件协议强制 TLS。
+- 严格校验已认证发件人和同批次收件人权限。
+- 限制原始邮件、解码正文、收件人数、命令长度、连接数、并发数和超时时间。
+- MIME 白名单解析，任何异常默认拒绝。
+- 使用 Argon2id 保存密码哈希，邮箱密码只展示一次。
+- Web、SMTP 和 IMAP 都执行 IP 级与账号级认证失败限流。
+- 严格 CORS、CSRF 防护、CSP、安全 Cookie、请求体上限和输出编码。
+- 参数化数据库访问，并集中实现授权校验。
+- Turso 和 Upstash 使用最小权限凭据，只存放在部署 Secret 中。
+- 日志只记录元数据，不记录密码、邮件主题和正文。
+- 清理任务按批次、用户和节点限定范围，并保证幂等。
+- 所有策略时间使用 UTC。
+- 持续执行依赖漏洞扫描、静态分析、协议模糊测试和备份恢复演练。
 
-The system must not make outbound requests based on message content, URLs, headers, or recipients. This prevents messages from becoming an SSRF mechanism.
+系统不得因为邮件正文、URL、邮件头或收件人而发起任何外部请求，防止邮件输入被利用为 SSRF 通道。
 
-## 12. Failure handling
+## 12. 故障处理
 
-- **Turso unavailable:** HTTP operations requiring data, SMTP, and new IMAP operations return temporary-unavailable errors. The service does not create a local shadow store.
-- **Upstash unavailable:** new web sessions and SMTP submissions fail closed. An already authenticated IMAP session may continue reading if Turso is available and batch validity can be confirmed.
-- **Node mismatch:** mail authentication is rejected. The web console provides the correct configured hostname; protocol services do not proxy across nodes.
-- **Batch expiry:** protocol access stops immediately at the next command boundary. Cleanup permanently removes associated state.
-- **Cleanup retries:** jobs are idempotent and narrowly scoped, so retries cannot delete another batch.
-- **Concurrent redemption:** database constraints and transactions permit a code to be consumed once and a user to have one active batch.
-- **Partial quota/storage failure:** the implementation must reconcile quota reservations without permitting quota bypass or duplicate delivery.
+- **Turso 不可用**：需要数据的 HTTP 操作、SMTP 和新的 IMAP 操作返回暂时不可用；不得在本机创建影子存储。
+- **Upstash 不可用**：新 Web 会话和 SMTP 发送默认失败。已经认证的 IMAP 会话在 Turso 可用且能确认批次有效时，可以继续读取。
+- **节点不匹配**：邮件协议认证失败；正确服务器地址由 Web 控制台提供，不跨节点代理。
+- **批次到期**：在下一条协议命令边界立即停止访问，清理任务永久删除相关数据。
+- **清理任务重试**：任务必须幂等并严格限定范围，重试不能删除其他批次。
+- **并发兑换**：数据库约束与事务保证一个兑换码只能使用一次、一个用户只能有一个有效批次。
+- **额度与存储部分失败**：必须补偿额度预留，同时不能造成额度绕过或重复投递。
 
-Protocol errors should distinguish permanent policy rejection from temporary dependency failure so Thunderbird does not misleadingly report success.
+协议错误应区分永久策略拒绝与临时依赖故障，不能让 Thunderbird 误认为发送成功。
 
-## 13. Deployment
+## 13. 部署设计
 
-The Vue 3 application is built as static assets and may be served by the Go service or a small reverse proxy such as Caddy. Caddy can terminate HTTPS and manage web certificates. The Go process terminates SMTP STARTTLS and IMAPS using configured certificates.
+Vue 3 构建为静态资源，可由 Go 服务或 Caddy 等轻量反向代理提供。Caddy 可终止 HTTPS 并管理 Web 证书；Go 进程使用配置的证书处理 SMTP STARTTLS 和 IMAPS。
 
-Recommended production ports:
+生产推荐端口：
 
-- HTTPS: 443
-- SMTP Submission with STARTTLS: 587
-- IMAPS: 993
+- HTTPS：443
+- SMTP Submission + STARTTLS：587
+- IMAPS：993
 
-Recommended development ports:
+开发推荐端口：
 
-- HTTP: 8080
-- SMTP: 1587
-- IMAP: 1993
+- HTTP：8080
+- SMTP：1587
+- IMAP：1993
 
-Development can use addresses under `mail.test`. Thunderbird on the same machine may connect to `localhost`; a different LAN machine must use the server's LAN address or an internal DNS/hosts mapping. Development plaintext mode must require an explicit configuration flag and must never be enabled by the production configuration.
+开发环境可使用 `mail.test` 邮箱域名。同一台机器上的 Thunderbird 可连接 `localhost`；其他内网机器必须使用服务器内网地址，或配置内网 DNS/hosts。开发明文模式必须通过显式配置开启，生产配置绝不能启用。
 
-Required configuration categories include public origins, email domain, node ID, protocol hostnames and ports, TLS certificates, Turso URL/token, Upstash TLS or REST credentials, session secrets, bootstrap users, and security limits. Secrets are never compiled into frontend assets or committed to version control.
+配置项包括公网来源、邮箱域名、节点 ID、协议主机名与端口、TLS 证书、Turso URL/Token、Upstash TLS 或 REST 凭据、Session Secret、初始用户和安全限制。Secret 不能编译进前端资源，也不能提交到 Git。
 
-Health endpoints separately report process liveness and dependency readiness. Operational metrics include active connections, authentication failures, accepted and rejected submissions by reason, quota rejections, dependency latency, cleanup backlog, and node-assigned users. Metrics do not include mail content.
+健康检查分别报告进程存活和依赖就绪状态。运行指标包括活动连接数、认证失败数、按原因分类的接受/拒绝发送数、额度拒绝、依赖延迟、清理积压和节点用户数，不包含任何邮件内容。
 
-## 14. Testing strategy
+## 14. 测试策略
 
-### Unit tests
+### 14.1 单元测试
 
-- Trial creation and lazy regeneration.
-- One-active-batch invariant.
-- Atomic trial-to-formal transition.
-- Code uniqueness, disabling, expiry, and concurrent redemption.
-- Seven-day initial term, two 15-day extensions, and the 37-day hard ceiling.
-- Trial and formal quota calculations.
-- Node-ownership authorization.
-- Expiry and cleanup using an injected clock.
+- 试用批次创建和按需重新生成。
+- 单一有效批次约束。
+- 试用版到正式版的原子切换。
+- 兑换码唯一性、禁用、到期和并发兑换。
+- 初始 7 天、两次各 15 天延期和 37 天硬上限。
+- 试用版与正式版额度计算。
+- 节点归属授权。
+- 使用可注入时钟测试到期与清理，不真实等待数天。
 
-### SMTP integration tests
+### 14.2 SMTP 集成测试
 
-- Correct authentication and sender matching.
-- External recipient and cross-batch rejection.
-- Multi-recipient all-or-nothing delivery and quota-unit accounting.
-- Raw size, decoded size, recipient count, MIME, attachment, line, timeout, and concurrency limits.
-- Turso and Upstash failure behavior.
-- Concurrent submissions at quota boundaries.
+- 正确认证和发件人一致性。
+- 外部收件人和跨批次收件人拒绝。
+- 多收件人全成全败和额度单位计算。
+- 原始大小、正文大小、收件人数、MIME、附件、行长度、超时和并发限制。
+- Turso 和 Upstash 故障行为。
+- 额度边界上的并发发送。
 
-### IMAP integration tests
+### 14.3 IMAP 集成测试
 
-- Thunderbird-required authentication and capability behavior.
-- `INBOX`, `Sent`, and `Trash` listing and selection.
-- Fetch, flags, move, deletion, expunge, and sent-message append.
-- Folder-creation rejection.
-- Expiry during an active connection.
-- Node mismatch.
+- Thunderbird 所需的认证与能力声明。
+- `INBOX`、`Sent`、`Trash` 的列出与选择。
+- 获取邮件、标记、移动、删除、永久删除和追加已发送邮件。
+- 拒绝创建文件夹。
+- 活动连接期间批次到期。
+- 节点不匹配。
 
-### HTTP and frontend tests
+### 14.4 HTTP 与前端测试
 
-- Role separation, CSRF, CORS, cookie, CSP, and authorization behavior.
-- Ordinary-user isolation.
-- Administrator actions and audit events.
-- Absence of any web endpoint or component that exposes mail content.
-- Correct one-time password display and reset flow.
-- Correct node-specific Thunderbird instructions.
+- 角色隔离、CSRF、CORS、Cookie、CSP 和授权行为。
+- 普通用户之间的数据隔离。
+- 管理员操作与审计事件。
+- 确认不存在暴露邮件内容的 Web API 或组件。
+- 一次性密码展示和重置流程。
+- 正确展示节点专属 Thunderbird 配置。
 
-### Security and compatibility tests
+### 14.5 安全与兼容性测试
 
-- Fuzz SMTP commands, message parsing, MIME parsing, and selected IMAP commands.
-- Run static analysis and dependency vulnerability scans in CI.
-- Test authentication throttling and resource-exhaustion limits.
-- Verify that the application never attempts external SMTP or URL connections from message input.
-- Perform an end-to-end test with the targeted Thunderbird version: authenticate two same-batch accounts, exchange messages, save sent mail, change flags, move to trash, delete, and confirm cross-batch rejection.
+- 对 SMTP 命令、邮件解析、MIME 解析和关键 IMAP 命令执行模糊测试。
+- 在 CI 中运行静态分析和依赖漏洞扫描。
+- 测试认证限流与资源耗尽保护。
+- 验证应用不会因为邮件输入而连接外部 SMTP 或 URL。
+- 使用目标 Thunderbird 版本进行端到端测试：两个同批次账号登录、互发、保存已发送邮件、修改标记、移入垃圾箱、删除，并确认跨批次发送失败。
 
-### Capacity test
+### 14.6 容量测试
 
-Run a representative workload on 1 CPU core and 1 GB RAM with 100 active users and approximately 500 formal mailboxes. Record protocol latency, memory, connection limits, Turso latency, Upstash operations, and cleanup behavior.
+在 1 核 CPU、1 GB 内存环境中模拟 100 个活跃用户和约 500 个正式邮箱，记录协议延迟、内存、连接上限、Turso 延迟、Upstash 操作和清理任务表现。
 
-## 15. Acceptance criteria
+## 15. 验收标准
 
-- An ordinary user's first authenticated console access creates exactly two 24-hour trial mailboxes.
-- A trial sender is limited to 5 recipient-delivery units per hour and its batch to 20 lifetime units.
-- A valid activation code atomically destroys the trial and creates exactly five seven-day formal mailboxes.
-- A formal sender is limited to 15 units per hour and its batch to 100 units per UTC day.
-- Future extension codes can add 15 days at most twice; no batch can exceed 37 days.
-- Only active mailboxes in the same batch can exchange mail.
-- External addresses, cross-batch recipients, spoofed senders, attachments, unsupported MIME, raw mail over 16 KiB, and decoded bodies over 2 KiB are rejected.
-- Thunderbird can use the required operations for `INBOX`, `Sent`, and `Trash`.
-- Expired batches cannot authenticate or be recovered, and their data is permanently deleted.
-- The web application and administrator cannot read email content.
-- A single low-resource node meets the stated capacity target.
-- Adding a node does not require changing mailbox semantics: new users receive a fixed `home_node`, and existing users remain in place.
+- 普通用户第一次访问控制台时，系统准确创建 2 个有效 24 小时的试用邮箱。
+- 试用邮箱每个 UTC 自然小时最多发送 5 个收件投递单位，整个批次生命周期最多 20 个单位。
+- 有效开通码原子销毁试用版并创建 5 个有效 7 天的正式邮箱。
+- 正式邮箱每个 UTC 自然小时最多发送 15 个单位，整个批次每个 UTC 自然日最多 100 个单位。
+- 后续延期码每次增加 15 天，最多使用两次；正式批次不能超过 37 天。
+- 只有同一有效批次中的邮箱可以互发。
+- 外部地址、跨批次收件人、伪造发件人、附件、不支持的 MIME、超过 16 KiB 的原始邮件和超过 2 KiB 的解码正文全部被拒绝。
+- Thunderbird 可以正常使用 `INBOX`、`Sent`、`Trash` 所需操作。
+- 过期批次不能认证、不能恢复，相关数据被永久删除。
+- Web 用户和管理员都不能读取邮件内容。
+- 单个低配置节点达到目标容量。
+- 新增节点不改变邮箱规则：新用户获得固定 `home_node`，已有用户保持原节点不动。
 
-## 16. Deliberate simplicity
+## 16. 保持简单的长期原则
 
-This product ends at temporary, isolated testing mailboxes plus clearly disclosed commercial-email referrals. It does not evolve into a full email provider. New features must be rejected if they require Internet mail exchange, permanent mail, attachment handling, webmail, automatic cross-node movement, or administration of user message content.
+本产品止步于“临时、隔离的测试邮箱，加上明确披露的成熟商业邮箱推广”。如果新功能要求互联网邮件交换、永久邮件、附件、网页邮箱、自动跨节点迁移或管理员查看用户邮件内容，应直接拒绝，不将服务演变为完整邮件提供商。
