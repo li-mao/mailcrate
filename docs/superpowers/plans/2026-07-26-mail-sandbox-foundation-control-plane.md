@@ -50,7 +50,7 @@ web/                                      # Vue 3 前端
 tests/integration/                        # 使用临时 libSQL/Redis 替身的集成测试
 ```
 
-## 任务 1：建立 Go 工程、配置和可测试时钟
+### Task 1：建立 Go 工程、配置和可测试时钟
 
 **文件：**
 - 新建：`go.mod`
@@ -135,7 +135,7 @@ git add go.mod cmd internal/config internal/clock .env.example .gitignore
 git commit -m "chore: bootstrap Go service configuration"
 ```
 
-## 任务 2：定义领域模型和数据库结构
+### Task 2：定义领域模型和数据库结构
 
 **文件：**
 - 新建：`internal/domain/model.go`
@@ -218,7 +218,7 @@ git add internal/domain internal/store
 git commit -m "feat: add mail sandbox domain schema"
 ```
 
-## 任务 3：实现安全密码和 Upstash 缓存接口
+### Task 3：实现安全密码和 Upstash 缓存接口
 
 **文件：**
 - 新建：`internal/domain/password.go`
@@ -289,7 +289,7 @@ git add internal/domain/password.go internal/domain/password_test.go internal/ca
 git commit -m "feat: add secure credentials and Redis cache"
 ```
 
-## 任务 4：实现初始化、登录和安全 HTTP 骨架
+### Task 4：实现初始化、登录和安全 HTTP 骨架
 
 **文件：**
 - 新建：`internal/service/bootstrap.go`
@@ -351,7 +351,7 @@ git add cmd/server internal/service/bootstrap.go internal/service/auth* internal
 git commit -m "feat: add secure web authentication"
 ```
 
-## 任务 5：实现节点登记和固定用户分配
+### Task 5：实现节点登记和固定用户分配
 
 **文件：**
 - 新建：`internal/service/node.go`
@@ -412,7 +412,7 @@ git add internal/service/node* internal/httpapi/admin_node* internal/store
 git commit -m "feat: add fixed node assignment"
 ```
 
-## 任务 6：实现批次生命周期和邮箱凭据
+### Task 6：实现批次生命周期和邮箱凭据
 
 **文件：**
 - 新建：`internal/service/batch.go`
@@ -476,7 +476,7 @@ git add internal/service/batch* internal/httpapi/batch* internal/store
 git commit -m "feat: add mailbox batch lifecycle"
 ```
 
-## 任务 7：实现正式版开通码与原子切换
+### Task 7：实现正式版开通码与原子切换
 
 **文件：**
 - 新建：`internal/service/code.go`
@@ -538,7 +538,7 @@ git add internal/service/code* internal/httpapi/code* internal/httpapi/admin_han
 git commit -m "feat: add formal activation codes"
 ```
 
-## 任务 8：建立 Vue 3 控制台
+### Task 8：建立 Vue 3 控制台
 
 **文件：**
 - 新建：`web/package.json`
@@ -605,7 +605,7 @@ git add web
 git commit -m "feat: add mailbox management console"
 ```
 
-## 任务 9：完成控制面端到端验收和运行文档
+### Task 9：完成控制面端到端验收和运行文档
 
 **文件：**
 - 新建：`tests/integration/control_plane_test.go`
