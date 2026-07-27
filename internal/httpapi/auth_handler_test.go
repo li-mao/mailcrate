@@ -471,6 +471,23 @@ func TestRecoveryFailsSafelyWhenResponseHeadersExceedLimit(t *testing.T) {
 	}
 }
 
+func TestRecoveryRejectsOversizedHeadersOnImplicitOK(t *testing.T) {
+	handler := securityHeaders(true, requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("X-Oversized", strings.Repeat("h", 16<<10))
+	}))))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("implicit oversized header status = %d, want 500", rr.Code)
+	}
+	if rr.Header().Get("X-Oversized") != "" {
+		t.Fatal("oversized implicit-200 header escaped recovery")
+	}
+	if got := decodeAPIError(t, rr); got.Code != "internal_error" {
+		t.Fatalf("oversized implicit-200 error = %#v", got)
+	}
+}
+
 func TestBufferedResponseFreezesHeadersWhenStatusIsWritten(t *testing.T) {
 	handler := recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		response.Header().Set("X-Frozen", "before")
@@ -528,6 +545,19 @@ func TestRecoveryConvertsInvalidStatusCodeToJSONError(t *testing.T) {
 				t.Fatalf("invalid status error = %#v", got)
 			}
 		})
+	}
+}
+
+func TestBufferedResponseIgnoresInvalidStatusAfterFirstWriteHeader(t *testing.T) {
+	handler := recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.WriteHeader(http.StatusCreated)
+		response.WriteHeader(99)
+		_, _ = response.Write([]byte("created"))
+	}))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusCreated || rr.Body.String() != "created" {
+		t.Fatalf("response = %d %q, want 201 created", rr.Code, rr.Body.String())
 	}
 }
 

@@ -144,17 +144,18 @@ func (w *bufferedResponseWriter) Header() http.Header {
 }
 
 func (w *bufferedResponseWriter) WriteHeader(status int) {
+	if w.status != 0 {
+		return
+	}
 	if status < 100 || status > 999 {
 		panic(fmt.Sprintf("invalid WriteHeader code %d", status))
 	}
-	if w.status == 0 {
-		w.status = status
-		if !headerWithinLimit(w.header, responseHeaderLimit) {
-			w.overflow = true
-			return
-		}
-		w.frozenHeader = w.header.Clone()
+	w.status = status
+	if !headerWithinLimit(w.header, responseHeaderLimit) {
+		w.overflow = true
+		return
 	}
+	w.frozenHeader = w.header.Clone()
 }
 
 func (w *bufferedResponseWriter) Write(value []byte) (int, error) {
@@ -172,6 +173,9 @@ func (w *bufferedResponseWriter) Write(value []byte) (int, error) {
 func (w *bufferedResponseWriter) commit(response http.ResponseWriter) error {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
+	}
+	if w.overflow {
+		return errResponseHeaderLimit
 	}
 	finalHeader := response.Header().Clone()
 	for name, values := range w.frozenHeader {

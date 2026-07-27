@@ -180,3 +180,40 @@ DONE_WITH_CONCERNS. All open re-review findings are fixed and verified.
   application headers and 64 KiB of body. Future streaming/download endpoints
   require a different middleware contract.
 - Live authenticated Turso and Upstash integration remains unavailable.
+
+---
+
+## Review fix round 3 - implicit status and repeated WriteHeader
+
+### Status
+
+DONE_WITH_CONCERNS. Both open response-writer state-machine findings are fixed
+and verified.
+
+### Changes
+
+- `commit` now checks the overflow flag immediately after selecting an implicit
+  200 status. A handler that only sets oversized headers and returns cannot
+  commit status or buffered headers; recovery emits the unified 500 JSON error.
+- `WriteHeader` now ignores every call after the first selected status before
+  validating its argument. `WriteHeader(201)` followed by `WriteHeader(99)`
+  therefore preserves 201 without panic, while a first call with 99 or 1000 is
+  still caught and converted to the unified 500 JSON error.
+
+### TDD and verification record
+
+| Command | Result |
+| --- | --- |
+| `go test ./internal/httpapi -run 'TestRecoveryRejectsOversizedHeadersOnImplicitOK\|TestBufferedResponseIgnoresInvalidStatusAfterFirstWriteHeader\|TestRecoveryConvertsInvalidStatusCodeToJSONError' -count=1 -v` before fixes | Expected RED: header-only implicit response returned 200; the second invalid status changed the response to recovery 500. First invalid status remained 500. |
+| The same focused command after fixes | PASS. |
+| `go test ./internal/config ./internal/service ./internal/httpapi -count=1` | PASS. |
+| `go test -race ./internal/config ./internal/service ./internal/httpapi -count=1` | PASS. |
+| `go vet ./...` | PASS; no diagnostics. |
+| `go test ./... -count=1` | PASS for every package; the approved unsandboxed run allowed existing miniredis tests to bind localhost. |
+| `git diff --check` | PASS. |
+
+### Concerns
+
+- Task 4 API responses remain intentionally bounded to 16 KiB of serialized
+  headers and 64 KiB of body; streaming requires a different contract.
+- Live authenticated Turso and Upstash integration remains unavailable.
