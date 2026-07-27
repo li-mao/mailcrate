@@ -12,8 +12,23 @@ import (
 
 const initialMigrationVersion = "001_initial"
 
+const nodeHealthMigrationVersion = "002_node_health"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
+
+//go:embed migrations/002_node_health.sql
+var nodeHealthMigration string
+
+type migration struct {
+	version string
+	sql     string
+}
+
+var migrations = []migration{
+	{version: initialMigrationVersion, sql: initialMigration},
+	{version: nodeHealthMigrationVersion, sql: nodeHealthMigration},
+}
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an
 // immediate SQLite write lock before it creates or reads the migration ledger,
@@ -63,25 +78,27 @@ func migrateOnce(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
 
-	var exists int
-	err = conn.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, initialMigrationVersion).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		for _, statement := range strings.Split(initialMigration, ";") {
-			if strings.TrimSpace(statement) == "" {
-				continue
+	for _, migration := range migrations {
+		var exists int
+		err = conn.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, migration.version).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			for _, statement := range strings.Split(migration.sql, ";") {
+				if strings.TrimSpace(statement) == "" {
+					continue
+				}
+				if _, err := conn.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply %s: %w", migration.version, err)
+				}
 			}
-			if _, err := conn.ExecContext(ctx, statement); err != nil {
-				return fmt.Errorf("apply %s: %w", initialMigrationVersion, err)
+			if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, migration.version, time.Now().UTC().UnixNano()); err != nil {
+				return fmt.Errorf("record %s: %w", migration.version, err)
 			}
+		} else if err != nil {
+			return fmt.Errorf("read migration ledger: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, initialMigrationVersion, time.Now().UTC().UnixNano()); err != nil {
-			return fmt.Errorf("record %s: %w", initialMigrationVersion, err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("read migration ledger: %w", err)
 	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
-		return fmt.Errorf("commit %s: %w", initialMigrationVersion, err)
+		return fmt.Errorf("commit migrations: %w", err)
 	}
 	committed = true
 	return nil

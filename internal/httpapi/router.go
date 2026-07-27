@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/limao/mailsendbox/internal/cache"
 	"github.com/limao/mailsendbox/internal/service"
@@ -19,31 +20,61 @@ type Config struct {
 	SecureCookies bool
 }
 
-// NewRouter constructs the authentication routes and their security
+// NewRouter constructs the web and node-control routes with their security
 // middleware. Configuration validation happens before this boundary.
-func NewRouter(auth *service.AuthService, limiter cache.Cache, configuration Config) http.Handler {
+func NewRouter(auth *service.AuthService, nodes *service.NodeService, limiter cache.Cache, configuration Config) http.Handler {
 	if configuration.MaxBodyBytes <= 0 {
 		configuration.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	secureCookies := configuration.SecureCookies || configuration.AppEnv == "production"
 	handler := &authHandler{auth: auth, limiter: limiter, secureCookies: secureCookies}
-	routes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+	nodeHandler := &adminNodeHandler{auth: auth, nodes: nodes}
+	webRoutes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/session":
 			handler.session(response, request)
 		case "/api/v1/me":
 			handler.me(response, request)
+		case "/api/v1/admin/nodes":
+			nodeHandler.collection(response, request)
 		default:
+			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/nodes/", ""); ok {
+				nodeHandler.item(response, request, id)
+				return
+			}
 			writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
 		}
 	})
 
+	var web http.Handler = webRoutes
+	web = csrfProtection(configuration.PublicOrigin, []byte(configuration.SessionSecret), secureCookies, web)
+	web = strictCORS(configuration.PublicOrigin, web)
+	routes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if id, ok := pathIdentifier(request.URL.Path, "/api/v1/nodes/", "/health"); ok {
+			nodeHandler.health(response, request, id)
+			return
+		}
+		web.ServeHTTP(response, request)
+	})
+
 	var routed http.Handler = routes
 	routed = bodyLimit(configuration.MaxBodyBytes, routed)
-	routed = csrfProtection(configuration.PublicOrigin, []byte(configuration.SessionSecret), secureCookies, routed)
-	routed = strictCORS(configuration.PublicOrigin, routed)
 	routed = recoverPanics(routed)
 	routed = requestID(routed)
 	routed = securityHeaders(configuration.AppEnv == "production", routed)
 	return routed
+}
+
+func pathIdentifier(path, prefix, suffix string) (string, bool) {
+	value, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return "", false
+	}
+	if suffix != "" {
+		value, ok = strings.CutSuffix(value, suffix)
+		if !ok {
+			return "", false
+		}
+	}
+	return value, value != "" && !strings.Contains(value, "/")
 }

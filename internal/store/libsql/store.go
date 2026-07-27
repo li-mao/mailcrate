@@ -113,6 +113,105 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 	return persisted, rows == 1, nil
 }
 
+// CreateNode inserts a globally unique node and its non-reversible credential
+// digest. Newly registered nodes remain unhealthy until authenticated health
+// reporting succeeds.
+func (s *Store) CreateNode(ctx context.Context, node domain.Node, secretHash []byte) error {
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO nodes (
+			id, smtp_hostname, imap_hostname, mailbox_capacity,
+			accepting_assignments, healthy, secret_hash, created_at
+		) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+		ON CONFLICT(id) DO NOTHING
+	`, node.ID, node.SMTPHostname, node.IMAPHostname, node.MailboxCapacity,
+		node.AcceptingAssignments, secretHash, unixNano(node.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("create node: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read node insert result: %w", err)
+	}
+	if changed == 0 {
+		return store.ErrAlreadyExists
+	}
+	return nil
+}
+
+// GetNode returns a node together with its current assigned-user count.
+func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
+	return scanNode(s.db.QueryRowContext(ctx, nodeSelect+`
+		WHERE n.id = ? GROUP BY n.id
+	`, id))
+}
+
+// ListNodes returns nodes in stable identifier order.
+func (s *Store) ListNodes(ctx context.Context) ([]domain.Node, error) {
+	rows, err := s.db.QueryContext(ctx, nodeSelect+` GROUP BY n.id ORDER BY n.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list nodes: %w", err)
+	}
+	defer rows.Close()
+	nodes := make([]domain.Node, 0)
+	for rows.Next() {
+		node, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, node)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list nodes: %w", err)
+	}
+	return nodes, nil
+}
+
+// UpdateNode changes administrator-managed node metadata without changing its
+// identifier, health, credential, or existing user assignments.
+func (s *Store) UpdateNode(ctx context.Context, node domain.Node) (domain.Node, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE nodes SET smtp_hostname = ?, imap_hostname = ?,
+			mailbox_capacity = ?, accepting_assignments = ?
+		WHERE id = ?
+	`, node.SMTPHostname, node.IMAPHostname, node.MailboxCapacity,
+		node.AcceptingAssignments, node.ID)
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("update node: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("read node update result: %w", err)
+	}
+	if changed == 0 {
+		return domain.Node{}, store.ErrNotFound
+	}
+	return s.GetNode(ctx, node.ID)
+}
+
+// SetNodeHealth authenticates with the stored digest and updates only health.
+func (s *Store) SetNodeHealth(ctx context.Context, id string, secretHash []byte, healthy bool) (domain.Node, error) {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE nodes SET healthy = ? WHERE id = ? AND secret_hash = ?
+	`, healthy, id, secretHash)
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("set node health: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("read node health result: %w", err)
+	}
+	if changed == 0 {
+		return domain.Node{}, store.ErrNotFound
+	}
+	return s.GetNode(ctx, id)
+}
+
+const nodeSelect = `
+	SELECT n.id, n.smtp_hostname, n.imap_hostname, n.mailbox_capacity,
+		n.accepting_assignments, n.healthy, COUNT(u.id), n.created_at
+	FROM nodes n LEFT JOIN users u ON u.home_node_id = n.id
+`
+
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
 	_, err := s.db.ExecContext(ctx, query, databaseArgs(args)...)
 	return err
@@ -142,6 +241,39 @@ func (t transaction) GetUserForUpdate(ctx context.Context, id string) (domain.Us
 	`, id))
 }
 
+func (t transaction) GetNode(ctx context.Context, id string) (domain.Node, error) {
+	return scanNode(t.tx.QueryRowContext(ctx, nodeSelect+`
+		WHERE n.id = ? GROUP BY n.id
+	`, id))
+}
+
+func (t transaction) SelectNodeForAssignment(ctx context.Context) (domain.Node, error) {
+	return scanNode(t.tx.QueryRowContext(ctx, nodeSelect+`
+		WHERE n.accepting_assignments = 1 AND n.healthy = 1
+		GROUP BY n.id
+		HAVING COUNT(u.id) < n.mailbox_capacity
+		ORDER BY COUNT(u.id), n.id
+		LIMIT 1
+	`))
+}
+
+func (t transaction) SetUserHomeNode(ctx context.Context, userID, nodeID string) error {
+	result, err := t.tx.ExecContext(ctx, `
+		UPDATE users SET home_node_id = ? WHERE id = ? AND home_node_id IS NULL
+	`, nodeID, userID)
+	if err != nil {
+		return fmt.Errorf("set user home node: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read home node update result: %w", err)
+	}
+	if changed == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 type rowScanner interface {
 	Scan(...any) error
 }
@@ -158,6 +290,23 @@ func scanUser(row rowScanner) (domain.User, error) {
 	}
 	user.CreatedAt = fromUnixNano(createdAt)
 	return user, nil
+}
+
+func scanNode(row rowScanner) (domain.Node, error) {
+	var node domain.Node
+	var createdAt int64
+	err := row.Scan(
+		&node.ID, &node.SMTPHostname, &node.IMAPHostname, &node.MailboxCapacity,
+		&node.AcceptingAssignments, &node.Healthy, &node.AssignedUsers, &createdAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Node{}, store.ErrNotFound
+	}
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("get node: %w", err)
+	}
+	node.CreatedAt = fromUnixNano(createdAt)
+	return node, nil
 }
 
 func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time.Time) (*domain.Batch, error) {

@@ -46,7 +46,12 @@ type Node struct {
 	IMAPHostname         string
 	MailboxCapacity      int
 	AcceptingAssignments bool
-	CreatedAt            time.Time
+	Healthy              bool
+	AssignedUsers        int
+	// Secret is returned only when a node is registered. Persistence and list
+	// operations leave it empty so the raw credential cannot be recovered.
+	Secret    string `json:"-"`
+	CreatedAt time.Time
 }
 
 // Batch is the lifecycle container for a user's mailboxes.

@@ -41,7 +41,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	router := httpapi.NewRouter(auth, sessionCache, httpapi.Config{
+	nodes, err := service.NewNodeService(database, clock.System{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	router := httpapi.NewRouter(auth, nodes, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 	})

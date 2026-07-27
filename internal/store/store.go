@@ -13,17 +13,30 @@ import (
 // eligible for the requested operation.
 var ErrNotFound = errors.New("store: not found")
 
+// ErrAlreadyExists is returned when a globally unique identifier conflicts
+// with an existing row.
+var ErrAlreadyExists = errors.New("store: already exists")
+
 // Store executes a function in one database transaction.
 type Store interface {
 	WithTx(context.Context, func(Tx) error) error
 	GetUserByUsername(context.Context, string) (domain.User, error)
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
+	CreateNode(context.Context, domain.Node, []byte) error
+	GetNode(context.Context, string) (domain.Node, error)
+	ListNodes(context.Context) ([]domain.Node, error)
+	UpdateNode(context.Context, domain.Node) (domain.Node, error)
+	SetNodeHealth(context.Context, string, []byte, bool) (domain.Node, error)
 }
 
-// Tx is the transaction boundary needed by lifecycle and activation services.
+// Tx is the transaction boundary needed by assignment, lifecycle, and
+// activation services.
 type Tx interface {
 	GetUserForUpdate(context.Context, string) (domain.User, error)
+	GetNode(context.Context, string) (domain.Node, error)
+	SelectNodeForAssignment(context.Context) (domain.Node, error)
+	SetUserHomeNode(context.Context, string, string) error
 	GetActiveBatch(context.Context, string, time.Time) (*domain.Batch, error)
 	InsertBatch(context.Context, domain.Batch) error
 	ExpireBatch(context.Context, string, time.Time) error

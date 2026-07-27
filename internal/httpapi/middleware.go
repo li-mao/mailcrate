@@ -74,7 +74,7 @@ func strictCORS(publicOrigin string, next http.Handler) http.Handler {
 				writeAPIError(response, request, http.StatusForbidden, "origin_required", "request origin is required")
 				return
 			}
-			response.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			response.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			response.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token")
 			response.WriteHeader(http.StatusNoContent)
 			return

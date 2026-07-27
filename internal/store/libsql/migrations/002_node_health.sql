@@ -1,0 +1,2 @@
+ALTER TABLE nodes ADD COLUMN healthy INTEGER NOT NULL DEFAULT 0 CHECK (healthy IN (0, 1));
+ALTER TABLE nodes ADD COLUMN secret_hash BLOB;

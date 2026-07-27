@@ -183,6 +183,12 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 	if versions != 1 {
 		t.Fatalf("migration ledger rows = %d, want 1", versions)
 	}
+	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
+		t.Fatal(err)
+	}
+	if versions != 2 {
+		t.Fatalf("total migration ledger rows = %d, want 2", versions)
+	}
 }
 
 // This checks observable cascade behavior after each statement is forced onto
