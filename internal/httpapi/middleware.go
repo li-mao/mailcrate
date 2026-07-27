@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -14,10 +16,13 @@ import (
 )
 
 const (
-	SessionCookieName = "mailsendbox_session"
-	CSRFCookieName    = "mailsendbox_csrf"
-	CSRFHeaderName    = "X-CSRF-Token"
+	SessionCookieName   = "mailsendbox_session"
+	CSRFCookieName      = "mailsendbox_csrf"
+	CSRFHeaderName      = "X-CSRF-Token"
+	responseBufferLimit = 64 << 10
 )
+
+var errResponseBufferLimit = errors.New("HTTP response exceeds buffer limit")
 
 type requestIDKey struct{}
 
@@ -100,13 +105,66 @@ func csrfProtection(publicOrigin string, secret []byte, secureCookies bool, next
 
 func recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		buffered := newBufferedResponseWriter(responseBufferLimit)
+		completed := false
 		defer func() {
-			if recover() != nil {
+			if recovered := recover(); recovered != nil || !completed || buffered.overflow {
 				writeAPIError(response, request, http.StatusInternalServerError, "internal_error", "internal server error")
+				return
 			}
+			buffered.commit(response)
 		}()
-		next.ServeHTTP(response, request)
+		next.ServeHTTP(buffered, request)
+		completed = true
 	})
+}
+
+type bufferedResponseWriter struct {
+	header   http.Header
+	body     bytes.Buffer
+	status   int
+	limit    int
+	overflow bool
+}
+
+func newBufferedResponseWriter(limit int) *bufferedResponseWriter {
+	return &bufferedResponseWriter{header: make(http.Header), limit: limit}
+}
+
+func (w *bufferedResponseWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *bufferedResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
+func (w *bufferedResponseWriter) Write(value []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if w.overflow || len(value) > w.limit-w.body.Len() {
+		w.overflow = true
+		w.body.Reset()
+		return 0, errResponseBufferLimit
+	}
+	return w.body.Write(value)
+}
+
+func (w *bufferedResponseWriter) commit(response http.ResponseWriter) {
+	for name, values := range w.header {
+		response.Header()[name] = append([]string(nil), values...)
+	}
+	status := w.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	response.WriteHeader(status)
+	if w.body.Len() > 0 {
+		_, _ = response.Write(w.body.Bytes())
+	}
 }
 
 func bodyLimit(limit int64, next http.Handler) http.Handler {

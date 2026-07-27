@@ -159,6 +159,9 @@ func TestLogoutDeletesSessionAndClearsCookie(t *testing.T) {
 	if cleared.MaxAge >= 0 || cleared.Value != "" {
 		t.Fatalf("logout cookie was not cleared: %#v", cleared)
 	}
+	if cleared.Path != session.Path || cleared.Secure != session.Secure || cleared.HttpOnly != session.HttpOnly || cleared.SameSite != session.SameSite {
+		t.Fatalf("cleared cookie attributes differ from session cookie: cleared=%#v session=%#v", cleared, session)
+	}
 
 	me := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
 	me.AddCookie(session)
@@ -206,6 +209,25 @@ func TestStateChangingRequestsRequireOriginAndCSRF(t *testing.T) {
 				t.Fatalf("Content-Type = %q, want application/json", rr.Header().Get("Content-Type"))
 			}
 		})
+	}
+}
+
+func TestForgedCSRFCookieAndMatchingHeaderAreRejected(t *testing.T) {
+	router := newAuthTestRouter(t, "production")
+	forged := &http.Cookie{Name: CSRFCookieName, Value: "forged.00", Path: "/"}
+	body := []byte(`{"username":"known-user","password":"correct password"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/session", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", testOrigin)
+	request.Header.Set(CSRFHeaderName, forged.Value)
+	request.AddCookie(forged)
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, request)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("forged CSRF status = %d, want 403; body = %s", rr.Code, rr.Body.String())
+	}
+	if got := decodeAPIError(t, rr); got.Code != "csrf_invalid" {
+		t.Fatalf("forged CSRF error = %#v", got)
 	}
 }
 
@@ -387,6 +409,43 @@ func TestRecoveryAndNonCanonicalPathsUseJSONErrors(t *testing.T) {
 			t.Fatalf("path error = %#v", got)
 		}
 	})
+}
+
+func TestRecoveryDiscardsPartiallyWrittenResponse(t *testing.T) {
+	handler := securityHeaders(true, requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("X-Partial", "must-not-escape")
+		response.WriteHeader(http.StatusCreated)
+		_, _ = response.Write([]byte("partial secret response"))
+		panic("test panic after write")
+	}))))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("panic status = %d, want 500; body = %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "partial secret response") || rr.Header().Get("X-Partial") != "" {
+		t.Fatalf("partial response escaped recovery: headers=%v body=%q", rr.Header(), rr.Body.String())
+	}
+	if got := decodeAPIError(t, rr); got.Code != "internal_error" || got.RequestID == "" {
+		t.Fatalf("panic error = %#v", got)
+	}
+}
+
+func TestRecoveryFailsSafelyWhenResponseExceedsBufferLimit(t *testing.T) {
+	handler := securityHeaders(true, requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write(bytes.Repeat([]byte("x"), responseBufferLimit+1))
+	}))))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("oversized response status = %d, want 500", rr.Code)
+	}
+	if rr.Body.Len() >= responseBufferLimit {
+		t.Fatalf("oversized response body length = %d, want bounded JSON error", rr.Body.Len())
+	}
+	if got := decodeAPIError(t, rr); got.Code != "internal_error" {
+		t.Fatalf("oversized response error = %#v", got)
+	}
 }
 
 func performLogin(t *testing.T, router http.Handler, username, password string) *httptest.ResponseRecorder {

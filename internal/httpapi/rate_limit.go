@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -47,18 +47,18 @@ func enforceLoginRateLimit(ctx context.Context, limiter cache.Cache, remoteAddre
 }
 
 func remoteIP(remoteAddress string) (string, error) {
-	host, _, err := net.SplitHostPort(remoteAddress)
-	if err != nil {
-		if parsed := net.ParseIP(remoteAddress); parsed != nil {
-			return parsed.String(), nil
+	addressPort, err := netip.ParseAddrPort(remoteAddress)
+	if err == nil {
+		if addressPort.Port() == 0 {
+			return "", fmt.Errorf("request RemoteAddr contains an invalid port")
 		}
-		return "", fmt.Errorf("request RemoteAddr does not contain an IP address")
+		return addressPort.Addr().Unmap().String(), nil
 	}
-	parsed := net.ParseIP(host)
-	if parsed == nil {
-		return "", fmt.Errorf("request RemoteAddr does not contain an IP address")
+	address, addressErr := netip.ParseAddr(remoteAddress)
+	if addressErr == nil {
+		return address.Unmap().String(), nil
 	}
-	return parsed.String(), nil
+	return "", fmt.Errorf("request RemoteAddr does not contain a valid IP address and port")
 }
 
 func loginIPKey(ip string) string {

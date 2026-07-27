@@ -79,3 +79,56 @@ DONE_WITH_CONCERNS. Task 4 is implemented and verified.
 ## Commit
 
 Pending at report creation; the final commit is reported to the coordinator.
+
+---
+
+## Review fix round 1 - bounded recovery and address validation
+
+### Status
+
+DONE_WITH_CONCERNS. All five review findings were reproduced or characterized,
+fixed where required, and verified.
+
+### Changes
+
+- Canonical `PUBLIC_ORIGIN` ports are parsed as unsigned 16-bit integers and
+  must be in the inclusive range 1..65535. Leading-zero forms, default ports,
+  zero, and values above 65535 are rejected. Boundary tests retain ports 1 and
+  65535 as valid.
+- Panic recovery now runs handlers through a transactional response writer.
+  It buffers at most 64 KiB of downstream headers, status, and body, committing
+  them only after a normal handler return. A panic discards partial output and
+  returns only the unified 500 JSON error.
+- A response exceeding 64 KiB marks the transaction failed, releases its body
+  buffer, and returns the same small unified 500 JSON error. The API does not
+  expose streaming or large-response endpoints in this task.
+- Logout tests now verify the deletion Cookie retains the creation Cookie's
+  Path, Secure, HttpOnly, and SameSite attributes.
+- Added a regression test proving a forged CSRF Cookie remains invalid even
+  when its forged value is reflected exactly in the CSRF header.
+- Replaced `net.SplitHostPort` plus `net.ParseIP` with `netip.ParseAddrPort`.
+  Rate limiting now accepts and preserves legitimate IPv6 zones, canonicalizes
+  IPv4-mapped addresses with `Unmap`, rejects port zero/non-numeric ports and
+  malformed zones, and continues to ignore forwarded-address headers.
+
+### TDD and verification record
+
+| Command | Result |
+| --- | --- |
+| `go test ./internal/config -run TestLoadValidatesPublicOriginPortRange -count=1 -v` before the port fix | Expected RED: ports 0 and 65536 were accepted; ports 1 and 65535 passed. |
+| `go test ./internal/httpapi -run 'TestRecoveryDiscards\|TestRecoveryFails\|TestRemoteIP\|TestForgedCSRF\|TestLogout' -count=1 -v` before fixes | Expected RED/build failure: response buffer contract was absent; after adding its test constant, zoned IPv6 and malformed non-numeric ports failed. Existing logout and forged-CSRF behavior passed and is now locked by regression coverage. |
+| Focused config origin tests after the port fix | PASS. |
+| Focused recovery, overflow, Cookie, CSRF, and remote-address tests after fixes | PASS. |
+| `go test ./internal/config ./internal/service ./internal/httpapi -count=1 -v` | PASS. |
+| `go test -race ./internal/config ./internal/service ./internal/httpapi -count=1` | PASS. |
+| `go vet ./...` | PASS; no diagnostics. |
+| `go test ./... -count=1` | PASS for every package; the approved unsandboxed run allowed existing miniredis tests to bind localhost. |
+| `git diff --check` | PASS. |
+
+### Concerns
+
+- Transactional response recovery deliberately caps all Task 4 API responses
+  at 64 KiB. A future download or streaming API must be placed outside this
+  middleware or use a separately designed bounded streaming error contract.
+- Live authenticated Turso and Upstash integration remains unavailable in this
+  workspace.

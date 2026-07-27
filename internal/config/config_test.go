@@ -48,6 +48,7 @@ func TestLoadRejectsNonCanonicalPublicOrigin(t *testing.T) {
 		"https://control.mail.example.com/",
 		"https://control.mail.example.com:443",
 		"https://CONTROL.mail.example.com",
+		"https://control.mail.example.com:00001",
 	} {
 		t.Run(origin, func(t *testing.T) {
 			setValidEnv(t)
@@ -56,6 +57,31 @@ func TestLoadRejectsNonCanonicalPublicOrigin(t *testing.T) {
 			_, err := Load()
 			if err == nil || !strings.Contains(err.Error(), "PUBLIC_ORIGIN") {
 				t.Fatalf("expected canonical PUBLIC_ORIGIN error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadValidatesPublicOriginPortRange(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		origin  string
+		wantErr bool
+	}{
+		{name: "zero", origin: "https://control.mail.example.com:0", wantErr: true},
+		{name: "minimum", origin: "https://control.mail.example.com:1"},
+		{name: "maximum", origin: "https://control.mail.example.com:65535"},
+		{name: "above maximum", origin: "https://control.mail.example.com:65536", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("PUBLIC_ORIGIN", test.origin)
+			_, err := Load()
+			if test.wantErr && (err == nil || !strings.Contains(err.Error(), "PUBLIC_ORIGIN")) {
+				t.Fatalf("expected PUBLIC_ORIGIN port error, got %v", err)
+			}
+			if !test.wantErr && err != nil {
+				t.Fatalf("valid PUBLIC_ORIGIN rejected: %v", err)
 			}
 		})
 	}

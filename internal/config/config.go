@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -195,8 +196,14 @@ func canonicalOrigin(origin string, allowHTTP bool) (string, error) {
 		return "", fmt.Errorf("invalid origin host")
 	}
 	port := parsed.Port()
-	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
-		return "", fmt.Errorf("origin contains a default port")
+	if port != "" {
+		numericPort, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || numericPort == 0 || strconv.FormatUint(numericPort, 10) != port {
+			return "", fmt.Errorf("origin port must be canonical and between 1 and 65535")
+		}
+		if (scheme == "https" && numericPort == 443) || (scheme == "http" && numericPort == 80) {
+			return "", fmt.Errorf("origin contains a default port")
+		}
 	}
 	host := hostname
 	if strings.Contains(hostname, ":") {
