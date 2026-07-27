@@ -3,99 +3,87 @@
 package redis
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"errors"
-	"fmt"
-	"io"
-	"net"
 	"net/url"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/limao/mailsendbox/internal/cache"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 var (
-	errInvalidURL  = errors.New("redis cache: invalid URL")
-	errInvalidTTL  = errors.New("redis cache: TTL must be positive")
-	errUnavailable = errors.New("redis cache: unavailable")
-	errCommand     = errors.New("redis cache: command failed")
+	errInvalidURL = errors.New("redis cache: invalid URL")
+	errInvalidTTL = errors.New("redis cache: TTL must be positive")
+	errCommand    = errors.New("redis cache: command failed")
 )
 
-const incrementScript = "local value = redis.call('INCR', KEYS[1]); if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return value"
+const (
+	dialTimeout  = 5 * time.Second
+	readTimeout  = 3 * time.Second
+	writeTimeout = 3 * time.Second
 
-// Cache connects on demand to one Redis endpoint. New accepts redis:// for
-// local development and rediss:// for TLS-protected Upstash endpoints.
+	incrementScript = "local value = redis.call('INCR', KEYS[1]); if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return value"
+)
+
+// Cache uses go-redis's concurrency-safe connection pool for one endpoint.
 type Cache struct {
-	address    string
-	tls        bool
-	serverName string
-	username   string
-	password   string
+	client *goredis.Client
 }
 
 var _ cache.Cache = (*Cache)(nil)
 
-// New constructs a cache client from a Redis endpoint URL. It does not make a
-// network request, so applications can be configured before Redis is online.
+// New constructs a pooled cache client from redis:// or rediss://. It does not
+// connect until the first command; go-redis configures TLS 1.2+ for rediss.
 func New(rawURL string) (*Cache, error) {
 	endpoint, err := url.Parse(rawURL)
 	if err != nil || (endpoint.Scheme != "redis" && endpoint.Scheme != "rediss") || endpoint.Hostname() == "" {
 		return nil, errInvalidURL
 	}
-	port := endpoint.Port()
-	if port == "" {
-		if endpoint.Scheme == "rediss" {
-			port = "6380"
-		} else {
-			port = "6379"
-		}
+	options, err := goredis.ParseURL(rawURL)
+	if err != nil {
+		return nil, errInvalidURL
 	}
-	username := ""
-	password := ""
-	if endpoint.User != nil {
-		username = endpoint.User.Username()
-		password, _ = endpoint.User.Password()
-	}
-	return &Cache{
-		address:    net.JoinHostPort(endpoint.Hostname(), port),
-		tls:        endpoint.Scheme == "rediss",
-		serverName: endpoint.Hostname(),
-		username:   username,
-		password:   password,
-	}, nil
+	options.ContextTimeoutEnabled = true
+	options.MaxRetries = -1
+	options.DialTimeout = dialTimeout
+	options.ReadTimeout = readTimeout
+	options.WriteTimeout = writeTimeout
+	return &Cache{client: goredis.NewClient(options)}, nil
 }
 
 // PutSession stores a user ID for the life of a hashed session token.
 func (c *Cache) PutSession(ctx context.Context, tokenHash, userID string, ttl time.Duration) error {
-	seconds, err := ttlSeconds(ttl)
-	if err != nil {
-		return err
+	if ttl <= 0 {
+		return errInvalidTTL
 	}
-	_, err = c.command(ctx, "SET", sessionKey(tokenHash), userID, "EX", strconv.FormatInt(seconds, 10))
-	return err
+	_, err := await(ctx, func() (string, error) {
+		return c.client.Set(ctx, sessionKey(tokenHash), userID, ttl).Result()
+	})
+	return mapCommandError(ctx, err)
 }
 
 // GetSession returns the user ID associated with a non-expired hashed token.
 func (c *Cache) GetSession(ctx context.Context, tokenHash string) (string, error) {
-	response, err := c.command(ctx, "GET", sessionKey(tokenHash))
-	if err != nil {
-		return "", err
-	}
-	if response.nilBulk {
+	value, err := await(ctx, func() (string, error) {
+		return c.client.Get(ctx, sessionKey(tokenHash)).Result()
+	})
+	if errors.Is(err, goredis.Nil) {
 		return "", cache.ErrNotFound
 	}
-	return response.bulk, nil
+	if err != nil {
+		return "", mapCommandError(ctx, err)
+	}
+	return value, nil
 }
 
 // DeleteSession makes a session token unusable. Deleting a missing token is
 // successful, matching Redis DEL's idempotent behavior.
 func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := c.command(ctx, "DEL", sessionKey(tokenHash))
-	return err
+	_, err := await(ctx, func() (int64, error) {
+		return c.client.Del(ctx, sessionKey(tokenHash)).Result()
+	})
+	return mapCommandError(ctx, err)
 }
 
 // Increment atomically increments key and assigns its TTL only when first
@@ -105,127 +93,61 @@ func (c *Cache) Increment(ctx context.Context, key string, ttl time.Duration) (i
 	if err != nil {
 		return 0, err
 	}
-	response, err := c.command(ctx, "EVAL", incrementScript, "1", counterKey(key), strconv.FormatInt(seconds, 10))
+	value, err := await(ctx, func() (int64, error) {
+		return c.client.Eval(ctx, incrementScript, []string{counterKey(key)}, seconds).Int64()
+	})
 	if err != nil {
-		return 0, err
+		return 0, mapCommandError(ctx, err)
 	}
-	return response.integer, nil
+	return value, nil
 }
 
-func (c *Cache) command(ctx context.Context, arguments ...string) (redisResponse, error) {
-	connection, err := c.dial(ctx)
-	if err != nil {
-		return redisResponse{}, err
-	}
-	defer connection.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = connection.SetDeadline(deadline)
-	}
-	if c.password != "" {
-		authentication := []string{"AUTH"}
-		if c.username != "" {
-			authentication = append(authentication, c.username)
-		}
-		authentication = append(authentication, c.password)
-		if _, err := sendCommand(connection, authentication...); err != nil {
-			return redisResponse{}, err
-		}
-	}
-	return sendCommand(connection, arguments...)
+type commandResult[T any] struct {
+	value T
+	err   error
 }
 
-func (c *Cache) dial(ctx context.Context) (net.Conn, error) {
-	dialer := net.Dialer{}
-	if c.tls {
-		connection, err := (&tls.Dialer{NetDialer: &dialer, Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: c.serverName}}).DialContext(ctx, "tcp", c.address)
-		if err != nil {
-			return nil, safeDialError(ctx, err)
+// go-redis applies context deadlines to sockets. For a cancellable context
+// without a deadline, this select releases the caller immediately; the fixed
+// library I/O timeouts bound the lifetime of the in-flight pooled command.
+func await[T any](ctx context.Context, command func() (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if ctx.Done() == nil {
+		return command()
+	}
+	result := make(chan commandResult[T], 1)
+	go func() {
+		value, err := command()
+		result <- commandResult[T]{value: value, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case completed := <-result:
+		if err := ctx.Err(); err != nil {
+			return zero, err
 		}
-		return connection, nil
-	}
-	connection, err := dialer.DialContext(ctx, "tcp", c.address)
-	if err != nil {
-		return nil, safeDialError(ctx, err)
-	}
-	return connection, nil
-}
-
-func safeDialError(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return errUnavailable
-}
-
-func sendCommand(connection net.Conn, arguments ...string) (redisResponse, error) {
-	var request strings.Builder
-	fmt.Fprintf(&request, "*%d\r\n", len(arguments))
-	for _, argument := range arguments {
-		fmt.Fprintf(&request, "$%d\r\n%s\r\n", len(argument), argument)
-	}
-	if _, err := io.WriteString(connection, request.String()); err != nil {
-		return redisResponse{}, errUnavailable
-	}
-	response, err := readResponse(bufio.NewReader(connection))
-	if err != nil {
-		return redisResponse{}, err
-	}
-	return response, nil
-}
-
-type redisResponse struct {
-	bulk    string
-	nilBulk bool
-	integer int64
-}
-
-func readResponse(reader *bufio.Reader) (redisResponse, error) {
-	prefix, err := reader.ReadByte()
-	if err != nil {
-		return redisResponse{}, errUnavailable
-	}
-	line, err := readRESPLine(reader)
-	if err != nil {
-		return redisResponse{}, errUnavailable
-	}
-	switch prefix {
-	case '+':
-		return redisResponse{bulk: line}, nil
-	case ':':
-		integer, err := strconv.ParseInt(line, 10, 64)
-		if err != nil {
-			return redisResponse{}, errCommand
-		}
-		return redisResponse{integer: integer}, nil
-	case '$':
-		length, err := strconv.Atoi(line)
-		if err != nil {
-			return redisResponse{}, errCommand
-		}
-		if length == -1 {
-			return redisResponse{nilBulk: true}, nil
-		}
-		if length < 0 {
-			return redisResponse{}, errCommand
-		}
-		value := make([]byte, length+2)
-		if _, err := io.ReadFull(reader, value); err != nil || value[length] != '\r' || value[length+1] != '\n' {
-			return redisResponse{}, errUnavailable
-		}
-		return redisResponse{bulk: string(value[:length])}, nil
-	case '-':
-		return redisResponse{}, errCommand
-	default:
-		return redisResponse{}, errCommand
+		return completed.value, completed.err
 	}
 }
 
-func readRESPLine(reader *bufio.Reader) (string, error) {
-	line, err := reader.ReadString('\n')
-	if err != nil || !strings.HasSuffix(line, "\r\n") {
-		return "", errCommand
+func mapCommandError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
 	}
-	return strings.TrimSuffix(line, "\r\n"), nil
+	if contextError := ctx.Err(); contextError != nil {
+		return contextError
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errCommand
 }
 
 func sessionKey(tokenHash string) string { return "session:" + tokenHash }

@@ -23,6 +23,11 @@ const (
 	maxMemoryKiB   = 128 * 1024
 	maxIterations  = 10
 	maxParallelism = 16
+
+	maxEncodedHashLength = 256
+	maxParametersLength  = 32
+	maxSaltEncodedLength = 86
+	maxHashEncodedLength = 86
 )
 
 // Generate returns bytes of cryptographically secure randomness encoded as raw
@@ -76,20 +81,31 @@ type argonParameters struct {
 }
 
 func parseHash(encoded string) (argonParameters, []byte, []byte, bool) {
-	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v=19" {
+	if len(encoded) > maxEncodedHashLength {
 		return argonParameters{}, nil, nil, false
 	}
-
-	parameters, ok := parseParameters(parts[3])
+	rest, ok := strings.CutPrefix(encoded, "$argon2id$v=19$")
 	if !ok {
 		return argonParameters{}, nil, nil, false
 	}
-	salt, err := base64.RawStdEncoding.Strict().DecodeString(parts[4])
+	encodedParameters, rest, ok := strings.Cut(rest, "$")
+	if !ok || len(encodedParameters) == 0 || len(encodedParameters) > maxParametersLength {
+		return argonParameters{}, nil, nil, false
+	}
+	encodedSalt, encodedHash, ok := strings.Cut(rest, "$")
+	if !ok || len(encodedSalt) > maxSaltEncodedLength || len(encodedHash) > maxHashEncodedLength || strings.Contains(encodedHash, "$") {
+		return argonParameters{}, nil, nil, false
+	}
+
+	parameters, ok := parseParameters(encodedParameters)
+	if !ok {
+		return argonParameters{}, nil, nil, false
+	}
+	salt, err := base64.RawStdEncoding.Strict().DecodeString(encodedSalt)
 	if err != nil || len(salt) < saltLength || len(salt) > 64 {
 		return argonParameters{}, nil, nil, false
 	}
-	hash, err := base64.RawStdEncoding.Strict().DecodeString(parts[5])
+	hash, err := base64.RawStdEncoding.Strict().DecodeString(encodedHash)
 	if err != nil || len(hash) < 16 || len(hash) > 64 {
 		return argonParameters{}, nil, nil, false
 	}
@@ -97,19 +113,23 @@ func parseHash(encoded string) (argonParameters, []byte, []byte, bool) {
 }
 
 func parseParameters(encoded string) (argonParameters, bool) {
-	parts := strings.Split(encoded, ",")
-	if len(parts) != 3 {
-		return argonParameters{}, false
-	}
-	memory, ok := parsePositiveUint32(parts[0], "m=", maxMemoryKiB)
+	memoryValue, rest, ok := strings.Cut(encoded, ",")
 	if !ok {
 		return argonParameters{}, false
 	}
-	iterations, ok := parsePositiveUint32(parts[1], "t=", maxIterations)
+	iterationsValue, parallelismValue, ok := strings.Cut(rest, ",")
+	if !ok || strings.Contains(parallelismValue, ",") {
+		return argonParameters{}, false
+	}
+	memory, ok := parsePositiveUint32(memoryValue, "m=", maxMemoryKiB)
 	if !ok {
 		return argonParameters{}, false
 	}
-	parallelism, ok := parsePositiveUint32(parts[2], "p=", maxParallelism)
+	iterations, ok := parsePositiveUint32(iterationsValue, "t=", maxIterations)
+	if !ok {
+		return argonParameters{}, false
+	}
+	parallelism, ok := parsePositiveUint32(parallelismValue, "p=", maxParallelism)
 	if !ok {
 		return argonParameters{}, false
 	}

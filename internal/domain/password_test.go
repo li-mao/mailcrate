@@ -62,7 +62,31 @@ func TestGenerateRejectsNonPositiveByteCount(t *testing.T) {
 
 // This catches malformed persisted hashes being treated as valid passwords.
 func TestVerifyRejectsMalformedEncoding(t *testing.T) {
-	if Verify("$argon2id$v=19$m=1,t=1,p=1$not-base64$not-base64", "password") {
-		t.Fatal("malformed encoded hash was accepted")
+	tests := []string{
+		"$argon2id$v=19$m=1,t=1,p=1$not-base64$not-base64",
+		"$argon2id$v=19$m=131073,t=1,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAA",
+		"$argon2id$v=19$m=1,t=11,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAA",
+		"$argon2id$v=19$m=1,t=1,p=17$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAA",
+		"$argon2id$v=19$m=1,t=1,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAA$extra",
+		"argon2id$v=19$m=1,t=1,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAA",
+	}
+	for _, encoded := range tests {
+		if Verify(encoded, "password") {
+			t.Fatalf("malformed encoded hash %q was accepted", encoded)
+		}
+	}
+}
+
+// This catches parsing an attacker-controlled number of delimiter-separated
+// fields before rejecting an oversized persisted hash.
+func TestVerifyRejectsOversizedEncodingWithoutSegmentAllocation(t *testing.T) {
+	encoded := strings.Repeat("$", 257)
+	allocations := testing.AllocsPerRun(10, func() {
+		if Verify(encoded, "password") {
+			t.Fatal("oversized encoded hash was accepted")
+		}
+	})
+	if allocations != 0 {
+		t.Fatalf("Verify oversized encoding allocations = %v, want 0", allocations)
 	}
 }
