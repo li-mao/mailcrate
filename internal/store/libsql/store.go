@@ -63,6 +63,56 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 	return nil
 }
 
+// GetUserByUsername finds an account using SQLite's case-insensitive username
+// index. Callers normalize usernames before this boundary as well.
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (domain.User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `
+		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		FROM users WHERE username = ?
+	`, username))
+}
+
+// GetUserByID finds the account associated with an authenticated session.
+func (s *Store) GetUserByID(ctx context.Context, id string) (domain.User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `
+		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		FROM users WHERE id = ?
+	`, id))
+}
+
+// CreateUserIfAbsent atomically creates a bootstrap account by normalized
+// username. A conflict returns the existing account without changing it.
+func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domain.User, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.User{}, false, fmt.Errorf("begin bootstrap user transaction: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
+		VALUES (?, ?, ?, ?, NULLIF(?, ''), ?)
+		ON CONFLICT(username) DO NOTHING
+	`, user.ID, user.Username, user.PasswordHash, user.Role, user.HomeNodeID, unixNano(user.CreatedAt))
+	if err != nil {
+		return domain.User{}, false, fmt.Errorf("create bootstrap user: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return domain.User{}, false, fmt.Errorf("read bootstrap insert result: %w", err)
+	}
+	persisted, err := scanUser(tx.QueryRowContext(ctx, `
+		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		FROM users WHERE username = ?
+	`, user.Username))
+	if err != nil {
+		return domain.User{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.User{}, false, fmt.Errorf("commit bootstrap user: %w", err)
+	}
+	return persisted, rows == 1, nil
+}
+
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
 	_, err := s.db.ExecContext(ctx, query, databaseArgs(args)...)
 	return err
@@ -75,8 +125,6 @@ type transaction struct {
 var _ store.Tx = transaction{}
 
 func (t transaction) GetUserForUpdate(ctx context.Context, id string) (domain.User, error) {
-	var user domain.User
-	var createdAt int64
 	result, err := t.tx.ExecContext(ctx, `UPDATE users SET id = id WHERE id = ?`, id)
 	if err != nil {
 		return domain.User{}, fmt.Errorf("lock user: %w", err)
@@ -88,10 +136,20 @@ func (t transaction) GetUserForUpdate(ctx context.Context, id string) (domain.Us
 	if changed == 0 {
 		return domain.User{}, store.ErrNotFound
 	}
-	err = t.tx.QueryRowContext(ctx, `
+	return scanUser(t.tx.QueryRowContext(ctx, `
 		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
 		FROM users WHERE id = ?
-	`, id).Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Role, &user.HomeNodeID, &createdAt)
+	`, id))
+}
+
+type rowScanner interface {
+	Scan(...any) error
+}
+
+func scanUser(row rowScanner) (domain.User, error) {
+	var user domain.User
+	var createdAt int64
+	err := row.Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Role, &user.HomeNodeID, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.User{}, store.ErrNotFound
 	}

@@ -239,6 +239,48 @@ func TestConsumeActivationCodeReturnsRedeemedState(t *testing.T) {
 	}
 }
 
+func TestCreateUserIfAbsentPreservesExistingRoleAndPassword(t *testing.T) {
+	db := openTestStore(t)
+	createdAt := time.Date(2026, time.July, 27, 0, 0, 0, 0, time.UTC)
+	original := domain.User{
+		ID: "bootstrap-1", Username: "admin", PasswordHash: "original-hash",
+		Role: domain.RoleUser, CreatedAt: createdAt,
+	}
+	got, created, err := db.CreateUserIfAbsent(context.Background(), original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created || got.ID != original.ID {
+		t.Fatalf("first create = %#v, %t; want inserted bootstrap-1", got, created)
+	}
+
+	replacement := domain.User{
+		ID: "bootstrap-2", Username: "ADMIN", PasswordHash: "replacement-hash",
+		Role: domain.RoleAdmin, CreatedAt: createdAt.Add(time.Hour),
+	}
+	got, created, err = db.CreateUserIfAbsent(context.Background(), replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created {
+		t.Fatal("case-insensitive duplicate bootstrap user was inserted")
+	}
+	if got.ID != original.ID || got.Role != domain.RoleUser || got.PasswordHash != "original-hash" {
+		t.Fatalf("existing bootstrap user was modified: %#v", got)
+	}
+	byID, err := db.GetUserByID(context.Background(), original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byUsername, err := db.GetUserByUsername(context.Background(), "ADMIN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if byID != byUsername {
+		t.Fatalf("user lookup mismatch: %#v != %#v", byID, byUsername)
+	}
+}
+
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "control-plane.db"), "")

@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -104,9 +105,42 @@ func validateProduction(config Config) error {
 		}
 	}
 
+	return validateBootstrapAccounts(config)
+}
+
+// ValidateServer checks the dependencies used by the executable. Load keeps
+// development configuration permissive for library tools, while the server
+// fails before attempting database or Redis connections when required local
+// settings are absent.
+func ValidateServer(config Config) error {
+	if err := validateAppEnv(config.AppEnv); err != nil {
+		return err
+	}
+	if config.AppEnv == "production" {
+		return validateProduction(config)
+	}
+	if strings.TrimSpace(config.HTTPAddr) == "" {
+		return fmt.Errorf("HTTP_ADDR is required to start the server")
+	}
+	if strings.TrimSpace(config.SessionSecret) == "" {
+		return fmt.Errorf("SESSION_SECRET is required to start the server")
+	}
+	if err := validateDevelopmentOrigin(config.PublicOrigin); err != nil {
+		return err
+	}
+	if err := validateDevelopmentTursoURL(config.TursoURL); err != nil {
+		return err
+	}
+	if err := validateDevelopmentRedisURL(config.RedisURL); err != nil {
+		return err
+	}
+	return validateBootstrapAccounts(config)
+}
+
+func validateBootstrapAccounts(config Config) error {
 	bootstrapUsers := append([]BootstrapUser{config.BootstrapAdmin}, config.BootstrapUsers...)
 	if len(bootstrapUsers) != 4 {
-		return fmt.Errorf("exactly four bootstrap users are required in production")
+		return fmt.Errorf("exactly four bootstrap users are required")
 	}
 	usernames := make(map[string]struct{}, len(bootstrapUsers))
 	for index, user := range bootstrapUsers {
@@ -119,7 +153,7 @@ func validateProduction(config Config) error {
 		}
 		normalizedUsername := normalizeUsername(user.Username)
 		if _, exists := usernames[normalizedUsername]; exists {
-			return fmt.Errorf("BOOTSTRAP usernames must be unique in production")
+			return fmt.Errorf("BOOTSTRAP usernames must be unique")
 		}
 		usernames[normalizedUsername] = struct{}{}
 	}
@@ -134,11 +168,48 @@ func validateAppEnv(appEnv string) error {
 }
 
 func validateOrigin(origin string) error {
-	parsed, err := url.ParseRequestURI(origin)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" {
+	if _, err := canonicalOrigin(origin, false); err != nil {
 		return fmt.Errorf("PUBLIC_ORIGIN must be an absolute HTTPS origin in production")
 	}
 	return nil
+}
+
+func validateDevelopmentOrigin(origin string) error {
+	if _, err := canonicalOrigin(origin, true); err != nil {
+		return fmt.Errorf("PUBLIC_ORIGIN must be an absolute HTTP or HTTPS origin to start the development server")
+	}
+	return nil
+}
+
+func canonicalOrigin(origin string, allowHTTP bool) (string, error) {
+	parsed, err := url.ParseRequestURI(origin)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery {
+		return "", fmt.Errorf("invalid origin")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && !(allowHTTP && scheme == "http") {
+		return "", fmt.Errorf("invalid origin scheme")
+	}
+	hostname := strings.ToLower(parsed.Hostname())
+	if hostname == "" {
+		return "", fmt.Errorf("invalid origin host")
+	}
+	port := parsed.Port()
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		return "", fmt.Errorf("origin contains a default port")
+	}
+	host := hostname
+	if strings.Contains(hostname, ":") {
+		host = "[" + hostname + "]"
+	}
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	}
+	canonical := scheme + "://" + host
+	if origin != canonical {
+		return "", fmt.Errorf("origin is not canonical")
+	}
+	return canonical, nil
 }
 
 func validateMailDomain(domain string) error {
@@ -169,8 +240,27 @@ func validateTursoURL(rawURL string) error {
 
 func validateRedisURL(rawURL string) error {
 	parsed, err := url.ParseRequestURI(rawURL)
+	if err != nil || parsed.Scheme != "rediss" || parsed.Hostname() == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("REDIS_URL must be a rediss URL in production")
+	}
+	return nil
+}
+
+func validateDevelopmentTursoURL(rawURL string) error {
+	parsed, err := url.ParseRequestURI(rawURL)
+	if err == nil && parsed.Scheme == "file" && (parsed.Opaque != "" || parsed.Path != "") && parsed.RawQuery == "" && parsed.Fragment == "" {
+		return nil
+	}
+	if err := validateTursoURL(rawURL); err != nil {
+		return fmt.Errorf("TURSO_URL must be a file, libsql, or HTTPS URL to start the development server")
+	}
+	return nil
+}
+
+func validateDevelopmentRedisURL(rawURL string) error {
+	parsed, err := url.ParseRequestURI(rawURL)
 	if err != nil || (parsed.Scheme != "redis" && parsed.Scheme != "rediss") || parsed.Hostname() == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return fmt.Errorf("REDIS_URL must be a redis or rediss URL in production")
+		return fmt.Errorf("REDIS_URL must be a redis or rediss URL to start the development server")
 	}
 	return nil
 }

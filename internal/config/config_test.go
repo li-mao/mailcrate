@@ -43,6 +43,24 @@ func TestLoadRejectsPublicOriginWithPath(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsNonCanonicalPublicOrigin(t *testing.T) {
+	for _, origin := range []string{
+		"https://control.mail.example.com/",
+		"https://control.mail.example.com:443",
+		"https://CONTROL.mail.example.com",
+	} {
+		t.Run(origin, func(t *testing.T) {
+			setValidEnv(t)
+			t.Setenv("PUBLIC_ORIGIN", origin)
+
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "PUBLIC_ORIGIN") {
+				t.Fatalf("expected canonical PUBLIC_ORIGIN error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsUnknownAppEnv(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -93,6 +111,16 @@ func TestLoadRejectsInvalidServiceURLs(t *testing.T) {
 				t.Fatalf("expected %s error, got %v", test.key, err)
 			}
 		})
+	}
+}
+
+func TestLoadRejectsPlaintextRedisInProduction(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("REDIS_URL", "redis://cache.example.com:6379")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "REDIS_URL") {
+		t.Fatalf("expected REDIS_URL TLS error, got %v", err)
 	}
 }
 
@@ -161,6 +189,30 @@ func TestLoadReadsProductionConfiguration(t *testing.T) {
 	}
 	if got.BootstrapUsers[2].Password != "user-3-password" {
 		t.Error("BootstrapUsers[2].Password was not loaded")
+	}
+}
+
+func TestValidateServerRejectsIncompleteDevelopmentConfiguration(t *testing.T) {
+	configuration := Config{AppEnv: "development", HTTPAddr: ":8080"}
+	if err := ValidateServer(configuration); err == nil {
+		t.Fatal("ValidateServer accepted missing development dependencies")
+	}
+}
+
+func TestValidateServerAllowsDevelopmentRedisAndLocalDatabase(t *testing.T) {
+	configuration := Config{
+		AppEnv: "development", HTTPAddr: ":8080", PublicOrigin: "http://localhost:8080",
+		TursoURL: "file:control-plane.db", RedisURL: "redis://localhost:6379",
+		SessionSecret:  "development-session-secret",
+		BootstrapAdmin: BootstrapUser{Username: "admin", Password: "admin-password"},
+		BootstrapUsers: []BootstrapUser{
+			{Username: "user-1", Password: "user-1-password"},
+			{Username: "user-2", Password: "user-2-password"},
+			{Username: "user-3", Password: "user-3-password"},
+		},
+	}
+	if err := ValidateServer(configuration); err != nil {
+		t.Fatalf("ValidateServer rejected valid development configuration: %v", err)
 	}
 }
 

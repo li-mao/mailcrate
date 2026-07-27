@@ -1,0 +1,300 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/limao/mailsendbox/internal/cache"
+	"github.com/limao/mailsendbox/internal/clock"
+	"github.com/limao/mailsendbox/internal/domain"
+)
+
+func TestLoginNormalizesUsernameAndStoresOnlyHashedToken(t *testing.T) {
+	passwordHash, err := domain.Hash("correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := newMemoryUsers(domain.User{ID: "user-1", Username: "known-user", PasswordHash: passwordHash, Role: domain.RoleUser})
+	sessions := newMemorySessions()
+	now := time.Date(2026, time.July, 27, 12, 0, 0, 0, time.UTC)
+	auth, err := NewAuthService(users, sessions, clock.Fixed{Value: now}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	session, err := auth.Login(context.Background(), " Known-User ", "correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Token == "" {
+		t.Fatal("Login returned an empty token")
+	}
+	if !session.ExpiresAt.Equal(now.Add(24 * time.Hour)) {
+		t.Fatalf("ExpiresAt = %v, want %v", session.ExpiresAt, now.Add(24*time.Hour))
+	}
+	if sessions.lastTokenHash == session.Token {
+		t.Fatal("cache received the raw session token")
+	}
+	if len(sessions.lastTokenHash) != 64 {
+		t.Fatalf("cached token hash length = %d, want 64 hex characters", len(sessions.lastTokenHash))
+	}
+	if sessions.lastUserID != "user-1" {
+		t.Fatalf("cached user ID = %q, want user-1", sessions.lastUserID)
+	}
+	if sessions.contains("correct password") {
+		t.Fatal("cache contains the raw password")
+	}
+
+	got, err := auth.Authenticate(context.Background(), session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "user-1" || got.Role != domain.RoleUser {
+		t.Fatalf("Authenticate user = %#v, want user-1 with user role", got)
+	}
+}
+
+func TestInvalidLoginDoesNotRevealAccountExistence(t *testing.T) {
+	passwordHash, err := domain.Hash("correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := newMemoryUsers(domain.User{ID: "user-1", Username: "known-user", PasswordHash: passwordHash, Role: domain.RoleUser})
+	auth, err := NewAuthService(users, newMemorySessions(), clock.System{}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, knownErr := auth.Login(context.Background(), "known-user", "wrong")
+	_, unknownErr := auth.Login(context.Background(), "unknown-user", "wrong")
+	if !errors.Is(knownErr, ErrInvalidCredentials) || !errors.Is(unknownErr, ErrInvalidCredentials) {
+		t.Fatalf("login errors = %v and %v, want ErrInvalidCredentials", knownErr, unknownErr)
+	}
+	if knownErr.Error() != unknownErr.Error() {
+		t.Fatalf("account enumeration: %q != %q", knownErr, unknownErr)
+	}
+}
+
+func TestLogoutInvalidatesSession(t *testing.T) {
+	passwordHash, err := domain.Hash("correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := newMemorySessions()
+	auth, err := NewAuthService(newMemoryUsers(domain.User{ID: "user-1", Username: "user", PasswordHash: passwordHash}), sessions, clock.System{}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := auth.Login(context.Background(), "user", "correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Logout(context.Background(), session.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.Authenticate(context.Background(), session.Token); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("Authenticate after logout error = %v, want ErrUnauthenticated", err)
+	}
+}
+
+func TestBootstrapCreatesExactlyFourNormalizedAccountsIdempotently(t *testing.T) {
+	users := newMemoryUsers()
+	now := time.Date(2026, time.July, 27, 12, 0, 0, 0, time.UTC)
+	configuration := BootstrapConfig{
+		Admin: BootstrapCredential{Username: " Admin ", Password: "admin password"},
+		Users: []BootstrapCredential{
+			{Username: " User-1 ", Password: "user one password"},
+			{Username: "USER-2", Password: "user two password"},
+			{Username: "user-3", Password: "user three password"},
+		},
+	}
+
+	if err := Bootstrap(context.Background(), users, configuration, clock.Fixed{Value: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Bootstrap(context.Background(), users, configuration, clock.Fixed{Value: now.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(users.byID) != 4 {
+		t.Fatalf("bootstrap user count = %d, want 4", len(users.byID))
+	}
+	admin, err := users.GetUserByUsername(context.Background(), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admin.Role != domain.RoleAdmin || !domain.Verify(admin.PasswordHash, "admin password") {
+		t.Fatalf("admin account has wrong role or password")
+	}
+	for _, username := range []string{"user-1", "user-2", "user-3"} {
+		user, err := users.GetUserByUsername(context.Background(), username)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if user.Role != domain.RoleUser {
+			t.Fatalf("%s role = %q, want user", username, user.Role)
+		}
+	}
+}
+
+func TestBootstrapDoesNotModifyExistingRoleOrPassword(t *testing.T) {
+	existingHash, err := domain.Hash("original password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := newMemoryUsers(domain.User{
+		ID: "existing", Username: "admin", PasswordHash: existingHash, Role: domain.RoleUser,
+		CreatedAt: time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC),
+	})
+	configuration := BootstrapConfig{
+		Admin: BootstrapCredential{Username: "ADMIN", Password: "replacement password"},
+		Users: []BootstrapCredential{
+			{Username: "user-1", Password: "password-1"},
+			{Username: "user-2", Password: "password-2"},
+			{Username: "user-3", Password: "password-3"},
+		},
+	}
+	if err := Bootstrap(context.Background(), users, configuration, clock.System{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := users.GetUserByUsername(context.Background(), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Role != domain.RoleUser {
+		t.Fatalf("existing role changed to %q", got.Role)
+	}
+	if !domain.Verify(got.PasswordHash, "original password") {
+		t.Fatal("existing password was changed")
+	}
+}
+
+func TestBootstrapRejectsWrongAccountCountAndDuplicateNames(t *testing.T) {
+	validAdmin := BootstrapCredential{Username: "admin", Password: "admin password"}
+	for _, test := range []struct {
+		name   string
+		config BootstrapConfig
+	}{
+		{
+			name: "not three users",
+			config: BootstrapConfig{Admin: validAdmin, Users: []BootstrapCredential{
+				{Username: "user-1", Password: "password-1"},
+				{Username: "user-2", Password: "password-2"},
+			}},
+		},
+		{
+			name: "duplicate normalized username",
+			config: BootstrapConfig{Admin: validAdmin, Users: []BootstrapCredential{
+				{Username: " ADMIN ", Password: "password-1"},
+				{Username: "user-2", Password: "password-2"},
+				{Username: "user-3", Password: "password-3"},
+			}},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := Bootstrap(context.Background(), newMemoryUsers(), test.config, clock.System{}); err == nil {
+				t.Fatal("Bootstrap succeeded with invalid account configuration")
+			}
+		})
+	}
+}
+
+type memoryUsers struct {
+	mu         sync.Mutex
+	byID       map[string]domain.User
+	byUsername map[string]string
+}
+
+func newMemoryUsers(initial ...domain.User) *memoryUsers {
+	users := &memoryUsers{byID: make(map[string]domain.User), byUsername: make(map[string]string)}
+	for _, user := range initial {
+		users.byID[user.ID] = user
+		users.byUsername[user.Username] = user.ID
+	}
+	return users
+}
+
+func (m *memoryUsers) GetUserByUsername(_ context.Context, username string) (domain.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.byUsername[username]
+	if !ok {
+		return domain.User{}, ErrUserNotFound
+	}
+	return m.byID[id], nil
+}
+
+func (m *memoryUsers) GetUserByID(_ context.Context, id string) (domain.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.byID[id]
+	if !ok {
+		return domain.User{}, ErrUserNotFound
+	}
+	return user, nil
+}
+
+func (m *memoryUsers) CreateUserIfAbsent(_ context.Context, user domain.User) (domain.User, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.byUsername[user.Username]; ok {
+		return m.byID[id], false, nil
+	}
+	m.byID[user.ID] = user
+	m.byUsername[user.Username] = user.ID
+	return user, true, nil
+}
+
+type memorySessions struct {
+	mu            sync.Mutex
+	values        map[string]string
+	lastTokenHash string
+	lastUserID    string
+}
+
+func newMemorySessions() *memorySessions {
+	return &memorySessions{values: make(map[string]string)}
+}
+
+func (m *memorySessions) PutSession(_ context.Context, tokenHash, userID string, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.values[tokenHash] = userID
+	m.lastTokenHash = tokenHash
+	m.lastUserID = userID
+	return nil
+}
+
+func (m *memorySessions) GetSession(_ context.Context, tokenHash string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	userID, ok := m.values[tokenHash]
+	if !ok {
+		return "", cache.ErrNotFound
+	}
+	return userID, nil
+}
+
+func (m *memorySessions) DeleteSession(_ context.Context, tokenHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.values, tokenHash)
+	return nil
+}
+
+func (m *memorySessions) Increment(context.Context, string, time.Duration) (int64, error) {
+	return 1, nil
+}
+
+func (m *memorySessions) contains(value string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, userID := range m.values {
+		if key == value || userID == value {
+			return true
+		}
+	}
+	return false
+}
