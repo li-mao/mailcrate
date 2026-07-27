@@ -96,12 +96,12 @@ fixed where required, and verified.
   zero, and values above 65535 are rejected. Boundary tests retain ports 1 and
   65535 as valid.
 - Panic recovery now runs handlers through a transactional response writer.
-  It buffers at most 64 KiB of downstream headers, status, and body, committing
-  them only after a normal handler return. A panic discards partial output and
-  returns only the unified 500 JSON error.
-- A response exceeding 64 KiB marks the transaction failed, releases its body
-  buffer, and returns the same small unified 500 JSON error. The API does not
-  expose streaming or large-response endpoints in this task.
+  It buffers downstream headers and status plus at most 64 KiB of body,
+  committing them only after a normal handler return. A panic discards partial
+  output and returns only the unified 500 JSON error.
+- A response body exceeding 64 KiB marks the transaction failed, releases its
+  body buffer, and returns the same small unified 500 JSON error. The API does
+  not expose streaming or large-response endpoints in this task.
 - Logout tests now verify the deletion Cookie retains the creation Cookie's
   Path, Secure, HttpOnly, and SameSite attributes.
 - Added a regression test proving a forged CSRF Cookie remains invalid even
@@ -127,8 +127,56 @@ fixed where required, and verified.
 
 ### Concerns
 
-- Transactional response recovery deliberately caps all Task 4 API responses
-  at 64 KiB. A future download or streaming API must be placed outside this
-  middleware or use a separately designed bounded streaming error contract.
+- Transactional response recovery deliberately caps all Task 4 API response
+  bodies at 64 KiB. A future download or streaming API must be placed outside
+  this middleware or use a separately designed bounded streaming error contract.
 - Live authenticated Turso and Upstash integration remains unavailable in this
   workspace.
+
+---
+
+## Review fix round 2 - bounded and transactional response metadata
+
+### Status
+
+DONE_WITH_CONCERNS. All open re-review findings are fixed and verified.
+
+### Changes
+
+- Added a separate 16 KiB response-header limit. The check covers the final
+  merged application headers and outer request-ID/security headers using HTTP/1
+  key/value line serialization size plus the terminating CRLF.
+- Header accounting subtracts each component from a bounded remaining budget;
+  it never adds attacker-influenced lengths and therefore cannot overflow.
+- Headers are checked before their snapshot is cloned. Oversized buffered
+  headers are marked failed immediately, discarded, and replaced with the
+  unified 500 JSON response. The merged headers are checked again before any
+  status, header, or body reaches the live writer.
+- `WriteHeader` and the first body `Write` now freeze a cloned header snapshot.
+  Subsequent mutations through `Header()` cannot change the successful response.
+- `WriteHeader` validates the standard 100..999 range immediately. Invalid
+  codes panic inside the protected handler call and become the unified 500 JSON
+  response instead of panicking during deferred live commit.
+- Body overflow remains atomic: a previously buffered prefix is discarded when
+  a later write exceeds the 64 KiB body budget.
+- The transactional writer intentionally does not implement `http.Flusher`,
+  `http.Hijacker`, or streaming behavior.
+
+### TDD and verification record
+
+| Command | Result |
+| --- | --- |
+| `go test ./internal/httpapi -run 'TestRecoveryFailsSafelyWhenResponseHeadersExceedLimit\|TestBufferedResponseFreezesHeadersWhenStatusIsWritten\|TestRecoveryConvertsInvalidStatusCodeToJSONError\|TestRecoveryFailsSafelyWhenResponseExceedsBufferLimit' -count=1 -v` before fixes | Expected RED: a 16 KiB header returned 204; post-WriteHeader mutations escaped; invalid status 99 panicked from deferred live commit. Existing partial-body overflow remained safe. |
+| Focused header-limit, header-freeze, invalid-status, panic, and body-overflow tests after fixes | PASS. |
+| `go test ./internal/config ./internal/service ./internal/httpapi -count=1 -v` | PASS. |
+| `go test -race ./internal/config ./internal/service ./internal/httpapi -count=1` | PASS. |
+| `go vet ./...` | PASS; no diagnostics. |
+| `go test ./... -count=1` | PASS for every package; the approved unsandboxed run allowed existing miniredis tests to bind localhost. |
+| `git diff --check` | PASS. |
+
+### Concerns
+
+- Task 4 API responses are deliberately limited to 16 KiB of serialized
+  application headers and 64 KiB of body. Future streaming/download endpoints
+  require a different middleware contract.
+- Live authenticated Turso and Upstash integration remains unavailable.

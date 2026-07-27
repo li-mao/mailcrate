@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -20,9 +21,13 @@ const (
 	CSRFCookieName      = "mailsendbox_csrf"
 	CSRFHeaderName      = "X-CSRF-Token"
 	responseBufferLimit = 64 << 10
+	responseHeaderLimit = 16 << 10
 )
 
-var errResponseBufferLimit = errors.New("HTTP response exceeds buffer limit")
+var (
+	errResponseBufferLimit = errors.New("HTTP response exceeds body buffer limit")
+	errResponseHeaderLimit = errors.New("HTTP response exceeds header buffer limit")
+)
 
 type requestIDKey struct{}
 
@@ -112,7 +117,9 @@ func recoverPanics(next http.Handler) http.Handler {
 				writeAPIError(response, request, http.StatusInternalServerError, "internal_error", "internal server error")
 				return
 			}
-			buffered.commit(response)
+			if err := buffered.commit(response); err != nil {
+				writeAPIError(response, request, http.StatusInternalServerError, "internal_error", "internal server error")
+			}
 		}()
 		next.ServeHTTP(buffered, request)
 		completed = true
@@ -120,11 +127,12 @@ func recoverPanics(next http.Handler) http.Handler {
 }
 
 type bufferedResponseWriter struct {
-	header   http.Header
-	body     bytes.Buffer
-	status   int
-	limit    int
-	overflow bool
+	header       http.Header
+	frozenHeader http.Header
+	body         bytes.Buffer
+	status       int
+	limit        int
+	overflow     bool
 }
 
 func newBufferedResponseWriter(limit int) *bufferedResponseWriter {
@@ -136,14 +144,22 @@ func (w *bufferedResponseWriter) Header() http.Header {
 }
 
 func (w *bufferedResponseWriter) WriteHeader(status int) {
+	if status < 100 || status > 999 {
+		panic(fmt.Sprintf("invalid WriteHeader code %d", status))
+	}
 	if w.status == 0 {
 		w.status = status
+		if !headerWithinLimit(w.header, responseHeaderLimit) {
+			w.overflow = true
+			return
+		}
+		w.frozenHeader = w.header.Clone()
 	}
 }
 
 func (w *bufferedResponseWriter) Write(value []byte) (int, error) {
 	if w.status == 0 {
-		w.status = http.StatusOK
+		w.WriteHeader(http.StatusOK)
 	}
 	if w.overflow || len(value) > w.limit-w.body.Len() {
 		w.overflow = true
@@ -153,18 +169,49 @@ func (w *bufferedResponseWriter) Write(value []byte) (int, error) {
 	return w.body.Write(value)
 }
 
-func (w *bufferedResponseWriter) commit(response http.ResponseWriter) {
-	for name, values := range w.header {
+func (w *bufferedResponseWriter) commit(response http.ResponseWriter) error {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	finalHeader := response.Header().Clone()
+	for name, values := range w.frozenHeader {
+		finalHeader[name] = append([]string(nil), values...)
+	}
+	if !headerWithinLimit(finalHeader, responseHeaderLimit) {
+		return errResponseHeaderLimit
+	}
+	for name, values := range w.frozenHeader {
 		response.Header()[name] = append([]string(nil), values...)
 	}
-	status := w.status
-	if status == 0 {
-		status = http.StatusOK
-	}
-	response.WriteHeader(status)
+	response.WriteHeader(w.status)
 	if w.body.Len() > 0 {
 		_, _ = response.Write(w.body.Bytes())
 	}
+	return nil
+}
+
+func headerWithinLimit(header http.Header, limit int) bool {
+	if limit < 2 {
+		return false
+	}
+	remaining := limit - 2 // Final CRLF after the header block.
+	for name, values := range header {
+		for _, value := range values {
+			if len(name) > remaining {
+				return false
+			}
+			remaining -= len(name)
+			if remaining < 4 { // ": " plus the line-ending CRLF.
+				return false
+			}
+			remaining -= 4
+			if len(value) > remaining {
+				return false
+			}
+			remaining -= len(value)
+		}
+	}
+	return true
 }
 
 func bodyLimit(limit int64, next http.Handler) http.Handler {

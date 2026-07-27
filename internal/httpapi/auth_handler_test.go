@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -433,7 +434,8 @@ func TestRecoveryDiscardsPartiallyWrittenResponse(t *testing.T) {
 
 func TestRecoveryFailsSafelyWhenResponseExceedsBufferLimit(t *testing.T) {
 	handler := securityHeaders(true, requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
-		_, _ = response.Write(bytes.Repeat([]byte("x"), responseBufferLimit+1))
+		_, _ = response.Write([]byte("partial response"))
+		_, _ = response.Write(bytes.Repeat([]byte("x"), responseBufferLimit))
 	}))))
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
@@ -443,8 +445,89 @@ func TestRecoveryFailsSafelyWhenResponseExceedsBufferLimit(t *testing.T) {
 	if rr.Body.Len() >= responseBufferLimit {
 		t.Fatalf("oversized response body length = %d, want bounded JSON error", rr.Body.Len())
 	}
+	if strings.Contains(rr.Body.String(), "partial response") {
+		t.Fatalf("partial body escaped overflow recovery: %q", rr.Body.String())
+	}
 	if got := decodeAPIError(t, rr); got.Code != "internal_error" {
 		t.Fatalf("oversized response error = %#v", got)
+	}
+}
+
+func TestRecoveryFailsSafelyWhenResponseHeadersExceedLimit(t *testing.T) {
+	handler := securityHeaders(true, requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("X-Oversized", strings.Repeat("h", 16<<10))
+		response.WriteHeader(http.StatusNoContent)
+	}))))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("oversized header status = %d, want 500", rr.Code)
+	}
+	if rr.Header().Get("X-Oversized") != "" {
+		t.Fatal("oversized buffered header escaped recovery")
+	}
+	if got := decodeAPIError(t, rr); got.Code != "internal_error" {
+		t.Fatalf("oversized header error = %#v", got)
+	}
+}
+
+func TestBufferedResponseFreezesHeadersWhenStatusIsWritten(t *testing.T) {
+	handler := recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("X-Frozen", "before")
+		response.WriteHeader(http.StatusCreated)
+		response.Header().Set("X-Frozen", "after")
+		response.Header().Set("X-Late", "must-not-escape")
+		_, _ = response.Write([]byte("created"))
+	}))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusCreated || rr.Body.String() != "created" {
+		t.Fatalf("response = %d %q, want 201 created", rr.Code, rr.Body.String())
+	}
+	if got := rr.Header().Get("X-Frozen"); got != "before" {
+		t.Fatalf("frozen header = %q, want before", got)
+	}
+	if got := rr.Header().Get("X-Late"); got != "" {
+		t.Fatalf("late header escaped freeze: %q", got)
+	}
+}
+
+func TestBufferedResponseFreezesHeadersOnFirstBodyWrite(t *testing.T) {
+	handler := recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("X-Frozen", "before")
+		_, _ = response.Write([]byte("first"))
+		response.Header().Set("X-Frozen", "after")
+		response.Header().Set("X-Late", "must-not-escape")
+		_, _ = response.Write([]byte(" second"))
+	}))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if rr.Code != http.StatusOK || rr.Body.String() != "first second" {
+		t.Fatalf("response = %d %q, want 200 first second", rr.Code, rr.Body.String())
+	}
+	if got := rr.Header().Get("X-Frozen"); got != "before" {
+		t.Fatalf("frozen header = %q, want before", got)
+	}
+	if got := rr.Header().Get("X-Late"); got != "" {
+		t.Fatalf("late header escaped freeze: %q", got)
+	}
+}
+
+func TestRecoveryConvertsInvalidStatusCodeToJSONError(t *testing.T) {
+	for _, status := range []int{99, 1000} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			handler := requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+				response.WriteHeader(status)
+			})))
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+			if rr.Code != http.StatusInternalServerError {
+				t.Fatalf("invalid status response = %d, want 500", rr.Code)
+			}
+			if got := decodeAPIError(t, rr); got.Code != "internal_error" || got.RequestID == "" {
+				t.Fatalf("invalid status error = %#v", got)
+			}
+		})
 	}
 }
 
