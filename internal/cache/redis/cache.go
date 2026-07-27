@@ -19,9 +19,10 @@ var (
 )
 
 const (
-	dialTimeout  = 5 * time.Second
-	readTimeout  = 3 * time.Second
-	writeTimeout = 3 * time.Second
+	dialTimeout          = 5 * time.Second
+	readTimeout          = 3 * time.Second
+	writeTimeout         = 3 * time.Second
+	maxOperationDuration = time.Second
 
 	incrementScript = "local value = redis.call('INCR', KEYS[1]); if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return value"
 )
@@ -57,17 +58,17 @@ func (c *Cache) PutSession(ctx context.Context, tokenHash, userID string, ttl ti
 	if ttl <= 0 {
 		return errInvalidTTL
 	}
-	_, err := await(ctx, func() (string, error) {
-		return c.client.Set(ctx, sessionKey(tokenHash), userID, ttl).Result()
-	})
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	_, err := c.client.Set(commandContext, sessionKey(tokenHash), userID, ttl).Result()
 	return mapCommandError(ctx, err)
 }
 
 // GetSession returns the user ID associated with a non-expired hashed token.
 func (c *Cache) GetSession(ctx context.Context, tokenHash string) (string, error) {
-	value, err := await(ctx, func() (string, error) {
-		return c.client.Get(ctx, sessionKey(tokenHash)).Result()
-	})
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	value, err := c.client.Get(commandContext, sessionKey(tokenHash)).Result()
 	if errors.Is(err, goredis.Nil) {
 		return "", cache.ErrNotFound
 	}
@@ -80,9 +81,9 @@ func (c *Cache) GetSession(ctx context.Context, tokenHash string) (string, error
 // DeleteSession makes a session token unusable. Deleting a missing token is
 // successful, matching Redis DEL's idempotent behavior.
 func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
-	_, err := await(ctx, func() (int64, error) {
-		return c.client.Del(ctx, sessionKey(tokenHash)).Result()
-	})
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	_, err := c.client.Del(commandContext, sessionKey(tokenHash)).Result()
 	return mapCommandError(ctx, err)
 }
 
@@ -93,45 +94,19 @@ func (c *Cache) Increment(ctx context.Context, key string, ttl time.Duration) (i
 	if err != nil {
 		return 0, err
 	}
-	value, err := await(ctx, func() (int64, error) {
-		return c.client.Eval(ctx, incrementScript, []string{counterKey(key)}, seconds).Int64()
-	})
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	value, err := c.client.Eval(commandContext, incrementScript, []string{counterKey(key)}, seconds).Int64()
 	if err != nil {
 		return 0, mapCommandError(ctx, err)
 	}
 	return value, nil
 }
 
-type commandResult[T any] struct {
-	value T
-	err   error
-}
-
-// go-redis applies context deadlines to sockets. For a cancellable context
-// without a deadline, this select releases the caller immediately; the fixed
-// library I/O timeouts bound the lifetime of the in-flight pooled command.
-func await[T any](ctx context.Context, command func() (T, error)) (T, error) {
-	var zero T
-	if err := ctx.Err(); err != nil {
-		return zero, err
-	}
-	if ctx.Done() == nil {
-		return command()
-	}
-	result := make(chan commandResult[T], 1)
-	go func() {
-		value, err := command()
-		result <- commandResult[T]{value: value, err: err}
-	}()
-	select {
-	case <-ctx.Done():
-		return zero, ctx.Err()
-	case completed := <-result:
-		if err := ctx.Err(); err != nil {
-			return zero, err
-		}
-		return completed.value, completed.err
-	}
+// Close releases all pooled Redis connections. The concrete cache exposes
+// lifecycle control without widening the shared cache.Cache interface.
+func (c *Cache) Close() error {
+	return c.client.Close()
 }
 
 func mapCommandError(ctx context.Context, err error) error {

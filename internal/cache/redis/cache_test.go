@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	miniredis "github.com/alicebob/miniredis/v2"
+	miniredisserver "github.com/alicebob/miniredis/v2/server"
 	"github.com/limao/mailsendbox/internal/cache"
 )
 
@@ -18,13 +20,38 @@ func TestNewConfiguresRedissTLSAndConnectionPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.client.Close() })
+	t.Cleanup(func() { _ = c.Close() })
 	options := c.client.Options()
 	if options.TLSConfig == nil || options.TLSConfig.MinVersion < tls.VersionTLS12 || options.TLSConfig.ServerName != "cache.example.com" {
 		t.Fatal("rediss URL did not configure TLS 1.2+ with endpoint SNI")
 	}
 	if options.PoolSize <= 1 {
 		t.Fatalf("Redis pool size = %d, want greater than 1", options.PoolSize)
+	}
+}
+
+func TestCloseReleasesRedisConnections(t *testing.T) {
+	server := miniredis.RunT(t)
+	c, err := New("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.PutSession(context.Background(), "token-hash", "user-1", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if server.CurrentConnectionCount() == 0 {
+		t.Fatal("Redis client did not retain a pooled connection")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for server.CurrentConnectionCount() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := server.CurrentConnectionCount(); got != 0 {
+		t.Fatalf("connections after Close = %d, want 0", got)
 	}
 }
 
@@ -139,7 +166,7 @@ func TestGetSessionReturnsWhenContextCanceledWithoutDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.client.Close() })
+	t.Cleanup(func() { _ = c.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
@@ -152,6 +179,11 @@ func TestGetSessionReturnsWhenContextCanceledWithoutDeadline(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Redis client did not connect")
 	}
+	select {
+	case <-server.received:
+	case <-time.After(time.Second):
+		t.Fatal("Redis client did not begin an in-flight command")
+	}
 	cancel()
 
 	select {
@@ -159,8 +191,72 @@ func TestGetSessionReturnsWhenContextCanceledWithoutDeadline(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("GetSession cancellation error = %v, want context.Canceled", err)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(2 * time.Second):
 		t.Fatal("GetSession did not return promptly after context cancellation")
+	}
+	select {
+	case <-server.closed:
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("GetSession returned while the canceled Redis I/O continued in the background")
+	}
+}
+
+func TestCanceledIncrementClosesConnectionWithoutRetrying(t *testing.T) {
+	server := miniredis.RunT(t)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var evalCalls atomic.Int32
+	server.Server().SetPreHook(func(_ *miniredisserver.Peer, command string, _ ...string) bool {
+		if command != "EVAL" {
+			return false
+		}
+		evalCalls.Add(1)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		return true
+	})
+	c, err := New("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := c.Increment(ctx, "rate:user-1", time.Minute)
+		result <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("Increment did not reach EVAL")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Increment cancellation error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Increment did not exit within its bounded deadline")
+	}
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for server.CurrentConnectionCount() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := server.CurrentConnectionCount(); got != 0 {
+		t.Fatalf("connections after canceled Increment = %d, want 0", got)
+	}
+	if got := evalCalls.Load(); got != 1 {
+		t.Fatalf("EVAL calls after cancellation = %d, want 1", got)
+	}
+	if server.Exists(counterKey("rate:user-1")) {
+		t.Fatal("canceled blocked Increment created a counter")
 	}
 }
 
@@ -171,13 +267,15 @@ func newTestCache(t *testing.T) (*Cache, *miniredis.Miniredis) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.client.Close() })
+	t.Cleanup(func() { _ = c.Close() })
 	return c, server
 }
 
 type stalledRedis struct {
 	listener net.Listener
 	accepted chan struct{}
+	received chan struct{}
+	closed   chan struct{}
 	mu       sync.Mutex
 	conns    []net.Conn
 }
@@ -188,7 +286,12 @@ func newStalledRedis(t *testing.T) *stalledRedis {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &stalledRedis{listener: listener, accepted: make(chan struct{}, 1)}
+	server := &stalledRedis{
+		listener: listener,
+		accepted: make(chan struct{}, 1),
+		received: make(chan struct{}, 1),
+		closed:   make(chan struct{}, 1),
+	}
 	go server.serve()
 	t.Cleanup(func() {
 		_ = listener.Close()
@@ -212,9 +315,32 @@ func (s *stalledRedis) serve() {
 		s.mu.Lock()
 		s.conns = append(s.conns, connection)
 		s.mu.Unlock()
+		go s.watch(connection)
 		select {
 		case s.accepted <- struct{}{}:
 		default:
+		}
+	}
+}
+
+func (s *stalledRedis) watch(connection net.Conn) {
+	buffer := make([]byte, 4096)
+	reported := false
+	for {
+		bytesRead, err := connection.Read(buffer)
+		if bytesRead > 0 && !reported {
+			reported = true
+			select {
+			case s.received <- struct{}{}:
+			default:
+			}
+		}
+		if err != nil {
+			select {
+			case s.closed <- struct{}{}:
+			default:
+			}
+			return
 		}
 	}
 }
