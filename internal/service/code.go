@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	ErrActivationCodeCountInvalid = errors.New("activation code count must be between 1 and 100")
-	ErrActivationForbidden        = errors.New("activation operation is forbidden")
-	ErrActivationRejected         = errors.New("formal activation was rejected")
+	ErrActivationCodeCountInvalid   = errors.New("activation code count must be between 1 and 100")
+	ErrActivationCodeNotDisableable = errors.New("activation code cannot be disabled")
+	ErrActivationForbidden          = errors.New("activation operation is forbidden")
+	ErrActivationRejected           = errors.New("formal activation was rejected")
 )
 
 const (
@@ -114,6 +115,32 @@ func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID strin
 		return nil, fmt.Errorf("persist activation codes: %w", err)
 	}
 	return plainCodes, nil
+}
+
+// DisableActivationCode irreversibly disables one unused code. Missing,
+// already-disabled, and redeemed IDs share one service error.
+func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID string) error {
+	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
+		admin, err := tx.GetUserForUpdate(ctx, adminID)
+		if err != nil {
+			return err
+		}
+		if admin.Role != domain.RoleAdmin {
+			return ErrActivationForbidden
+		}
+		if err := tx.DisableActivationCode(ctx, codeID); errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict) {
+			return ErrActivationCodeNotDisableable
+		} else {
+			return err
+		}
+	})
+	if errors.Is(err, ErrActivationForbidden) || errors.Is(err, ErrActivationCodeNotDisableable) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("disable activation code: %w", err)
+	}
+	return nil
 }
 
 // ActivateFormal atomically consumes a formal code and permanently replaces a

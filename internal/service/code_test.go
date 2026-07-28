@@ -334,6 +334,64 @@ func TestActivationFailureRollsBackCodeAndTrialWithoutReturningPasswords(t *test
 	}
 }
 
+func TestDisableActivationCodeRequiresAdminWithoutChangingCode(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := harness.codes.DisableActivationCode(context.Background(), "user-1", codes[0].ID); !errors.Is(err, ErrActivationForbidden) {
+		t.Fatalf("normal-user disable error = %v, want ErrActivationForbidden", err)
+	}
+	if _, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code); err != nil || len(credentials) != 5 {
+		t.Fatalf("code after unauthorized disable = %d credentials, %v; want active", len(credentials), err)
+	}
+}
+
+func TestDisableActivationCodeMakesCodeUnredeemableWithoutChangingTrial(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.codes.DisableActivationCode(context.Background(), "admin-1", codes[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code); !errors.Is(err, ErrActivationRejected) || credentials != nil {
+		t.Fatalf("disabled-code activation = %d credentials, %v; want rejection", len(credentials), err)
+	}
+	current, err := harness.batches.Current(context.Background(), "user-1")
+	if err != nil || current.ID != trial.ID || current.Kind != domain.BatchTrial || len(current.Mailboxes) != 2 {
+		t.Fatalf("trial after disabled-code activation = %#v, %v; want %#v", current, err, trial)
+	}
+}
+
+func TestDisableActivationCodeFailureDoesNotChangeAnotherCode(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.codes.DisableActivationCode(context.Background(), "admin-1", "missing-code"); !errors.Is(err, ErrActivationCodeNotDisableable) {
+		t.Fatalf("missing-code disable error = %v, want ErrActivationCodeNotDisableable", err)
+	}
+	if _, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code); err != nil || len(credentials) != 5 {
+		t.Fatalf("other code after failed disable = %d credentials, %v; want active", len(credentials), err)
+	}
+}
+
 type codeServiceHarness struct {
 	codes    *CodeService
 	batches  *BatchService

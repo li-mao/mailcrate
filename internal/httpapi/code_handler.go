@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/limao/mailsendbox/internal/domain"
@@ -11,6 +12,42 @@ import (
 type codeHandler struct {
 	auth  *service.AuthService
 	codes *service.CodeService
+}
+
+func (h *codeHandler) disable(response http.ResponseWriter, request *http.Request, codeID string) {
+	user, ok := h.authenticate(response, request)
+	if !ok {
+		return
+	}
+	if user.Role != domain.RoleAdmin {
+		writeAPIError(response, request, http.StatusForbidden, "forbidden", "administrator access required")
+		return
+	}
+	if request.Method != http.MethodDelete {
+		response.Header().Set("Allow", "DELETE")
+		writeAPIError(response, request, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		return
+	}
+	body, err := io.ReadAll(request.Body)
+	if err != nil || len(body) != 0 {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "request body must be empty")
+		return
+	}
+	if h.codes == nil {
+		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
+		return
+	}
+	if err := h.codes.DisableActivationCode(request.Context(), user.ID, codeID); errors.Is(err, service.ErrActivationCodeNotDisableable) {
+		writeAPIError(response, request, http.StatusConflict, "activation_code_not_disableable", "activation code could not be disabled")
+		return
+	} else if errors.Is(err, service.ErrActivationForbidden) {
+		writeAPIError(response, request, http.StatusForbidden, "forbidden", "administrator access required")
+		return
+	} else if err != nil {
+		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
+		return
+	}
+	response.WriteHeader(http.StatusNoContent)
 }
 
 func (h *codeHandler) generate(response http.ResponseWriter, request *http.Request) {

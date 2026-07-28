@@ -403,6 +403,80 @@ func TestConsumeActivationCodeRejectsSecondFormalForSameUserWithoutBurningIt(t *
 	}
 }
 
+func TestDisableActivationCodeHandlesMissingDisabledAndRedeemedWithoutChangingOtherRows(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	now := time.Date(2026, time.July, 28, 2, 0, 0, 0, time.UTC)
+	hashes := map[string][]byte{
+		"active":   bytes.Repeat([]byte{1}, sha256.Size),
+		"disabled": bytes.Repeat([]byte{2}, sha256.Size),
+		"redeemed": bytes.Repeat([]byte{3}, sha256.Size),
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		for _, code := range []domain.ActivationCode{
+			{ID: "active-code", CodeHash: hashes["active"], Kind: domain.ActivationCodeFormal, CreatedAt: now},
+			{ID: "disabled-code", CodeHash: hashes["disabled"], Kind: domain.ActivationCodeFormal, Disabled: true, CreatedAt: now},
+			{ID: "redeemed-code", CodeHash: hashes["redeemed"], Kind: domain.ActivationCodeFormal, CreatedAt: now},
+		} {
+			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		_, err := tx.ConsumeActivationCode(context.Background(), hashes["redeemed"], "user-1", now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name    string
+		codeID  string
+		wantErr error
+	}{
+		{name: "missing", codeID: "missing-code", wantErr: store.ErrNotFound},
+		{name: "already disabled", codeID: "disabled-code", wantErr: store.ErrConflict},
+		{name: "already redeemed", codeID: "redeemed-code", wantErr: store.ErrConflict},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+				return tx.DisableActivationCode(context.Background(), test.codeID)
+			}); !errors.Is(err, test.wantErr) {
+				t.Fatalf("DisableActivationCode(%q) error = %v, want %v", test.codeID, err, test.wantErr)
+			}
+		})
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.DisableActivationCode(context.Background(), "active-code")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		id           string
+		wantDisabled bool
+		wantRedeemed bool
+	}{
+		{id: "active-code", wantDisabled: true},
+		{id: "disabled-code", wantDisabled: true},
+		{id: "redeemed-code", wantRedeemed: true},
+	} {
+		var disabled, redeemed bool
+		if err := db.db.QueryRowContext(context.Background(), `
+			SELECT disabled, redeemed_at IS NOT NULL FROM activation_codes WHERE id = ?
+		`, test.id).Scan(&disabled, &redeemed); err != nil {
+			t.Fatal(err)
+		}
+		if disabled != test.wantDisabled || redeemed != test.wantRedeemed {
+			t.Fatalf("code %q state = disabled %t, redeemed %t; want %t, %t", test.id, disabled, redeemed, test.wantDisabled, test.wantRedeemed)
+		}
+	}
+}
+
 func TestCreateUserIfAbsentPreservesExistingRoleAndPassword(t *testing.T) {
 	db := openTestStore(t)
 	createdAt := time.Date(2026, time.July, 27, 0, 0, 0, 0, time.UTC)

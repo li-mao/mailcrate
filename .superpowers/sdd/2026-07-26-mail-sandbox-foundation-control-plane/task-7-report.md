@@ -107,10 +107,96 @@ both passed with exit code 0.
   than one redeemed formal code for a user. The application had no formal
   redemption path before this task, so such rows would indicate manual or
   out-of-band data that must be reconciled before deployment.
-- The first release does not expose code disabling or extension-code UI/logic.
-  Persisted disabled and extension-kind rows are rejected safely; management
-  flows for them remain later scope.
+- The first release exposes irreversible code disabling by stable ID but no
+  extension-code UI/logic. Persisted extension-kind rows remain safely
+  rejected; their management flow remains later scope.
 
 ## Commit
 
 Pending at report creation; the final commit is reported to the coordinator.
+
+---
+
+## Review fix round 1 - Administrator code disabling
+
+### Status
+
+DONE_WITH_CONCERNS. The Important review finding is fixed. Administrators can
+now irreversibly disable an unused activation code through its stable generated
+ID. Plaintext codes and the server Pepper are not identifiers in this flow.
+
+### Root cause
+
+The initial Task 7 implementation persisted and checked the `disabled` column
+but exposed no write operation at the transaction, service, or HTTP layers.
+Consequently an issued code could not transition from active to disabled.
+
+### Changes
+
+- Added `Tx.DisableActivationCode(ctx, codeID)`. Its parameter-bound conditional
+  update changes only an unused enabled row. A parameter-bound state read maps
+  missing IDs to `store.ErrNotFound` and already-disabled or redeemed IDs to
+  `store.ErrConflict`; failed operations do not alter any code row.
+- Added `CodeService.DisableActivationCode(ctx, adminID, codeID)`. It locks and
+  verifies the administrator in the same transaction as the code update.
+  Missing, disabled, and redeemed IDs share
+  `ErrActivationCodeNotDisableable` outside the persistence boundary.
+- Added `DELETE /api/v1/admin/activation-codes/{id}`. It requires an
+  administrator Session, exact Origin, signed CSRF token, and a strictly empty
+  body. Success returns 204. All non-disableable states return the same 409
+  `activation_code_not_disableable` envelope.
+- Kept disabling irreversible and ID-based. No endpoint accepts a plaintext
+  code or exposes/logs the code digest or Pepper.
+
+### TDD record
+
+| Command | Result |
+| --- | --- |
+| `GOCACHE=/tmp/mailsendbox-task7-fix1-go-build go test ./internal/store/libsql -run TestDisableActivationCode -count=1` before implementation | Expected RED/build failure: `store.Tx.DisableActivationCode` did not exist. |
+| `GOCACHE=/tmp/mailsendbox-task7-fix1-go-build go test ./internal/service -run TestDisableActivationCode -count=1` before implementation | Expected RED/build failure: `CodeService.DisableActivationCode` and `ErrActivationCodeNotDisableable` did not exist. |
+| `GOCACHE=/tmp/mailsendbox-task7-fix1-go-build go test ./internal/httpapi -run 'TestAdminCanDisableActivationCode\|TestActivationCodeDisable' -count=1 -v` before implementation | Expected RED: all item DELETE requests returned the existing 404 `not_found`. |
+| The same three focused commands after the minimal implementation | PASS. |
+| `GOCACHE=/tmp/mailsendbox-task7-fix1-go-build go test ./internal/store/libsql ./internal/service ./internal/httpapi -count=1` | PASS. |
+
+Coverage includes administrator success, ordinary-user rejection followed by
+successful redemption, disabled-code redemption rejection with an unchanged
+trial, missing/disabled/redeemed state handling, unrelated-code preservation,
+uniform HTTP failures, wrong method, nonempty body, missing Origin, and missing
+CSRF.
+
+### Complete verification
+
+| Command | Result |
+| --- | --- |
+| `GOCACHE=/tmp/mailsendbox-task7-go-build go test ./... -count=1` | PASS for every package in an approved unsandboxed run required by existing miniredis listeners. |
+| `GOCACHE=/tmp/mailsendbox-task7-race-go-build go test -race ./... -count=1` | PASS for every package in an approved unsandboxed run. |
+| `GOCACHE=/tmp/mailsendbox-task7-go-build go vet ./...` | PASS; no diagnostics. |
+| `git diff --check` | PASS. |
+
+### Self-review
+
+- Confirmed the conditional update cannot disable a redeemed code and never
+  transitions a disabled code back to enabled.
+- Confirmed missing, already-disabled, and redeemed IDs are distinguished only
+  inside persistence and collapse to one service/HTTP error, limiting state
+  enumeration.
+- Confirmed ordinary users are rejected before any code update. The test then
+  redeems the same code, proving the failed authorization left it active.
+- Confirmed missing-ID failure leaves another generated code active, and HTTP
+  security/malformed-body failures occur before service invocation.
+- Confirmed disable-versus-redeem races serialize on the existing database
+  write transaction: whichever state transition commits first makes the other
+  conditional transition fail without partial state.
+
+### Concerns
+
+- No live authenticated Turso endpoint is available; the new transaction and
+  race behavior are verified with the official local libSQL connector and the
+  full Go race run.
+- Disabled-code listing or re-enabling is intentionally absent. Disabling is an
+  irreversible administrative safety action, and extension-code management
+  remains outside Task 7.
+
+### Commit
+
+Pending at report update; the final fix commit is reported to the coordinator.

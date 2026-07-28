@@ -544,6 +544,39 @@ func (t transaction) InsertActivationCode(ctx context.Context, code domain.Activ
 	return nil
 }
 
+func (t transaction) DisableActivationCode(ctx context.Context, codeID string) error {
+	result, err := t.tx.ExecContext(ctx, `
+		UPDATE activation_codes SET disabled = 1
+		WHERE id = ? AND disabled = 0 AND redeemed_at IS NULL
+	`, codeID)
+	if err != nil {
+		return fmt.Errorf("disable activation code: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read activation code disable result: %w", err)
+	}
+	if changed == 1 {
+		return nil
+	}
+
+	var disabled bool
+	var redeemedAt sql.NullInt64
+	err = t.tx.QueryRowContext(ctx, `
+		SELECT disabled, redeemed_at FROM activation_codes WHERE id = ?
+	`, codeID).Scan(&disabled, &redeemedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read activation code state: %w", err)
+	}
+	if disabled || redeemedAt.Valid {
+		return store.ErrConflict
+	}
+	return fmt.Errorf("disable activation code changed no rows")
+}
+
 func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte, userID string, now time.Time) (domain.ActivationCode, error) {
 	var code domain.ActivationCode
 	var createdAt int64

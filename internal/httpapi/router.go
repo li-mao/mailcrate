@@ -46,6 +46,10 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 		case "/api/v1/formal-activation":
 			codeHandler.activate(response, request)
 		default:
+			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/activation-codes/", ""); ok {
+				codeHandler.disable(response, request, id)
+				return
+			}
 			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/mailboxes/", "/password-reset"); ok {
 				batchHandler.passwordReset(response, request, id)
 				return

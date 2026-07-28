@@ -166,6 +166,97 @@ func TestFormalActivationRequiresOriginAndCSRFBeforeConsumingCode(t *testing.T) 
 	}
 }
 
+func TestAdminCanDisableActivationCodeWhileNormalUserCannot(t *testing.T) {
+	harness := newCodeAPIHarness(t)
+	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
+	userSession := codeAPILogin(t, harness.router, "user-1", "user-password")
+	otherSession := codeAPILogin(t, harness.router, "user-2", "other-password")
+	first := generateCodeRecordThroughAPI(t, harness.router, adminSession)
+	second := generateCodeRecordThroughAPI(t, harness.router, adminSession)
+
+	forbidden := codeAPIEmptyRequest(t, harness.router, userSession, http.MethodDelete, "/api/v1/admin/activation-codes/"+first.ID)
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("normal-user disable status = %d, want 403; body = %s", forbidden.Code, forbidden.Body.String())
+	}
+	if response := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/formal-activation", `{"code":"`+first.Code+`"}`); response.Code != http.StatusOK {
+		t.Fatalf("code changed by unauthorized disable: status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	trial, err := harness.batches.Current(context.Background(), "user-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabled := codeAPIEmptyRequest(t, harness.router, adminSession, http.MethodDelete, "/api/v1/admin/activation-codes/"+second.ID)
+	if disabled.Code != http.StatusNoContent {
+		t.Fatalf("admin disable status = %d, want 204; body = %s", disabled.Code, disabled.Body.String())
+	}
+	rejected := codeAPIJSONRequest(t, harness.router, otherSession, http.MethodPost, "/api/v1/formal-activation", `{"code":"`+second.Code+`"}`)
+	if rejected.Code != http.StatusConflict || decodeAPIError(t, rejected).Code != "activation_rejected" {
+		t.Fatalf("disabled-code activation = %d, %s", rejected.Code, rejected.Body.String())
+	}
+	current, err := harness.batches.Current(context.Background(), "user-2")
+	if err != nil || current.ID != trial.ID || current.Kind != domain.BatchTrial {
+		t.Fatalf("trial after disabled-code HTTP activation = %#v, %v; want %#v", current, err, trial)
+	}
+}
+
+func TestActivationCodeDisableFailuresAreUniformAndDoNotChangeAnotherCode(t *testing.T) {
+	harness := newCodeAPIHarness(t)
+	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
+	userSession := codeAPILogin(t, harness.router, "user-1", "user-password")
+	otherSession := codeAPILogin(t, harness.router, "user-2", "other-password")
+	used := generateCodeRecordThroughAPI(t, harness.router, adminSession)
+	disabled := generateCodeRecordThroughAPI(t, harness.router, adminSession)
+	active := generateCodeRecordThroughAPI(t, harness.router, adminSession)
+	if response := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/formal-activation", `{"code":"`+used.Code+`"}`); response.Code != http.StatusOK {
+		t.Fatalf("consume setup status = %d; body = %s", response.Code, response.Body.String())
+	}
+	if response := codeAPIEmptyRequest(t, harness.router, adminSession, http.MethodDelete, "/api/v1/admin/activation-codes/"+disabled.ID); response.Code != http.StatusNoContent {
+		t.Fatalf("disable setup status = %d; body = %s", response.Code, response.Body.String())
+	}
+
+	var want apiErrorBody
+	for index, codeID := range []string{"missing-code", disabled.ID, used.ID} {
+		response := codeAPIEmptyRequest(t, harness.router, adminSession, http.MethodDelete, "/api/v1/admin/activation-codes/"+codeID)
+		if response.Code != http.StatusConflict {
+			t.Fatalf("disable failure %q status = %d, want 409; body = %s", codeID, response.Code, response.Body.String())
+		}
+		got := decodeAPIError(t, response)
+		if index == 0 {
+			want = got
+		}
+		if got.Code != "activation_code_not_disableable" || got.Code != want.Code || got.Message != want.Message {
+			t.Fatalf("enumerating disable error for %q = %#v, want %#v", codeID, got, want)
+		}
+	}
+	if response := codeAPIJSONRequest(t, harness.router, otherSession, http.MethodPost, "/api/v1/formal-activation", `{"code":"`+active.Code+`"}`); response.Code != http.StatusOK {
+		t.Fatalf("unrelated code changed by failed disable: status = %d, body = %s", response.Code, response.Body.String())
+	}
+}
+
+func TestActivationCodeDisableEnforcesMethodEmptyBodyOriginAndCSRF(t *testing.T) {
+	harness := newCodeAPIHarness(t)
+	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
+	code := generateCodeRecordThroughAPI(t, harness.router, adminSession)
+	path := "/api/v1/admin/activation-codes/" + code.ID
+
+	if response := codeAPIRawRequest(t, harness.router, adminSession, http.MethodGet, path, "", false, true, true); response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("disable GET status = %d, want 405; body = %s", response.Code, response.Body.String())
+	}
+	if response := codeAPIRawRequest(t, harness.router, adminSession, http.MethodDelete, path, `{}`, true, true, true); response.Code != http.StatusBadRequest {
+		t.Fatalf("disable nonempty-body status = %d, want 400; body = %s", response.Code, response.Body.String())
+	}
+	if response := codeAPIRawRequest(t, harness.router, adminSession, http.MethodDelete, path, "", false, false, true); response.Code != http.StatusForbidden || decodeAPIError(t, response).Code != "origin_forbidden" {
+		t.Fatalf("disable missing-origin response = %d, %s", response.Code, response.Body.String())
+	}
+	if response := codeAPIRawRequest(t, harness.router, adminSession, http.MethodDelete, path, "", false, true, false); response.Code != http.StatusForbidden || decodeAPIError(t, response).Code != "csrf_invalid" {
+		t.Fatalf("disable missing-CSRF response = %d, %s", response.Code, response.Body.String())
+	}
+	if response := codeAPIEmptyRequest(t, harness.router, adminSession, http.MethodDelete, path); response.Code != http.StatusNoContent {
+		t.Fatalf("disable after rejected boundaries status = %d, want 204; body = %s", response.Code, response.Body.String())
+	}
+}
+
 type codeAPIHarness struct {
 	router   http.Handler
 	batches  *service.BatchService
@@ -241,6 +332,11 @@ func codeAPILogin(t *testing.T, router http.Handler, username, password string) 
 
 func generateCodeThroughAPI(t *testing.T, router http.Handler, adminSession *http.Cookie) string {
 	t.Helper()
+	return generateCodeRecordThroughAPI(t, router, adminSession).Code
+}
+
+func generateCodeRecordThroughAPI(t *testing.T, router http.Handler, adminSession *http.Cookie) service.PlainCode {
+	t.Helper()
 	response := codeAPIJSONRequest(t, router, adminSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":1}`)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("generation status = %d; body = %s", response.Code, response.Body.String())
@@ -254,7 +350,12 @@ func generateCodeThroughAPI(t *testing.T, router http.Handler, adminSession *htt
 	if len(body.Codes) != 1 || body.Codes[0].Code == "" {
 		t.Fatalf("generation body = %#v", body)
 	}
-	return body.Codes[0].Code
+	return body.Codes[0]
+}
+
+func codeAPIEmptyRequest(t *testing.T, router http.Handler, session *http.Cookie, method, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	return codeAPIRawRequest(t, router, session, method, path, "", false, true, true)
 }
 
 func codeAPIJSONRequest(t *testing.T, router http.Handler, session *http.Cookie, method, path, body string) *httptest.ResponseRecorder {
