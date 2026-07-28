@@ -45,7 +45,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	router := httpapi.NewRouter(auth, nodes, sessionCache, httpapi.Config{
+	batches, err := service.NewBatchService(database, nodes, clock.System{}, configuration.MailDomain)
+	if err != nil {
+		log.Fatal(err)
+	}
+	router := httpapi.NewRouter(auth, nodes, batches, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 	})

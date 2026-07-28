@@ -51,10 +51,14 @@ type Tx interface {
 	GetNode(context.Context, string) (domain.Node, error)
 	SelectNodeForAssignment(context.Context) (domain.Node, error)
 	SetUserHomeNode(context.Context, string, string) error
+	GetUncleanedBatch(context.Context, string) (*domain.Batch, error)
 	GetActiveBatch(context.Context, string, time.Time) (*domain.Batch, error)
 	InsertBatch(context.Context, domain.Batch) error
 	ExpireBatch(context.Context, string, time.Time) error
 	InsertMailbox(context.Context, domain.Mailbox) error
+	ListMailboxes(context.Context, string) ([]domain.Mailbox, error)
+	GetMailboxForUpdate(context.Context, string, string, time.Time) (domain.Mailbox, error)
+	UpdateMailboxPassword(context.Context, string, string) error
 	DeleteBatchData(context.Context, string) error
 	ConsumeActivationCode(context.Context, []byte, string, time.Time) (domain.ActivationCode, error)
 }

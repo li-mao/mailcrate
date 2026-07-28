@@ -379,15 +379,28 @@ func scanNode(row rowScanner) (domain.Node, error) {
 	return node, nil
 }
 
+func (t transaction) GetUncleanedBatch(ctx context.Context, userID string) (*domain.Batch, error) {
+	return scanOptionalBatch(t.tx.QueryRowContext(ctx, `
+		SELECT id, user_id, node_id, kind, created_at, expires_at, extension_count
+		FROM batches
+		WHERE user_id = ? AND cleaned_at IS NULL
+		ORDER BY created_at DESC LIMIT 1
+	`, userID), "get uncleaned batch")
+}
+
 func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time.Time) (*domain.Batch, error) {
-	var batch domain.Batch
-	var createdAt, expiresAt int64
-	err := t.tx.QueryRowContext(ctx, `
+	return scanOptionalBatch(t.tx.QueryRowContext(ctx, `
 		SELECT id, user_id, node_id, kind, created_at, expires_at, extension_count
 		FROM batches
 		WHERE user_id = ? AND cleaned_at IS NULL AND expires_at > ?
 		ORDER BY created_at DESC LIMIT 1
-	`, userID, unixNano(now)).Scan(
+	`, userID, unixNano(now)), "get active batch")
+}
+
+func scanOptionalBatch(row rowScanner, operation string) (*domain.Batch, error) {
+	var batch domain.Batch
+	var createdAt, expiresAt int64
+	err := row.Scan(
 		&batch.ID, &batch.UserID, &batch.NodeID, &batch.Kind,
 		&createdAt, &expiresAt, &batch.ExtensionCount,
 	)
@@ -395,7 +408,7 @@ func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get active batch: %w", err)
+		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
 	batch.CreatedAt = fromUnixNano(createdAt)
 	batch.ExpiresAt = fromUnixNano(expiresAt)
@@ -439,6 +452,70 @@ func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) 
 		return fmt.Errorf("insert mailbox: %w", err)
 	}
 	return nil
+}
+
+func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domain.Mailbox, error) {
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT id, batch_id, node_id, local_part, address, password_hash, created_at
+		FROM mailboxes WHERE batch_id = ? ORDER BY address, id
+	`, batchID)
+	if err != nil {
+		return nil, fmt.Errorf("list mailboxes: %w", err)
+	}
+	defer rows.Close()
+	mailboxes := make([]domain.Mailbox, 0)
+	for rows.Next() {
+		mailbox, err := scanMailbox(rows)
+		if err != nil {
+			return nil, err
+		}
+		mailboxes = append(mailboxes, mailbox)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list mailboxes: %w", err)
+	}
+	return mailboxes, nil
+}
+
+func (t transaction) GetMailboxForUpdate(ctx context.Context, userID, mailboxID string, now time.Time) (domain.Mailbox, error) {
+	return scanMailbox(t.tx.QueryRowContext(ctx, `
+		SELECT m.id, m.batch_id, m.node_id, m.local_part, m.address, m.password_hash, m.created_at
+		FROM mailboxes m
+		JOIN batches b ON b.id = m.batch_id
+		WHERE m.id = ? AND b.user_id = ? AND b.cleaned_at IS NULL AND b.expires_at > ?
+	`, mailboxID, userID, unixNano(now)))
+}
+
+func (t transaction) UpdateMailboxPassword(ctx context.Context, mailboxID, passwordHash string) error {
+	result, err := t.tx.ExecContext(ctx, `UPDATE mailboxes SET password_hash = ? WHERE id = ?`, passwordHash, mailboxID)
+	if err != nil {
+		return fmt.Errorf("update mailbox password: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read mailbox password update result: %w", err)
+	}
+	if changed == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func scanMailbox(row rowScanner) (domain.Mailbox, error) {
+	var mailbox domain.Mailbox
+	var createdAt int64
+	err := row.Scan(
+		&mailbox.ID, &mailbox.BatchID, &mailbox.NodeID, &mailbox.LocalPart,
+		&mailbox.Address, &mailbox.PasswordHash, &createdAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Mailbox{}, store.ErrNotFound
+	}
+	if err != nil {
+		return domain.Mailbox{}, fmt.Errorf("get mailbox: %w", err)
+	}
+	mailbox.CreatedAt = fromUnixNano(createdAt)
+	return mailbox, nil
 }
 
 func (t transaction) DeleteBatchData(ctx context.Context, batchID string) error {
