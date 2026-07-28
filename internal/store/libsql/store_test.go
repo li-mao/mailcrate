@@ -80,6 +80,36 @@ func TestDatabaseRejectsDuplicateMailboxAddress(t *testing.T) {
 	}
 }
 
+func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
+		ID: "admin-1", Username: "admin", PasswordHash: "admin-secret-hash", Role: domain.RoleAdmin,
+		CreatedAt: time.Date(2026, time.July, 25, 0, 0, 0, 0, time.UTC),
+	}); err != nil || !created {
+		t.Fatalf("create admin = %t, %v", created, err)
+	}
+
+	users, err := db.ListAdminUsers(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 2 || users[0].ID != "admin-1" || users[1].ID != "user-1" {
+		t.Fatalf("admin users = %#v", users)
+	}
+	if users[0].Batch != nil {
+		t.Fatalf("admin batch = %#v, want nil", users[0].Batch)
+	}
+	batch := users[1].Batch
+	if batch == nil || batch.Kind != domain.BatchFormal || batch.ExtensionCount != 0 {
+		t.Fatalf("user batch = %#v", batch)
+	}
+	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser || users[1].HomeNodeID != "node-01" {
+		t.Fatalf("user runtime metadata = %#v", users[1])
+	}
+}
+
 func TestWithTxRollsBackBatchInsertion(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)

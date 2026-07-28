@@ -342,7 +342,7 @@ func newNodeAPIHarness(t *testing.T, role domain.Role) nodeAPIHarness {
 		t.Fatal(err)
 	}
 	return nodeAPIHarness{
-		router: NewRouter(auth, nodes, nil, nil, sessions, Config{
+		router: NewRouter(auth, nodes, nil, nil, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
 			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
 			SecureCookies: true,

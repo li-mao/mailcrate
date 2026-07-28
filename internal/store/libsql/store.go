@@ -113,6 +113,50 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 	return persisted, rows == 1, nil
 }
 
+// ListAdminUsers returns only account and current batch runtime metadata.
+func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.id, u.username, u.role, COALESCE(u.home_node_id, ''), u.created_at,
+		       b.kind, b.created_at, b.expires_at, b.extension_count
+		FROM users u
+		LEFT JOIN batches b ON b.id = (
+			SELECT candidate.id FROM batches candidate
+			WHERE candidate.user_id = u.id AND candidate.cleaned_at IS NULL
+			ORDER BY candidate.created_at DESC LIMIT 1
+		)
+		ORDER BY u.id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list admin users: %w", err)
+	}
+	defer rows.Close()
+	result := make([]store.AdminUserMetadata, 0)
+	for rows.Next() {
+		var metadata store.AdminUserMetadata
+		var userCreatedAt int64
+		var kind sql.NullString
+		var batchCreatedAt, expiresAt, extensionCount sql.NullInt64
+		if err := rows.Scan(
+			&metadata.ID, &metadata.Username, &metadata.Role, &metadata.HomeNodeID, &userCreatedAt,
+			&kind, &batchCreatedAt, &expiresAt, &extensionCount,
+		); err != nil {
+			return nil, fmt.Errorf("scan admin user: %w", err)
+		}
+		metadata.CreatedAt = fromUnixNano(userCreatedAt)
+		if kind.Valid {
+			metadata.Batch = &store.AdminBatchMetadata{
+				Kind: domain.BatchKind(kind.String), CreatedAt: fromUnixNano(batchCreatedAt.Int64),
+				ExpiresAt: fromUnixNano(expiresAt.Int64), ExtensionCount: int(extensionCount.Int64),
+			}
+		}
+		result = append(result, metadata)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list admin users: %w", err)
+	}
+	return result, nil
+}
+
 // CreateNode inserts a globally unique node and its non-reversible credential
 // digest. Newly registered nodes remain unhealthy until authenticated health
 // reporting succeeds.

@@ -29,12 +29,32 @@ type NodePatch struct {
 	AcceptingAssignments *bool
 }
 
+// AdminBatchMetadata is the non-secret lifecycle state exposed to operators.
+type AdminBatchMetadata struct {
+	Kind           domain.BatchKind
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	ExtensionCount int
+}
+
+// AdminUserMetadata intentionally excludes credentials, mailbox addresses,
+// activation codes, and message data.
+type AdminUserMetadata struct {
+	ID         string
+	Username   string
+	Role       domain.Role
+	HomeNodeID string
+	CreatedAt  time.Time
+	Batch      *AdminBatchMetadata
+}
+
 // Store executes a function in one database transaction.
 type Store interface {
 	WithTx(context.Context, func(Tx) error) error
 	GetUserByUsername(context.Context, string) (domain.User, error)
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
+	ListAdminUsers(context.Context) ([]AdminUserMetadata, error)
 	CreateNode(context.Context, domain.Node, []byte) error
 	GetNode(context.Context, string) (domain.Node, error)
 	GetNodeSecretHash(context.Context, string) ([]byte, error)

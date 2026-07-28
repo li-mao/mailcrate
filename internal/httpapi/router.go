@@ -22,7 +22,7 @@ type Config struct {
 
 // NewRouter constructs the web and node-control routes with their security
 // middleware. Configuration validation happens before this boundary.
-func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *service.BatchService, codes *service.CodeService, limiter cache.Cache, configuration Config) http.Handler {
+func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *service.BatchService, codes *service.CodeService, admins *service.AdminService, limiter cache.Cache, configuration Config) http.Handler {
 	if configuration.MaxBodyBytes <= 0 {
 		configuration.MaxBodyBytes = defaultMaxBodyBytes
 	}
@@ -31,6 +31,7 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 	nodeHandler := &adminNodeHandler{auth: auth, nodes: nodes}
 	batchHandler := &batchHandler{auth: auth, batches: batches}
 	codeHandler := &codeHandler{auth: auth, codes: codes}
+	adminUsers := &adminUserHandler{auth: auth, admins: admins}
 	webRoutes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/session":
@@ -43,6 +44,8 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 			nodeHandler.collection(response, request)
 		case "/api/v1/admin/activation-codes":
 			codeHandler.generate(response, request)
+		case "/api/v1/admin/users":
+			adminUsers.collection(response, request)
 		case "/api/v1/formal-activation":
 			codeHandler.activate(response, request)
 		default:

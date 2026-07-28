@@ -312,7 +312,7 @@ func newCodeAPIHarness(t *testing.T) codeAPIHarness {
 		t.Fatal(err)
 	}
 	return codeAPIHarness{
-		router: NewRouter(auth, nodes, batches, codes, sessions, Config{
+		router: NewRouter(auth, nodes, batches, codes, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
 			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
 			SecureCookies: true,
