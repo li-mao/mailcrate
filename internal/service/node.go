@@ -132,15 +132,18 @@ func (s *NodeService) Update(ctx context.Context, id string, input UpdateNodeInp
 func (s *NodeService) ReportHealth(ctx context.Context, id, secret string, healthy bool) (domain.Node, error) {
 	candidateDigest := sha256.Sum256([]byte(secret))
 	storedDigest := dummyNodeSecretDigest[:]
+	credentialUsable := false
 	persistedDigest, err := s.nodes.GetNodeSecretHash(ctx, id)
 	if err == nil {
 		if len(persistedDigest) == sha256.Size {
 			storedDigest = persistedDigest
+			credentialUsable = true
 		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return domain.Node{}, fmt.Errorf("read node credential: %w", err)
 	}
-	if subtle.ConstantTimeCompare(candidateDigest[:], storedDigest) != 1 {
+	credentialsMatch := subtle.ConstantTimeCompare(candidateDigest[:], storedDigest) == 1
+	if !credentialUsable || !credentialsMatch {
 		return domain.Node{}, ErrNodeUnauthenticated
 	}
 	node, err := s.nodes.SetNodeHealth(ctx, id, candidateDigest[:], healthy)

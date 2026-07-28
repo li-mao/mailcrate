@@ -341,6 +341,102 @@ func TestNodeHealthWrongSecretAndMissingNodeAreEquivalent(t *testing.T) {
 	}
 }
 
+func TestNodeHealthRejectsUnusableCredentialsBeforeUpdate(t *testing.T) {
+	tests := []struct {
+		name             string
+		nodeID           string
+		secret           string
+		registerNode     bool
+		mutateCredential func(*testing.T, *libsql.Store, string)
+	}{
+		{
+			name:   "missing node",
+			nodeID: "node-missing",
+			secret: "mailsendbox node authentication dummy digest",
+		},
+		{
+			name:         "null digest",
+			nodeID:       "node-null",
+			secret:       "mailsendbox node authentication dummy digest",
+			registerNode: true,
+			mutateCredential: func(t *testing.T, database *libsql.Store, nodeID string) {
+				t.Helper()
+				if _, err := database.ResetNodeSecret(context.Background(), nodeID, nil); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:         "invalid-length digest",
+			nodeID:       "node-invalid",
+			secret:       "mailsendbox node authentication dummy digest",
+			registerNode: true,
+			mutateCredential: func(t *testing.T, database *libsql.Store, nodeID string) {
+				t.Helper()
+				if _, err := database.ResetNodeSecret(context.Background(), nodeID, []byte{1}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:         "wrong secret",
+			nodeID:       "node-valid",
+			secret:       "wrong-secret",
+			registerNode: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, database := newNodeService(t)
+			nodes := &countingNodeStore{Store: database}
+			svc, err := NewNodeService(nodes, clock.Fixed{Value: time.Date(2026, time.July, 27, 0, 0, 0, 0, time.UTC)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.registerNode {
+				registerNode(t, svc, RegisterNodeInput{
+					ID: test.nodeID, SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+					UserCapacity: 10, AcceptingAssignments: true,
+				})
+			}
+			if test.mutateCredential != nil {
+				test.mutateCredential(t, database, test.nodeID)
+			}
+
+			updated, err := svc.ReportHealth(context.Background(), test.nodeID, test.secret, true)
+			if err != ErrNodeUnauthenticated {
+				t.Fatalf("ReportHealth error = %v, want ErrNodeUnauthenticated", err)
+			}
+			if updated != (domain.Node{}) {
+				t.Fatalf("ReportHealth node = %#v, want zero value", updated)
+			}
+			if nodes.healthUpdates != 0 {
+				t.Fatalf("SetNodeHealth calls = %d, want 0", nodes.healthUpdates)
+			}
+			if test.registerNode {
+				persisted, err := database.GetNode(context.Background(), test.nodeID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if persisted.Healthy {
+					t.Fatal("rejected health report marked node healthy")
+				}
+			}
+		})
+	}
+}
+
+type countingNodeStore struct {
+	*libsql.Store
+	healthUpdates int
+}
+
+func (s *countingNodeStore) SetNodeHealth(ctx context.Context, id string, digest []byte, healthy bool) (domain.Node, error) {
+	s.healthUpdates++
+	return s.Store.SetNodeHealth(ctx, id, digest, healthy)
+}
+
 func newNodeService(t *testing.T) (*NodeService, *libsql.Store) {
 	t.Helper()
 	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "nodes.db"), "")
