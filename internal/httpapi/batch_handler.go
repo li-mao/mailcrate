@@ -19,16 +19,45 @@ func (h *batchHandler) current(response http.ResponseWriter, request *http.Reque
 	if !ok {
 		return
 	}
-	if request.Method != http.MethodGet {
-		response.Header().Set("Allow", "GET")
-		writeAPIError(response, request, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
-		return
-	}
 	if h.batches == nil {
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
-	batch, credentials, err := h.batches.EnsureTrial(request.Context(), user.ID)
+	switch request.Method {
+	case http.MethodGet:
+		h.getCurrent(response, request, user.ID)
+	case http.MethodPost:
+		h.ensureTrial(response, request, user.ID)
+	default:
+		response.Header().Set("Allow", "GET, POST")
+		writeAPIError(response, request, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	}
+}
+
+func (h *batchHandler) getCurrent(response http.ResponseWriter, request *http.Request, userID string) {
+	batch, err := h.batches.Current(request.Context(), userID)
+	if errors.Is(err, service.ErrBatchForbidden) {
+		writeAPIError(response, request, http.StatusForbidden, "forbidden", "mailbox batches are unavailable to administrators")
+		return
+	}
+	if errors.Is(err, service.ErrBatchNotFound) {
+		writeAPIError(response, request, http.StatusNotFound, "batch_not_found", "active mailbox batch not found")
+		return
+	}
+	if err != nil {
+		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"batch": batch})
+}
+
+func (h *batchHandler) ensureTrial(response http.ResponseWriter, request *http.Request, userID string) {
+	body, err := io.ReadAll(request.Body)
+	if err != nil || len(body) != 0 {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "request body must be empty")
+		return
+	}
+	batch, credentials, err := h.batches.EnsureTrial(request.Context(), userID)
 	if errors.Is(err, service.ErrBatchForbidden) {
 		writeAPIError(response, request, http.StatusForbidden, "forbidden", "mailbox batches are unavailable to administrators")
 		return

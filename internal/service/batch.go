@@ -168,30 +168,22 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 
 // Current returns the current live batch without creating one.
 func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, error) {
+	user, err := s.batches.GetUserByID(ctx, userID)
+	if err != nil {
+		return BatchView{}, fmt.Errorf("find batch user: %w", err)
+	}
+	if user.Role != domain.RoleUser {
+		return BatchView{}, ErrBatchForbidden
+	}
 	now := s.clock.Now().UTC()
 	var view BatchView
-	cleanedExpired := false
-	err := s.batches.WithTx(ctx, func(tx store.Tx) error {
-		user, err := tx.GetUserForUpdate(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if user.Role != domain.RoleUser {
-			return ErrBatchForbidden
-		}
-		batch, err := tx.GetUncleanedBatch(ctx, userID)
+	err = s.batches.WithTx(ctx, func(tx store.Tx) error {
+		batch, err := tx.GetActiveBatch(ctx, userID, now)
 		if err != nil {
 			return err
 		}
 		if batch == nil {
 			return ErrBatchNotFound
-		}
-		if !batch.ExpiresAt.After(now) {
-			if err := tx.DeleteBatchData(ctx, batch.ID); err != nil {
-				return err
-			}
-			cleanedExpired = true
-			return nil
 		}
 		node, err := tx.GetNode(ctx, batch.NodeID)
 		if err != nil {
@@ -209,9 +201,6 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 			return BatchView{}, err
 		}
 		return BatchView{}, fmt.Errorf("get current batch: %w", err)
-	}
-	if cleanedExpired {
-		return BatchView{}, ErrBatchNotFound
 	}
 	return view, nil
 }

@@ -41,13 +41,66 @@ func TestBatchAPIRequiresAuthenticationAndRejectsAdministrators(t *testing.T) {
 	}
 }
 
-func TestBatchAPIInitialGETReturnsCredentialsAndRefreshDoesNot(t *testing.T) {
+func TestBatchAPIGetWithoutBatchIsReadOnlyWithoutOriginOrCSRF(t *testing.T) {
+	harness := newBatchAPIHarness(t, domain.RoleUser)
+	session := batchAPILogin(t, harness.router, "user-1", "correct password")
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/batch", nil)
+	request.AddCookie(session)
+	response := httptest.NewRecorder()
+	harness.router.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound || decodeAPIError(t, response).Code != "batch_not_found" {
+		t.Fatalf("missing batch GET = %d %s, want 404 batch_not_found", response.Code, response.Body.String())
+	}
+	user, err := harness.database.GetUserByID(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.HomeNodeID != "" {
+		t.Fatalf("cross-site GET assigned home node %q", user.HomeNodeID)
+	}
+}
+
+func TestBatchAPIPostRequiresOriginAndCSRFBeforeCreating(t *testing.T) {
+	harness := newBatchAPIHarness(t, domain.RoleUser)
+	session := batchAPILogin(t, harness.router, "user-1", "correct password")
+	tests := []struct {
+		name      string
+		setOrigin bool
+		wantCode  string
+	}{
+		{name: "missing origin", wantCode: "origin_forbidden"},
+		{name: "missing CSRF", setOrigin: true, wantCode: "csrf_invalid"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/batch", nil)
+			request.AddCookie(session)
+			if test.setOrigin {
+				request.Header.Set("Origin", testOrigin)
+			}
+			response := httptest.NewRecorder()
+			harness.router.ServeHTTP(response, request)
+			if response.Code != http.StatusForbidden || decodeAPIError(t, response).Code != test.wantCode {
+				t.Fatalf("unprotected POST = %d %s, want 403 %s", response.Code, response.Body.String(), test.wantCode)
+			}
+			user, err := harness.database.GetUserByID(context.Background(), "user-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if user.HomeNodeID != "" {
+				t.Fatalf("rejected POST assigned home node %q", user.HomeNodeID)
+			}
+		})
+	}
+}
+
+func TestBatchAPIPostCreatesOnceAndGetOnlyReadsCurrentBatch(t *testing.T) {
 	harness := newBatchAPIHarness(t, domain.RoleUser)
 	session := batchAPILogin(t, harness.router, "user-1", "correct password")
 
-	firstResponse := batchAPIRequest(t, harness.router, session, http.MethodGet, "/api/v1/batch", "")
+	firstResponse := batchAPIRequest(t, harness.router, session, http.MethodPost, "/api/v1/batch", "")
 	if firstResponse.Code != http.StatusOK {
-		t.Fatalf("initial batch status = %d; body = %s", firstResponse.Code, firstResponse.Body.String())
+		t.Fatalf("initial batch POST status = %d; body = %s", firstResponse.Code, firstResponse.Body.String())
 	}
 	var first struct {
 		Batch       service.BatchView           `json:"batch"`
@@ -63,34 +116,59 @@ func TestBatchAPIInitialGETReturnsCredentialsAndRefreshDoesNot(t *testing.T) {
 		t.Fatalf("initial response leaked a password hash: %s", firstResponse.Body.String())
 	}
 
-	refreshResponse := batchAPIRequest(t, harness.router, session, http.MethodGet, "/api/v1/batch", "")
-	if refreshResponse.Code != http.StatusOK {
-		t.Fatalf("refresh status = %d; body = %s", refreshResponse.Code, refreshResponse.Body.String())
+	repeatResponse := batchAPIRequest(t, harness.router, session, http.MethodPost, "/api/v1/batch", "")
+	if repeatResponse.Code != http.StatusOK {
+		t.Fatalf("repeat POST status = %d; body = %s", repeatResponse.Code, repeatResponse.Body.String())
 	}
-	var refresh struct {
+	var repeat struct {
 		Batch       service.BatchView           `json:"batch"`
 		Credentials []service.OneTimeCredential `json:"credentials"`
+	}
+	if err := json.Unmarshal(repeatResponse.Body.Bytes(), &repeat); err != nil {
+		t.Fatal(err)
+	}
+	if repeat.Batch.ID != first.Batch.ID || len(repeat.Credentials) != 0 {
+		t.Fatalf("repeat POST = %#v, want unchanged batch and no credentials", repeat)
+	}
+
+	refreshResponse := httptest.NewRecorder()
+	get := httptest.NewRequest(http.MethodGet, "/api/v1/batch", nil)
+	get.AddCookie(session)
+	harness.router.ServeHTTP(refreshResponse, get)
+	if refreshResponse.Code != http.StatusOK {
+		t.Fatalf("current GET status = %d; body = %s", refreshResponse.Code, refreshResponse.Body.String())
+	}
+	var refresh struct {
+		Batch service.BatchView `json:"batch"`
 	}
 	if err := json.Unmarshal(refreshResponse.Body.Bytes(), &refresh); err != nil {
 		t.Fatal(err)
 	}
-	if refresh.Batch.ID != first.Batch.ID || len(refresh.Credentials) != 0 {
-		t.Fatalf("refresh response = %#v, want unchanged batch and no credentials", refresh)
+	if refresh.Batch.ID != first.Batch.ID {
+		t.Fatalf("current GET = %#v, want batch %q", refresh, first.Batch.ID)
 	}
-	if strings.Contains(strings.ToLower(refreshResponse.Body.String()), "password") {
-		t.Fatalf("refresh response exposed a password field: %s", refreshResponse.Body.String())
+	for _, forbidden := range []string{"password", "credentials"} {
+		if strings.Contains(strings.ToLower(refreshResponse.Body.String()), forbidden) {
+			t.Fatalf("current GET exposed %q: %s", forbidden, refreshResponse.Body.String())
+		}
 	}
 }
 
 func TestMailboxPasswordResetAPIOnlyRotatesOwnedLiveMailbox(t *testing.T) {
 	harness := newBatchAPIHarness(t, domain.RoleUser)
 	ownerSession := batchAPILogin(t, harness.router, "user-1", "correct password")
-	batchResponse := batchAPIRequest(t, harness.router, ownerSession, http.MethodGet, "/api/v1/batch", "")
+	batchResponse := batchAPIRequest(t, harness.router, ownerSession, http.MethodPost, "/api/v1/batch", "")
+	if batchResponse.Code != http.StatusOK {
+		t.Fatalf("batch creation status = %d; body = %s", batchResponse.Code, batchResponse.Body.String())
+	}
 	var batch struct {
 		Batch service.BatchView `json:"batch"`
 	}
 	if err := json.Unmarshal(batchResponse.Body.Bytes(), &batch); err != nil {
 		t.Fatal(err)
+	}
+	if len(batch.Batch.Mailboxes) != 2 {
+		t.Fatalf("created batch mailboxes = %#v, want 2", batch.Batch.Mailboxes)
 	}
 	mailbox := batch.Batch.Mailboxes[0]
 
@@ -123,18 +201,28 @@ func TestMailboxPasswordResetAPIOnlyRotatesOwnedLiveMailbox(t *testing.T) {
 func TestBatchRoutesEnforceMethodAndEmptyResetBody(t *testing.T) {
 	harness := newBatchAPIHarness(t, domain.RoleUser)
 	session := batchAPILogin(t, harness.router, "user-1", "correct password")
-	batchResponse := batchAPIRequest(t, harness.router, session, http.MethodGet, "/api/v1/batch", "")
+	batchResponse := batchAPIRequest(t, harness.router, session, http.MethodPost, "/api/v1/batch", "")
+	if batchResponse.Code != http.StatusOK {
+		t.Fatalf("batch creation status = %d; body = %s", batchResponse.Code, batchResponse.Body.String())
+	}
 	var batch struct {
 		Batch service.BatchView `json:"batch"`
 	}
 	if err := json.Unmarshal(batchResponse.Body.Bytes(), &batch); err != nil {
 		t.Fatal(err)
 	}
+	if len(batch.Batch.Mailboxes) != 2 {
+		t.Fatalf("created batch mailboxes = %#v, want 2", batch.Batch.Mailboxes)
+	}
 	mailboxID := batch.Batch.Mailboxes[0].ID
 
-	wrongBatchMethod := batchAPIRequest(t, harness.router, session, http.MethodPost, "/api/v1/batch", "")
-	if wrongBatchMethod.Code != http.StatusMethodNotAllowed || wrongBatchMethod.Header().Get("Allow") != "GET" {
+	wrongBatchMethod := batchAPIRequest(t, harness.router, session, http.MethodPatch, "/api/v1/batch", "")
+	if wrongBatchMethod.Code != http.StatusMethodNotAllowed || wrongBatchMethod.Header().Get("Allow") != "GET, POST" {
 		t.Fatalf("batch method response = %d Allow %q", wrongBatchMethod.Code, wrongBatchMethod.Header().Get("Allow"))
+	}
+	nonemptyBatch := batchAPIRequest(t, harness.router, session, http.MethodPost, "/api/v1/batch", `{}`)
+	if nonemptyBatch.Code != http.StatusBadRequest || decodeAPIError(t, nonemptyBatch).Code != "request_invalid" {
+		t.Fatalf("nonempty batch POST = %d %s", nonemptyBatch.Code, nonemptyBatch.Body.String())
 	}
 	wrongResetMethod := batchAPIRequest(t, harness.router, session, http.MethodGet, "/api/v1/mailboxes/"+mailboxID+"/password-reset", "")
 	if wrongResetMethod.Code != http.StatusMethodNotAllowed || wrongResetMethod.Header().Get("Allow") != "POST" {

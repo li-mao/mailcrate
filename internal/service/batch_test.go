@@ -220,8 +220,8 @@ func TestCurrentReturnsOnlyLiveBatchManagementDataAndDoesNotCreate(t *testing.T)
 		if err != nil {
 			return err
 		}
-		if batch != nil {
-			t.Fatalf("expired Current left uncleaned batch %#v", batch)
+		if batch == nil || batch.ID != created.ID {
+			t.Fatalf("read-only Current changed expired batch: got %#v, want %q", batch, created.ID)
 		}
 		return nil
 	}); err != nil {
