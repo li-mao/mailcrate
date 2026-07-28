@@ -1,0 +1,270 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/limao/mailsendbox/internal/clock"
+	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailsendbox/internal/store"
+)
+
+var (
+	ErrActivationCodeCountInvalid = errors.New("activation code count must be between 1 and 100")
+	ErrActivationForbidden        = errors.New("activation operation is forbidden")
+	ErrActivationRejected         = errors.New("formal activation was rejected")
+)
+
+const (
+	activationCodeRandomBytes = 16
+	formalMailboxCount        = 5
+	formalLifetime            = 7 * 24 * time.Hour
+)
+
+var activationCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+// CodeStore is the persistence boundary for activation-code generation and
+// formal batch replacement.
+type CodeStore interface {
+	GetUserByID(context.Context, string) (domain.User, error)
+	WithTx(context.Context, func(store.Tx) error) error
+}
+
+// PlainCode is returned only by the generation call that creates its digest.
+type PlainCode struct {
+	ID        string    `json:"id"`
+	Code      string    `json:"code"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// CodeService owns formal activation-code generation and atomic redemption.
+type CodeService struct {
+	codes      CodeStore
+	clock      clock.Clock
+	mailDomain string
+	pepper     []byte
+}
+
+func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper string) (*CodeService, error) {
+	if codes == nil || timeSource == nil {
+		return nil, fmt.Errorf("activation code service dependencies are required")
+	}
+	if strings.TrimSpace(pepper) == "" {
+		return nil, fmt.Errorf("activation code pepper is required")
+	}
+	mailDomain = strings.ToLower(strings.TrimSpace(mailDomain))
+	if mailDomain == "" {
+		mailDomain = "mail.test"
+	}
+	if !validProtocolHostname(mailDomain) {
+		return nil, fmt.Errorf("mail domain is invalid")
+	}
+	return &CodeService{
+		codes: codes, clock: timeSource, mailDomain: mailDomain,
+		pepper: append([]byte(nil), pepper...),
+	}, nil
+}
+
+// GenerateActivationCodes creates between one and one hundred formal codes.
+// The returned plaintext values cannot be recovered from persistence.
+func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID string, count int) ([]PlainCode, error) {
+	if count < 1 || count > 100 {
+		return nil, ErrActivationCodeCountInvalid
+	}
+	admin, err := s.codes.GetUserByID(ctx, adminID)
+	if err != nil {
+		return nil, fmt.Errorf("find activation-code administrator: %w", err)
+	}
+	if admin.Role != domain.RoleAdmin {
+		return nil, ErrActivationForbidden
+	}
+
+	now := s.clock.Now().UTC()
+	plainCodes := make([]PlainCode, 0, count)
+	persistedCodes := make([]domain.ActivationCode, 0, count)
+	for range count {
+		id, err := randomUUID()
+		if err != nil {
+			return nil, err
+		}
+		plain, err := generateActivationCode()
+		if err != nil {
+			return nil, err
+		}
+		persistedCodes = append(persistedCodes, domain.ActivationCode{
+			ID: id, CodeHash: s.digest(plain), Kind: domain.ActivationCodeFormal,
+			CreatedAt: now,
+		})
+		plainCodes = append(plainCodes, PlainCode{ID: id, Code: plain, CreatedAt: now})
+	}
+	if err := s.codes.WithTx(ctx, func(tx store.Tx) error {
+		for _, code := range persistedCodes {
+			if err := tx.InsertActivationCode(ctx, code); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("persist activation codes: %w", err)
+	}
+	return plainCodes, nil
+}
+
+// ActivateFormal atomically consumes a formal code and permanently replaces a
+// live trial with a seven-day, five-mailbox formal batch.
+func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, []OneTimeCredential, error) {
+	canonicalCode, ok := canonicalActivationCode(plainCode)
+	if !ok {
+		return BatchView{}, nil, ErrActivationRejected
+	}
+	now := s.clock.Now().UTC()
+	codeHash := s.digest(canonicalCode)
+	var pendingView BatchView
+	var pendingCredentials []OneTimeCredential
+	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
+		user, err := tx.GetUserForUpdate(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if user.Role != domain.RoleUser {
+			return ErrActivationForbidden
+		}
+		trial, err := tx.GetActiveBatch(ctx, userID, now)
+		if err != nil {
+			return err
+		}
+		if trial == nil || trial.Kind != domain.BatchTrial {
+			return ErrActivationRejected
+		}
+		if user.HomeNodeID == "" || trial.UserID != user.ID || trial.NodeID != user.HomeNodeID {
+			return fmt.Errorf("trial ownership metadata is inconsistent")
+		}
+		node, err := tx.GetNode(ctx, user.HomeNodeID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ConsumeActivationCode(ctx, codeHash, userID, now); errors.Is(err, store.ErrNotFound) {
+			return ErrActivationRejected
+		} else if err != nil {
+			return err
+		}
+		if err := tx.DeleteBatchData(ctx, trial.ID); err != nil {
+			return err
+		}
+		batch, credentials, mailboxes, err := s.createFormal(ctx, tx, user, now)
+		if err != nil {
+			return err
+		}
+		view, err := batchView(batch, user, node, mailboxes)
+		if err != nil {
+			return err
+		}
+		pendingView = view
+		pendingCredentials = credentials
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrActivationForbidden) || errors.Is(err, ErrActivationRejected) {
+			return BatchView{}, nil, err
+		}
+		return BatchView{}, nil, fmt.Errorf("activate formal batch: %w", err)
+	}
+	return pendingView, pendingCredentials, nil
+}
+
+func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []OneTimeCredential, []domain.Mailbox, error) {
+	batchID, err := randomUUID()
+	if err != nil {
+		return domain.Batch{}, nil, nil, err
+	}
+	batch := domain.Batch{
+		ID: batchID, UserID: user.ID, NodeID: user.HomeNodeID, Kind: domain.BatchFormal,
+		CreatedAt: now, ExpiresAt: now.Add(formalLifetime),
+	}
+	if err := tx.InsertBatch(ctx, batch); err != nil {
+		return domain.Batch{}, nil, nil, err
+	}
+	mailboxes := make([]domain.Mailbox, 0, formalMailboxCount)
+	credentials := make([]OneTimeCredential, 0, formalMailboxCount)
+	for range formalMailboxCount {
+		localPart, err := randomUUID()
+		if err != nil {
+			return domain.Batch{}, nil, nil, err
+		}
+		mailboxID, err := randomUUID()
+		if err != nil {
+			return domain.Batch{}, nil, nil, err
+		}
+		password, err := domain.Generate(mailboxPasswordBytes)
+		if err != nil {
+			return domain.Batch{}, nil, nil, err
+		}
+		passwordHash, err := domain.Hash(password)
+		if err != nil {
+			return domain.Batch{}, nil, nil, err
+		}
+		mailbox := domain.Mailbox{
+			ID: mailboxID, BatchID: batch.ID, NodeID: batch.NodeID, LocalPart: localPart,
+			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, CreatedAt: now,
+		}
+		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
+			return domain.Batch{}, nil, nil, err
+		}
+		mailboxes = append(mailboxes, mailbox)
+		credentials = append(credentials, OneTimeCredential{
+			MailboxID: mailbox.ID, Address: mailbox.Address, Password: password,
+		})
+	}
+	return batch, credentials, mailboxes, nil
+}
+
+func generateActivationCode() (string, error) {
+	randomBytes := make([]byte, activationCodeRandomBytes)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return "", fmt.Errorf("generate activation code: random source unavailable")
+	}
+	return formatActivationCode(activationCodeEncoding.EncodeToString(randomBytes)), nil
+}
+
+func formatActivationCode(canonical string) string {
+	var formatted strings.Builder
+	formatted.Grow(len(canonical) + len(canonical)/4)
+	for index, character := range canonical {
+		if index > 0 && index%4 == 0 {
+			formatted.WriteByte('-')
+		}
+		formatted.WriteRune(character)
+	}
+	return formatted.String()
+}
+
+func canonicalActivationCode(plainCode string) (string, bool) {
+	canonical := strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(plainCode)), "-", "")
+	if len(canonical) != 26 {
+		return "", false
+	}
+	for _, character := range canonical {
+		if (character < 'A' || character > 'Z') && (character < '2' || character > '7') {
+			return "", false
+		}
+	}
+	return canonical, true
+}
+
+func (s *CodeService) digest(plainCode string) []byte {
+	canonical, ok := canonicalActivationCode(plainCode)
+	if !ok {
+		canonical = plainCode
+	}
+	hash := sha256.New()
+	hash.Write(s.pepper)
+	hash.Write([]byte{0})
+	hash.Write([]byte(canonical))
+	return hash.Sum(nil)
+}

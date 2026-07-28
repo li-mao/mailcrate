@@ -526,6 +526,24 @@ func (t transaction) DeleteBatchData(ctx context.Context, batchID string) error 
 	return nil
 }
 
+func (t transaction) InsertActivationCode(ctx context.Context, code domain.ActivationCode) error {
+	var expiresAt any
+	if code.ExpiresAt != nil {
+		expiresAt = unixNano(*code.ExpiresAt)
+	}
+	_, err := t.tx.ExecContext(ctx, `
+		INSERT INTO activation_codes (
+			id, code_hash, kind, disabled, created_at, expires_at,
+			redeemed_by_user_id, redeemed_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, code.ID, code.CodeHash, code.Kind, code.Disabled, unixNano(code.CreatedAt), expiresAt,
+		optionalString(code.RedeemedByUserID), optionalTime(code.RedeemedAt))
+	if err != nil {
+		return fmt.Errorf("insert activation code: %w", err)
+	}
+	return nil
+}
+
 func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte, userID string, now time.Time) (domain.ActivationCode, error) {
 	var code domain.ActivationCode
 	var createdAt int64
@@ -533,9 +551,13 @@ func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte,
 	err := t.tx.QueryRowContext(ctx, `
 		SELECT id, code_hash, kind, disabled, created_at, expires_at
 		FROM activation_codes
-		WHERE code_hash = ? AND disabled = 0 AND redeemed_at IS NULL
+		WHERE code_hash = ? AND kind = 'formal' AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
-	`, codeHash, unixNano(now)).Scan(
+		  AND NOT EXISTS (
+			SELECT 1 FROM activation_codes consumed
+			WHERE consumed.kind = 'formal' AND consumed.redeemed_by_user_id = ?
+		  )
+	`, codeHash, unixNano(now), userID).Scan(
 		&code.ID, &code.CodeHash, &code.Kind, &code.Disabled, &createdAt,
 		&expiresAt,
 	)
@@ -551,7 +573,11 @@ func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte,
 		SET redeemed_by_user_id = ?, redeemed_at = ?
 		WHERE id = ? AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
-	`, userID, unixNano(now), code.ID, unixNano(now))
+		  AND NOT EXISTS (
+			SELECT 1 FROM activation_codes consumed
+			WHERE consumed.kind = 'formal' AND consumed.redeemed_by_user_id = ?
+		  )
+	`, userID, unixNano(now), code.ID, unixNano(now), userID)
 	if err != nil {
 		return domain.ActivationCode{}, fmt.Errorf("consume activation code: %w", err)
 	}
@@ -572,6 +598,13 @@ func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte,
 		code.ExpiresAt = &value
 	}
 	return code, nil
+}
+
+func optionalTime(value *time.Time) any {
+	if value == nil {
+		return nil
+	}
+	return unixNano(*value)
 }
 
 // foreignKeyConnector initializes every newly opened physical connection.

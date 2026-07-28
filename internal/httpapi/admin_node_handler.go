@@ -63,7 +63,7 @@ func (h *adminNodeHandler) item(response http.ResponseWriter, request *http.Requ
 		UserCapacity         *int    `json:"user_capacity"`
 		AcceptingAssignments *bool   `json:"accepting_assignments"`
 	}
-	if !decodeNodeJSON(response, request, &input) {
+	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
 	node, err := h.nodes.Update(request.Context(), id, service.UpdateNodeInput{
@@ -105,7 +105,7 @@ func (h *adminNodeHandler) register(response http.ResponseWriter, request *http.
 		UserCapacity         int    `json:"user_capacity"`
 		AcceptingAssignments bool   `json:"accepting_assignments"`
 	}
-	if !decodeNodeJSON(response, request, &input) {
+	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
 	node, err := h.nodes.Register(request.Context(), service.RegisterNodeInput{
@@ -157,7 +157,7 @@ func (h *adminNodeHandler) health(response http.ResponseWriter, request *http.Re
 	var input struct {
 		Healthy *bool `json:"healthy"`
 	}
-	if !decodeNodeJSON(response, request, &input) {
+	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
 	if input.Healthy == nil {
@@ -215,7 +215,7 @@ func requireJSON(response http.ResponseWriter, request *http.Request) bool {
 	return true
 }
 
-func decodeNodeJSON(response http.ResponseWriter, request *http.Request, destination any) bool {
+func decodeStrictJSON(response http.ResponseWriter, request *http.Request, destination any) bool {
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {

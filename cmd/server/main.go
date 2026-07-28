@@ -49,7 +49,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	router := httpapi.NewRouter(auth, nodes, batches, sessionCache, httpapi.Config{
+	codes, err := service.NewCodeService(database, clock.System{}, configuration.MailDomain, configuration.ActivationCodePepper)
+	if err != nil {
+		log.Fatal(err)
+	}
+	router := httpapi.NewRouter(auth, nodes, batches, codes, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 	})

@@ -60,5 +60,6 @@ type Tx interface {
 	GetMailboxForUpdate(context.Context, string, string, time.Time) (domain.Mailbox, error)
 	UpdateMailboxPassword(context.Context, string, string) error
 	DeleteBatchData(context.Context, string) error
+	InsertActivationCode(context.Context, domain.ActivationCode) error
 	ConsumeActivationCode(context.Context, []byte, string, time.Time) (domain.ActivationCode, error)
 }

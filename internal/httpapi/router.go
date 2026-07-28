@@ -22,7 +22,7 @@ type Config struct {
 
 // NewRouter constructs the web and node-control routes with their security
 // middleware. Configuration validation happens before this boundary.
-func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *service.BatchService, limiter cache.Cache, configuration Config) http.Handler {
+func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *service.BatchService, codes *service.CodeService, limiter cache.Cache, configuration Config) http.Handler {
 	if configuration.MaxBodyBytes <= 0 {
 		configuration.MaxBodyBytes = defaultMaxBodyBytes
 	}
@@ -30,6 +30,7 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 	handler := &authHandler{auth: auth, limiter: limiter, secureCookies: secureCookies}
 	nodeHandler := &adminNodeHandler{auth: auth, nodes: nodes}
 	batchHandler := &batchHandler{auth: auth, batches: batches}
+	codeHandler := &codeHandler{auth: auth, codes: codes}
 	webRoutes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/session":
@@ -40,6 +41,10 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 			batchHandler.current(response, request)
 		case "/api/v1/admin/nodes":
 			nodeHandler.collection(response, request)
+		case "/api/v1/admin/activation-codes":
+			codeHandler.generate(response, request)
+		case "/api/v1/formal-activation":
+			codeHandler.activate(response, request)
 		default:
 			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/mailboxes/", "/password-reset"); ok {
 				batchHandler.passwordReset(response, request, id)

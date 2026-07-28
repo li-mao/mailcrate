@@ -1,0 +1,423 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base32"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailsendbox/internal/store/libsql"
+	_ "modernc.org/sqlite"
+)
+
+const testActivationPepper = "test-only-activation-code-pepper"
+
+func TestNewCodeServiceRejectsMissingPepper(t *testing.T) {
+	harness := newBatchServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	if service, err := NewCodeService(harness.database, harness.clock, "mail.test", " \t "); err == nil || service != nil {
+		t.Fatalf("NewCodeService with blank pepper = %#v, %v", service, err)
+	}
+}
+
+func TestGenerateActivationCodesRequiresAdminAndCountBetweenOneAndOneHundred(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 1, 2, 3, 0, time.UTC))
+
+	for _, count := range []int{0, -1, 101} {
+		if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", count); !errors.Is(err, ErrActivationCodeCountInvalid) || codes != nil {
+			t.Fatalf("GenerateActivationCodes count %d = %#v, %v; want nil, ErrActivationCodeCountInvalid", count, codes, err)
+		}
+	}
+	if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "user-1", 1); !errors.Is(err, ErrActivationForbidden) || codes != nil {
+		t.Fatalf("normal-user generation = %#v, %v; want nil, ErrActivationForbidden", codes, err)
+	}
+
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) != 100 {
+		t.Fatalf("generated code count = %d, want 100", len(codes))
+	}
+	format := regexp.MustCompile(`^[A-Z2-7]{4}(?:-[A-Z2-7]{4}){5}-[A-Z2-7]{2}$`)
+	seen := make(map[string]struct{}, len(codes))
+	for _, code := range codes {
+		if code.ID == "" || !code.CreatedAt.Equal(harness.now) || !format.MatchString(code.Code) {
+			t.Fatalf("generated code = %#v", code)
+		}
+		if _, duplicate := seen[code.Code]; duplicate {
+			t.Fatalf("duplicate plaintext code %q", code.Code)
+		}
+		seen[code.Code] = struct{}{}
+		raw, decodeErr := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(code.Code, "-", ""))
+		if decodeErr != nil || len(raw) != 16 {
+			t.Fatalf("code %q decodes to %d bytes, %v; want 16 bytes", code.Code, len(raw), decodeErr)
+		}
+	}
+}
+
+func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 4, 5, 6, 0, time.UTC))
+	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Kind != domain.BatchFormal || len(view.Mailboxes) != 5 || len(credentials) != 5 {
+		t.Fatalf("formal activation = %#v, credentials = %#v", view, credentials)
+	}
+	if !view.CreatedAt.Equal(harness.now) || !view.ExpiresAt.Equal(harness.now.Add(7*24*time.Hour)) || view.ExtensionCount != 0 {
+		t.Fatalf("formal lifetime = created %v, expires %v, extensions %d", view.CreatedAt, view.ExpiresAt, view.ExtensionCount)
+	}
+	if view.Thunderbird.SMTPHostname != "smtp.mail.test" || view.Thunderbird.IMAPHostname != "imap.mail.test" {
+		t.Fatalf("formal batch moved off the user's node: %#v", view.Thunderbird)
+	}
+	for _, oldMailbox := range trial.Mailboxes {
+		if _, err := harness.batches.ResetMailboxPassword(context.Background(), "user-1", oldMailbox.ID); !errors.Is(err, ErrMailboxNotFound) {
+			t.Fatalf("deleted trial mailbox %q reset error = %v, want ErrMailboxNotFound", oldMailbox.ID, err)
+		}
+	}
+	for _, mailbox := range view.Mailboxes {
+		credential := credentialForMailbox(t, credentials, mailbox.ID)
+		persisted := persistedMailbox(t, harness.database, "user-1", mailbox.ID, harness.now)
+		if persisted.PasswordHash == credential.Password || !strings.HasPrefix(persisted.PasswordHash, "$argon2id$") || !domain.Verify(persisted.PasswordHash, credential.Password) {
+			t.Fatalf("mailbox %q did not persist only a matching Argon2id hash", mailbox.ID)
+		}
+	}
+	current, err := harness.batches.Current(context.Background(), "user-1")
+	if err != nil || current.ID != view.ID {
+		t.Fatalf("current batch = %#v, %v; want formal %q", current, err, view.ID)
+	}
+}
+
+func TestActivationCodeCanBeConsumedOnlyOnceConcurrently(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	for index := 2; index <= 6; index++ {
+		userID := "user-" + string(rune('0'+index))
+		createBatchUser(t, harness.database, userID, domain.RoleUser)
+		if _, _, err := harness.batches.EnsureTrial(context.Background(), userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 6)
+	var workers sync.WaitGroup
+	for index := 1; index <= 6; index++ {
+		userID := "user-" + string(rune('0'+index))
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-start
+			_, _, activationErr := harness.codes.ActivateFormal(context.Background(), userID, codes[0].Code)
+			results <- activationErr
+		}()
+	}
+	close(start)
+	workers.Wait()
+	close(results)
+
+	successes := 0
+	rejections := 0
+	for result := range results {
+		switch {
+		case result == nil:
+			successes++
+		case errors.Is(result, ErrActivationRejected):
+			rejections++
+		default:
+			t.Fatalf("concurrent activation error = %v", result)
+		}
+	}
+	if successes != 1 || rejections != 5 {
+		t.Fatalf("concurrent activations = %d successes, %d rejections; want 1 and 5", successes, rejections)
+	}
+}
+
+func TestConcurrentCodesCreateOnlyOneFormalBatchForAUser(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	var workers sync.WaitGroup
+	for _, code := range codes {
+		code := code.Code
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-start
+			_, _, activationErr := harness.codes.ActivateFormal(context.Background(), "user-1", code)
+			results <- activationErr
+		}()
+	}
+	close(start)
+	workers.Wait()
+	close(results)
+	successes := 0
+	for result := range results {
+		if result == nil {
+			successes++
+		} else if !errors.Is(result, ErrActivationRejected) {
+			t.Fatalf("concurrent same-user activation error = %v", result)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("same-user concurrent successes = %d, want 1", successes)
+	}
+	current, err := harness.batches.Current(context.Background(), "user-1")
+	if err != nil || current.Kind != domain.BatchFormal || len(current.Mailboxes) != 5 {
+		t.Fatalf("current formal batch = %#v, %v", current, err)
+	}
+}
+
+func TestRejectedActivationNeverChangesOrConsumesTrial(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		code domain.ActivationCode
+	}{
+		{name: "invalid"},
+		{name: "expired", code: domain.ActivationCode{ID: "expired-code", Kind: domain.ActivationCodeFormal, ExpiresAt: timePointer(time.Date(2026, time.July, 27, 23, 59, 59, 0, time.UTC))}},
+		{name: "disabled", code: domain.ActivationCode{ID: "disabled-code", Kind: domain.ActivationCodeFormal, Disabled: true}},
+		{name: "extension kind", code: domain.ActivationCode{ID: "extension-code", Kind: domain.ActivationCodeExtension}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+			trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			plainCode := "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA"
+			if test.code.ID != "" {
+				test.code.CodeHash = testActivationDigest(testActivationPepper, plainCode)
+				test.code.CreatedAt = harness.now.Add(-time.Hour)
+				insertActivationCode(t, harness.database, test.code)
+			} else {
+				plainCode = "invalid-activation-code"
+			}
+
+			view, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", plainCode)
+			if !errors.Is(err, ErrActivationRejected) || view.ID != "" || len(view.Mailboxes) != 0 || credentials != nil {
+				t.Fatalf("rejected activation = %#v, %#v, %v", view, credentials, err)
+			}
+			current, currentErr := harness.batches.Current(context.Background(), "user-1")
+			if currentErr != nil || current.ID != trial.ID || current.Kind != domain.BatchTrial || len(current.Mailboxes) != 2 {
+				t.Fatalf("trial after rejection = %#v, %v; want unchanged %#v", current, currentErr, trial)
+			}
+		})
+	}
+}
+
+func TestActivationRequiresLiveTrialAndDoesNotConsumeCodeOnEligibilityFailure(t *testing.T) {
+	for _, state := range []string{"missing", "expired", "formal"} {
+		t.Run(state, func(t *testing.T) {
+			harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+			if state != "missing" {
+				trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if state == "expired" {
+					harness.clock.Set(trial.ExpiresAt)
+				}
+				if state == "formal" {
+					first, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", first[0].Code); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code); !errors.Is(err, ErrActivationRejected) {
+				t.Fatalf("%s-batch activation error = %v, want ErrActivationRejected", state, err)
+			}
+
+			createBatchUser(t, harness.database, "eligible-user", domain.RoleUser)
+			if _, _, err := harness.batches.EnsureTrial(context.Background(), "eligible-user"); err != nil {
+				t.Fatal(err)
+			}
+			if _, credentials, err := harness.codes.ActivateFormal(context.Background(), "eligible-user", codes[0].Code); err != nil || len(credentials) != 5 {
+				t.Fatalf("code after %s rejection = %d credentials, %v; want reusable", state, len(credentials), err)
+			}
+		})
+	}
+}
+
+func TestUserCannotActivateASecondFormalAfterFirstExpires(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formal, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.clock.Set(formal.ExpiresAt)
+	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+	if err != nil || trial.Kind != domain.BatchTrial {
+		t.Fatalf("post-formal trial = %#v, %v", trial, err)
+	}
+
+	if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[1].Code); !errors.Is(err, ErrActivationRejected) {
+		t.Fatalf("second lifetime formal activation error = %v, want ErrActivationRejected", err)
+	}
+	current, err := harness.batches.Current(context.Background(), "user-1")
+	if err != nil || current.ID != trial.ID || current.Kind != domain.BatchTrial {
+		t.Fatalf("trial after second-formal rejection = %#v, %v", current, err)
+	}
+}
+
+func TestActivationFailureRollsBackCodeAndTrialWithoutReturningPasswords(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingStore := &mailboxFailingStore{Store: harness.database, failAt: 3}
+	failingService, err := NewCodeService(failingStore, harness.clock, "mail.test", testActivationPepper)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view, credentials, err := failingService.ActivateFormal(context.Background(), "user-1", codes[0].Code)
+	if err == nil || view.ID != "" || len(view.Mailboxes) != 0 || credentials != nil {
+		t.Fatalf("failed activation = %#v, %#v, %v; want no result", view, credentials, err)
+	}
+	current, currentErr := harness.batches.Current(context.Background(), "user-1")
+	if currentErr != nil || current.ID != trial.ID || current.Kind != domain.BatchTrial || len(current.Mailboxes) != 2 {
+		t.Fatalf("trial after rollback = %#v, %v; want unchanged %#v", current, currentErr, trial)
+	}
+	if _, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[0].Code); err != nil || len(credentials) != 5 {
+		t.Fatalf("rolled-back code reuse = %d credentials, %v", len(credentials), err)
+	}
+}
+
+type codeServiceHarness struct {
+	codes    *CodeService
+	batches  *BatchService
+	database *libsql.Store
+	clock    *batchTestClock
+	now      time.Time
+}
+
+func newCodeServiceHarness(t *testing.T, now time.Time) codeServiceHarness {
+	t.Helper()
+	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "activation.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := database.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	timeSource := &batchTestClock{value: now}
+	nodes, err := NewNodeService(database, timeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	createNode(t, nodes, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		UserCapacity: 20, AcceptingAssignments: true,
+	})
+	createBatchUser(t, database, "user-1", domain.RoleUser)
+	createBatchUser(t, database, "admin-1", domain.RoleAdmin)
+	batches, err := NewBatchService(database, nodes, timeSource, "mail.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := NewCodeService(database, timeSource, "mail.test", testActivationPepper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codeServiceHarness{codes: codes, batches: batches, database: database, clock: timeSource, now: now.UTC()}
+}
+
+func insertActivationCode(t *testing.T, database *libsql.Store, code domain.ActivationCode) {
+	t.Helper()
+	if err := database.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertActivationCode(context.Background(), code)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testActivationDigest(pepper, plainCode string) []byte {
+	digest := sha256.New()
+	digest.Write([]byte(pepper))
+	digest.Write([]byte{0})
+	digest.Write([]byte(strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(plainCode)), "-", "")))
+	return digest.Sum(nil)
+}
+
+func timePointer(value time.Time) *time.Time {
+	value = value.UTC()
+	return &value
+}
+
+type mailboxFailingStore struct {
+	*libsql.Store
+	failAt int
+}
+
+func (s *mailboxFailingStore) WithTx(ctx context.Context, fn func(store.Tx) error) error {
+	return s.Store.WithTx(ctx, func(tx store.Tx) error {
+		return fn(&mailboxFailingTx{Tx: tx, failAt: s.failAt})
+	})
+}
+
+type mailboxFailingTx struct {
+	store.Tx
+	failAt int
+	count  int
+}
+
+func (tx *mailboxFailingTx) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) error {
+	tx.count++
+	if tx.count == tx.failAt {
+		return errors.New("injected mailbox insert failure")
+	}
+	return tx.Tx.InsertMailbox(ctx, mailbox)
+}

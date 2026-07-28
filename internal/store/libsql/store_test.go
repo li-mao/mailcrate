@@ -1,7 +1,9 @@
 package libsql
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -186,8 +188,8 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 3 {
-		t.Fatalf("total migration ledger rows = %d, want 3", versions)
+	if versions != 4 {
+		t.Fatalf("total migration ledger rows = %d, want 4", versions)
 	}
 }
 
@@ -226,6 +228,42 @@ func TestMigrateUpgradesInitialNodeForUserCapacityAndSecretReset(t *testing.T) {
 	}
 	if capacity != 10 || healthy || !secretIsNull {
 		t.Fatalf("upgraded legacy node = capacity %d, healthy %t, secret null %t", capacity, healthy, secretIsNull)
+	}
+}
+
+func TestFormalActivationMigrationRepairsLegacyDatabaseMissingActivationCodes(t *testing.T) {
+	database := openRawTestDatabase(t, "file:"+filepath.Join(t.TempDir(), "legacy-activation.db"))
+	ctx := context.Background()
+	if _, err := database.ExecContext(ctx, `
+		CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{initialMigrationVersion, nodeHealthMigrationVersion, userCapacityMigrationVersion} {
+		if _, err := database.ExecContext(ctx, `
+			INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)
+		`, version); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	var tableCount, indexCount int
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'activation_codes'
+	`).Scan(&tableCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index' AND name = 'activation_codes_one_formal_per_user'
+	`).Scan(&indexCount); err != nil {
+		t.Fatal(err)
+	}
+	if tableCount != 1 || indexCount != 1 {
+		t.Fatalf("repaired activation schema = %d tables, %d indexes; want 1, 1", tableCount, indexCount)
 	}
 }
 
@@ -280,6 +318,88 @@ func TestConsumeActivationCodeReturnsRedeemedState(t *testing.T) {
 	}
 	if consumed.RedeemedAt == nil || !consumed.RedeemedAt.Equal(now) || consumed.RedeemedAt.Location() != time.UTC {
 		t.Fatalf("RedeemedAt = %v, want UTC %v", consumed.RedeemedAt, now)
+	}
+}
+
+func TestInsertActivationCodePersistsOnlyDigestAndMetadata(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC)
+	digest := sha256.Sum256([]byte("pepper and canonical plaintext"))
+	code := domain.ActivationCode{
+		ID: "code-1", CodeHash: digest[:], Kind: domain.ActivationCodeFormal,
+		CreatedAt: now,
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertActivationCode(context.Background(), code)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var storedHash []byte
+	var kind domain.ActivationCodeKind
+	var createdAt int64
+	if err := db.db.QueryRowContext(context.Background(), `
+		SELECT code_hash, kind, created_at FROM activation_codes WHERE id = ?
+	`, code.ID).Scan(&storedHash, &kind, &createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(storedHash, digest[:]) || kind != domain.ActivationCodeFormal || fromUnixNano(createdAt) != now {
+		t.Fatalf("persisted activation code = %x, %q, %v", storedHash, kind, fromUnixNano(createdAt))
+	}
+	var plaintextColumns int
+	if err := db.db.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM pragma_table_info('activation_codes')
+		WHERE lower(name) IN ('code', 'plain_code', 'plaintext')
+	`).Scan(&plaintextColumns); err != nil {
+		t.Fatal(err)
+	}
+	if plaintextColumns != 0 {
+		t.Fatalf("activation_codes has %d plaintext-bearing columns", plaintextColumns)
+	}
+}
+
+func TestConsumeActivationCodeRejectsSecondFormalForSameUserWithoutBurningIt(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
+		ID: "user-2", Username: "user-2", PasswordHash: "hash", Role: domain.RoleUser,
+		HomeNodeID: "node-01", CreatedAt: time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC),
+	}); err != nil || !created {
+		t.Fatalf("create second user = %t, %v", created, err)
+	}
+	now := time.Date(2026, time.July, 28, 1, 0, 0, 0, time.UTC)
+	firstHash := sha256.Sum256([]byte("first"))
+	secondHash := sha256.Sum256([]byte("second"))
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		for _, code := range []domain.ActivationCode{
+			{ID: "code-1", CodeHash: firstHash[:], Kind: domain.ActivationCodeFormal, CreatedAt: now},
+			{ID: "code-2", CodeHash: secondHash[:], Kind: domain.ActivationCodeFormal, CreatedAt: now},
+		} {
+			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		_, err := tx.ConsumeActivationCode(context.Background(), firstHash[:], "user-1", now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		_, err := tx.ConsumeActivationCode(context.Background(), secondHash[:], "user-1", now)
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("second formal consumption error = %v, want store.ErrNotFound", err)
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		_, err := tx.ConsumeActivationCode(context.Background(), secondHash[:], "user-2", now)
+		return err
+	}); err != nil {
+		t.Fatalf("second code was burned by rejected redemption: %v", err)
 	}
 }
 

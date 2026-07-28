@@ -12,19 +12,20 @@ import (
 
 // Config contains all process configuration needed by the control plane.
 type Config struct {
-	AppEnv         string
-	HTTPAddr       string
-	PublicOrigin   string
-	MailDomain     string
-	NodeID         string
-	SMTPHostname   string
-	IMAPHostname   string
-	TursoURL       string
-	TursoAuthToken string
-	RedisURL       string
-	SessionSecret  string
-	BootstrapAdmin BootstrapUser
-	BootstrapUsers []BootstrapUser
+	AppEnv               string
+	HTTPAddr             string
+	PublicOrigin         string
+	MailDomain           string
+	NodeID               string
+	SMTPHostname         string
+	IMAPHostname         string
+	TursoURL             string
+	TursoAuthToken       string
+	RedisURL             string
+	SessionSecret        string
+	ActivationCodePepper string
+	BootstrapAdmin       BootstrapUser
+	BootstrapUsers       []BootstrapUser
 }
 
 // BootstrapUser is an account created when the service is first initialized.
@@ -42,18 +43,19 @@ func Load() (Config, error) {
 	}
 
 	config := Config{
-		AppEnv:         appEnv,
-		HTTPAddr:       envOr("HTTP_ADDR", ":8080"),
-		PublicOrigin:   os.Getenv("PUBLIC_ORIGIN"),
-		MailDomain:     os.Getenv("MAIL_DOMAIN"),
-		NodeID:         os.Getenv("NODE_ID"),
-		SMTPHostname:   os.Getenv("SMTP_HOSTNAME"),
-		IMAPHostname:   os.Getenv("IMAP_HOSTNAME"),
-		TursoURL:       os.Getenv("TURSO_URL"),
-		TursoAuthToken: os.Getenv("TURSO_AUTH_TOKEN"),
-		RedisURL:       os.Getenv("REDIS_URL"),
-		SessionSecret:  os.Getenv("SESSION_SECRET"),
-		BootstrapAdmin: bootstrapUser("BOOTSTRAP_ADMIN"),
+		AppEnv:               appEnv,
+		HTTPAddr:             envOr("HTTP_ADDR", ":8080"),
+		PublicOrigin:         os.Getenv("PUBLIC_ORIGIN"),
+		MailDomain:           os.Getenv("MAIL_DOMAIN"),
+		NodeID:               os.Getenv("NODE_ID"),
+		SMTPHostname:         os.Getenv("SMTP_HOSTNAME"),
+		IMAPHostname:         os.Getenv("IMAP_HOSTNAME"),
+		TursoURL:             os.Getenv("TURSO_URL"),
+		TursoAuthToken:       os.Getenv("TURSO_AUTH_TOKEN"),
+		RedisURL:             os.Getenv("REDIS_URL"),
+		SessionSecret:        os.Getenv("SESSION_SECRET"),
+		ActivationCodePepper: os.Getenv("ACTIVATION_CODE_PEPPER"),
+		BootstrapAdmin:       bootstrapUser("BOOTSTRAP_ADMIN"),
 		BootstrapUsers: []BootstrapUser{
 			bootstrapUser("BOOTSTRAP_USER_1"),
 			bootstrapUser("BOOTSTRAP_USER_2"),
@@ -77,6 +79,9 @@ func Load() (Config, error) {
 func validateProduction(config Config) error {
 	if strings.TrimSpace(config.SessionSecret) == "" {
 		return fmt.Errorf("SESSION_SECRET is required in production")
+	}
+	if strings.TrimSpace(config.ActivationCodePepper) == "" {
+		return fmt.Errorf("ACTIVATION_CODE_PEPPER is required in production")
 	}
 
 	if err := validateOrigin(config.PublicOrigin); err != nil {
@@ -125,6 +130,9 @@ func ValidateServer(config Config) error {
 	}
 	if strings.TrimSpace(config.SessionSecret) == "" {
 		return fmt.Errorf("SESSION_SECRET is required to start the server")
+	}
+	if strings.TrimSpace(config.ActivationCodePepper) == "" {
+		return fmt.Errorf("ACTIVATION_CODE_PEPPER is required to start the server")
 	}
 	if err := validateDevelopmentOrigin(config.PublicOrigin); err != nil {
 		return err

@@ -14,6 +14,16 @@ func TestLoadRejectsMissingSecrets(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsMissingActivationCodePepper(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("ACTIVATION_CODE_PEPPER", "")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "ACTIVATION_CODE_PEPPER") {
+		t.Fatalf("expected ACTIVATION_CODE_PEPPER error, got %v", err)
+	}
+}
+
 func TestLoadRejectsDuplicatePublicAndNodeIdentity(t *testing.T) {
 	setValidEnv(t)
 	t.Setenv("NODE_ID", "")
@@ -201,6 +211,9 @@ func TestLoadReadsProductionConfiguration(t *testing.T) {
 	if got.SessionSecret != "session-secret" {
 		t.Error("SessionSecret was not loaded")
 	}
+	if got.ActivationCodePepper != "activation-code-pepper" {
+		t.Error("ActivationCodePepper was not loaded")
+	}
 	if got.BootstrapAdmin.Username != "admin" {
 		t.Errorf("BootstrapAdmin.Username = %q, want admin", got.BootstrapAdmin.Username)
 	}
@@ -229,8 +242,9 @@ func TestValidateServerAllowsDevelopmentRedisAndLocalDatabase(t *testing.T) {
 	configuration := Config{
 		AppEnv: "development", HTTPAddr: ":8080", PublicOrigin: "http://localhost:8080",
 		TursoURL: "file:control-plane.db", RedisURL: "redis://localhost:6379",
-		SessionSecret:  "development-session-secret",
-		BootstrapAdmin: BootstrapUser{Username: "admin", Password: "admin-password"},
+		SessionSecret:        "development-session-secret",
+		ActivationCodePepper: "development-activation-code-pepper",
+		BootstrapAdmin:       BootstrapUser{Username: "admin", Password: "admin-password"},
 		BootstrapUsers: []BootstrapUser{
 			{Username: "user-1", Password: "user-1-password"},
 			{Username: "user-2", Password: "user-2-password"},
@@ -255,6 +269,7 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("TURSO_AUTH_TOKEN", "turso-token")
 	t.Setenv("REDIS_URL", "rediss://example.upstash.io:6379")
 	t.Setenv("SESSION_SECRET", "session-secret")
+	t.Setenv("ACTIVATION_CODE_PEPPER", "activation-code-pepper")
 	t.Setenv("BOOTSTRAP_ADMIN_USERNAME", "admin")
 	t.Setenv("BOOTSTRAP_ADMIN_PASSWORD", "admin-password")
 	t.Setenv("BOOTSTRAP_USER_1_USERNAME", "user-1")
