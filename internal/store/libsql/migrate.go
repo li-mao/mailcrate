@@ -14,11 +14,16 @@ const initialMigrationVersion = "001_initial"
 
 const nodeHealthMigrationVersion = "002_node_health"
 
+const userCapacityMigrationVersion = "003_user_capacity"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
 //go:embed migrations/002_node_health.sql
 var nodeHealthMigration string
+
+//go:embed migrations/003_user_capacity.sql
+var userCapacityMigration string
 
 type migration struct {
 	version string
@@ -28,6 +33,7 @@ type migration struct {
 var migrations = []migration{
 	{version: initialMigrationVersion, sql: initialMigration},
 	{version: nodeHealthMigrationVersion, sql: nodeHealthMigration},
+	{version: userCapacityMigrationVersion, sql: userCapacityMigration},
 }
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -16,8 +17,8 @@ import (
 
 func TestAssignHomeNodeNeverMovesExistingUser(t *testing.T) {
 	svc, database := newNodeService(t)
-	createNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp-01.mail.test", IMAPHostname: "imap-01.mail.test", MailboxCapacity: 1, AcceptingAssignments: true})
-	createNode(t, svc, RegisterNodeInput{ID: "node-02", SMTPHostname: "smtp-02.mail.test", IMAPHostname: "imap-02.mail.test", MailboxCapacity: 10, AcceptingAssignments: true})
+	createNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp-01.mail.test", IMAPHostname: "imap-01.mail.test", UserCapacity: 1, AcceptingAssignments: true})
+	createNode(t, svc, RegisterNodeInput{ID: "node-02", SMTPHostname: "smtp-02.mail.test", IMAPHostname: "imap-02.mail.test", UserCapacity: 10, AcceptingAssignments: true})
 	createUser(t, database, "user-1")
 
 	first, err := svc.AssignHomeNode(context.Background(), "user-1")
@@ -35,7 +36,7 @@ func TestAssignHomeNodeNeverMovesExistingUser(t *testing.T) {
 
 func TestDuplicateNodeIDIsRejected(t *testing.T) {
 	svc, _ := newNodeService(t)
-	input := RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test", MailboxCapacity: 10, AcceptingAssignments: true}
+	input := RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test", UserCapacity: 10, AcceptingAssignments: true}
 	createNode(t, svc, input)
 
 	if _, err := svc.Register(context.Background(), input); !errors.Is(err, ErrNodeAlreadyExists) {
@@ -47,7 +48,7 @@ func TestRegisterRejectsNodeIDThatCannotBeAddressed(t *testing.T) {
 	svc, _ := newNodeService(t)
 	input := RegisterNodeInput{
 		ID: "rack/node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
-		MailboxCapacity: 10, AcceptingAssignments: true,
+		UserCapacity: 10, AcceptingAssignments: true,
 	}
 	if _, err := svc.Register(context.Background(), input); !errors.Is(err, ErrNodeInvalid) {
 		t.Fatalf("path-unsafe Register error = %v, want ErrNodeInvalid", err)
@@ -59,7 +60,7 @@ func TestRegisterRejectsURLOrPortInProtocolHostname(t *testing.T) {
 	for _, smtpHostname := range []string{"https://smtp.mail.test", "smtp.mail.test:587"} {
 		input := RegisterNodeInput{
 			ID: "node-01", SMTPHostname: smtpHostname, IMAPHostname: "imap.mail.test",
-			MailboxCapacity: 10, AcceptingAssignments: true,
+			UserCapacity: 10, AcceptingAssignments: true,
 		}
 		if _, err := svc.Register(context.Background(), input); !errors.Is(err, ErrNodeInvalid) {
 			t.Fatalf("SMTP hostname %q Register error = %v, want ErrNodeInvalid", smtpHostname, err)
@@ -67,12 +68,93 @@ func TestRegisterRejectsURLOrPortInProtocolHostname(t *testing.T) {
 	}
 }
 
+func TestRegisterAndUpdateRejectHostnameWhitespace(t *testing.T) {
+	svc, _ := newNodeService(t)
+	for _, smtpHostname := range []string{" smtp.mail.test", "smtp.mail.test "} {
+		input := RegisterNodeInput{
+			ID: "node-01", SMTPHostname: smtpHostname, IMAPHostname: "imap.mail.test",
+			UserCapacity: 10, AcceptingAssignments: true,
+		}
+		if _, err := svc.Register(context.Background(), input); !errors.Is(err, ErrNodeInvalid) {
+			t.Fatalf("SMTP hostname %q Register error = %v, want ErrNodeInvalid", smtpHostname, err)
+		}
+	}
+	node := registerNode(t, svc, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		UserCapacity: 10, AcceptingAssignments: true,
+	})
+	spaced := " imap.mail.test"
+	if _, err := svc.Update(context.Background(), node.ID, UpdateNodeInput{IMAPHostname: &spaced}); !errors.Is(err, ErrNodeInvalid) {
+		t.Fatalf("spaced Update error = %v, want ErrNodeInvalid", err)
+	}
+}
+
+func TestUpdateRejectsCapacityBelowAssignedUsers(t *testing.T) {
+	svc, database := newNodeService(t)
+	node := createNode(t, svc, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		UserCapacity: 2, AcceptingAssignments: true,
+	})
+	for _, userID := range []string{"user-1", "user-2"} {
+		createUser(t, database, userID)
+		if _, err := svc.AssignHomeNode(context.Background(), userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := 1
+	if _, err := svc.Update(context.Background(), node.ID, UpdateNodeInput{UserCapacity: &one}); !errors.Is(err, ErrNodeUserCapacityBelowAssigned) {
+		t.Fatalf("capacity reduction error = %v, want ErrNodeUserCapacityBelowAssigned", err)
+	}
+	listed, err := svc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].UserCapacity != 2 {
+		t.Fatalf("rejected capacity update changed node: %#v", listed)
+	}
+}
+
+func TestConcurrentPartialUpdatesPreserveDifferentFields(t *testing.T) {
+	firstService, _, secondService, _ := newSharedNodeServices(t)
+	node := registerNode(t, firstService, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.old.test", IMAPHostname: "imap.old.test",
+		UserCapacity: 10, AcceptingAssignments: true,
+	})
+	smtp := "smtp.new.test"
+	imap := "imap.new.test"
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	go func() {
+		<-start
+		_, err := firstService.Update(context.Background(), node.ID, UpdateNodeInput{SMTPHostname: &smtp})
+		errs <- err
+	}()
+	go func() {
+		<-start
+		_, err := secondService.Update(context.Background(), node.ID, UpdateNodeInput{IMAPHostname: &imap})
+		errs <- err
+	}()
+	close(start)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := firstService.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].SMTPHostname != smtp || listed[0].IMAPHostname != imap {
+		t.Fatalf("concurrent partial updates lost a field: %#v", listed)
+	}
+}
+
 func TestAssignHomeNodeUsesHealthyEnabledCapacityAndStableOrder(t *testing.T) {
 	svc, database := newNodeService(t)
-	disabled := registerNode(t, svc, RegisterNodeInput{ID: "node-00", SMTPHostname: "smtp-00.mail.test", IMAPHostname: "imap-00.mail.test", MailboxCapacity: 10})
-	unhealthy := registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp-01.mail.test", IMAPHostname: "imap-01.mail.test", MailboxCapacity: 10, AcceptingAssignments: true})
-	first := registerNode(t, svc, RegisterNodeInput{ID: "node-02", SMTPHostname: "smtp-02.mail.test", IMAPHostname: "imap-02.mail.test", MailboxCapacity: 1, AcceptingAssignments: true})
-	second := registerNode(t, svc, RegisterNodeInput{ID: "node-03", SMTPHostname: "smtp-03.mail.test", IMAPHostname: "imap-03.mail.test", MailboxCapacity: 10, AcceptingAssignments: true})
+	disabled := registerNode(t, svc, RegisterNodeInput{ID: "node-00", SMTPHostname: "smtp-00.mail.test", IMAPHostname: "imap-00.mail.test", UserCapacity: 10})
+	unhealthy := registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp-01.mail.test", IMAPHostname: "imap-01.mail.test", UserCapacity: 10, AcceptingAssignments: true})
+	first := registerNode(t, svc, RegisterNodeInput{ID: "node-02", SMTPHostname: "smtp-02.mail.test", IMAPHostname: "imap-02.mail.test", UserCapacity: 1, AcceptingAssignments: true})
+	second := registerNode(t, svc, RegisterNodeInput{ID: "node-03", SMTPHostname: "smtp-03.mail.test", IMAPHostname: "imap-03.mail.test", UserCapacity: 10, AcceptingAssignments: true})
 	reportHealthy(t, svc, disabled)
 	reportHealthy(t, svc, first)
 	reportHealthy(t, svc, second)
@@ -98,7 +180,7 @@ func TestAssignHomeNodeUsesHealthyEnabledCapacityAndStableOrder(t *testing.T) {
 
 func TestAssignHomeNodeFailsClosedWithoutEligibleNode(t *testing.T) {
 	svc, database := newNodeService(t)
-	registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test", MailboxCapacity: 10, AcceptingAssignments: true})
+	registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test", UserCapacity: 10, AcceptingAssignments: true})
 	createUser(t, database, "user-1")
 
 	if _, err := svc.AssignHomeNode(context.Background(), "user-1"); !errors.Is(err, ErrNoNodeAvailable) {
@@ -106,10 +188,10 @@ func TestAssignHomeNodeFailsClosedWithoutEligibleNode(t *testing.T) {
 	}
 }
 
-func TestConcurrentAssignmentsDoNotExceedNodeCapacity(t *testing.T) {
+func TestConcurrentAssignmentsDoNotExceedUserCapacity(t *testing.T) {
 	svc, database := newNodeService(t)
-	first := registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp-01.mail.test", IMAPHostname: "imap-01.mail.test", MailboxCapacity: 1, AcceptingAssignments: true})
-	second := registerNode(t, svc, RegisterNodeInput{ID: "node-02", SMTPHostname: "smtp-02.mail.test", IMAPHostname: "imap-02.mail.test", MailboxCapacity: 1, AcceptingAssignments: true})
+	first := registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp-01.mail.test", IMAPHostname: "imap-01.mail.test", UserCapacity: 1, AcceptingAssignments: true})
+	second := registerNode(t, svc, RegisterNodeInput{ID: "node-02", SMTPHostname: "smtp-02.mail.test", IMAPHostname: "imap-02.mail.test", UserCapacity: 1, AcceptingAssignments: true})
 	reportHealthy(t, svc, first)
 	reportHealthy(t, svc, second)
 	createUser(t, database, "user-1")
@@ -147,9 +229,54 @@ func TestConcurrentAssignmentsDoNotExceedNodeCapacity(t *testing.T) {
 	}
 }
 
+func TestConcurrentAssignmentsAcrossStoresDoNotExceedUserCapacity(t *testing.T) {
+	firstService, firstDatabase, secondService, _ := newSharedNodeServices(t)
+	node := registerNode(t, firstService, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		UserCapacity: 1, AcceptingAssignments: true,
+	})
+	reportHealthy(t, firstService, node)
+	createUser(t, firstDatabase, "user-1")
+	createUser(t, firstDatabase, "user-2")
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for index, svc := range []*NodeService{firstService, secondService} {
+		userID := []string{"user-1", "user-2"}[index]
+		go func() {
+			<-start
+			_, err := svc.AssignHomeNode(context.Background(), userID)
+			errs <- err
+		}()
+	}
+	close(start)
+	var successes, unavailable int
+	for range 2 {
+		err := <-errs
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, ErrNoNodeAvailable):
+			unavailable++
+		default:
+			t.Fatalf("concurrent cross-store assignment error: %v", err)
+		}
+	}
+	if successes != 1 || unavailable != 1 {
+		t.Fatalf("cross-store results = %d success, %d unavailable; want 1 and 1", successes, unavailable)
+	}
+	listed, err := firstService.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].AssignedUsers != 1 {
+		t.Fatalf("node assignments = %#v, want exactly one assigned user", listed)
+	}
+}
+
 func TestNodeSecretIsReturnedOnceAndRequiredForHealth(t *testing.T) {
 	svc, _ := newNodeService(t)
-	node := registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test", MailboxCapacity: 10, AcceptingAssignments: true})
+	node := registerNode(t, svc, RegisterNodeInput{ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test", UserCapacity: 10, AcceptingAssignments: true})
 	if node.Secret == "" {
 		t.Fatal("Register returned an empty node secret")
 	}
@@ -169,6 +296,51 @@ func TestNodeSecretIsReturnedOnceAndRequiredForHealth(t *testing.T) {
 	}
 }
 
+func TestNodeSecretDigestCanBeRotatedAndLegacyNullRecovered(t *testing.T) {
+	svc, database := newNodeService(t)
+	node := registerNode(t, svc, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		UserCapacity: 10, AcceptingAssignments: true,
+	})
+	persisted, err := database.GetNodeSecretHash(context.Background(), node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := sha256.Sum256([]byte(node.Secret))
+	if string(persisted) != string(wantDigest[:]) || string(persisted) == node.Secret {
+		t.Fatal("node secret was not persisted only as its SHA-256 digest")
+	}
+	if _, err := database.ResetNodeSecret(context.Background(), node.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := svc.ResetSecret(context.Background(), node.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated.Secret == "" || rotated.Secret == node.Secret {
+		t.Fatalf("rotated secret = %q", rotated.Secret)
+	}
+	if _, err := svc.ReportHealth(context.Background(), node.ID, node.Secret, true); !errors.Is(err, ErrNodeUnauthenticated) {
+		t.Fatalf("old secret health error = %v, want ErrNodeUnauthenticated", err)
+	}
+	if _, err := svc.ReportHealth(context.Background(), node.ID, rotated.Secret, true); err != nil {
+		t.Fatalf("rotated secret health error = %v", err)
+	}
+}
+
+func TestNodeHealthWrongSecretAndMissingNodeAreEquivalent(t *testing.T) {
+	svc, _ := newNodeService(t)
+	node := registerNode(t, svc, RegisterNodeInput{
+		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		UserCapacity: 10, AcceptingAssignments: true,
+	})
+	_, wrongErr := svc.ReportHealth(context.Background(), node.ID, "wrong-secret", true)
+	_, missingErr := svc.ReportHealth(context.Background(), "node-missing", "wrong-secret", true)
+	if wrongErr != ErrNodeUnauthenticated || missingErr != ErrNodeUnauthenticated {
+		t.Fatalf("health auth errors differ: wrong=%v missing=%v", wrongErr, missingErr)
+	}
+}
+
 func newNodeService(t *testing.T) (*NodeService, *libsql.Store) {
 	t.Helper()
 	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "nodes.db"), "")
@@ -185,6 +357,38 @@ func newNodeService(t *testing.T) (*NodeService, *libsql.Store) {
 		t.Fatal(err)
 	}
 	return svc, database
+}
+
+func newSharedNodeServices(t *testing.T) (*NodeService, *libsql.Store, *NodeService, *libsql.Store) {
+	t.Helper()
+	databaseURL := "file:" + filepath.Join(t.TempDir(), "shared-nodes.db")
+	firstDatabase, err := libsql.Open(context.Background(), databaseURL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDatabase, err := libsql.Open(context.Background(), databaseURL, "")
+	if err != nil {
+		firstDatabase.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := firstDatabase.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := secondDatabase.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	timeSource := clock.Fixed{Value: time.Date(2026, time.July, 27, 0, 0, 0, 0, time.UTC)}
+	firstService, err := NewNodeService(firstDatabase, timeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondService, err := NewNodeService(secondDatabase, timeSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return firstService, firstDatabase, secondService, secondDatabase
 }
 
 func registerNode(t *testing.T, svc *NodeService, input RegisterNodeInput) domain.Node {

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"strings"
@@ -21,7 +22,7 @@ type nodeResponse struct {
 	ID                   string    `json:"id"`
 	SMTPHostname         string    `json:"smtp_hostname"`
 	IMAPHostname         string    `json:"imap_hostname"`
-	MailboxCapacity      int       `json:"mailbox_capacity"`
+	UserCapacity         int       `json:"user_capacity"`
 	AcceptingAssignments bool      `json:"accepting_assignments"`
 	Healthy              bool      `json:"healthy"`
 	AssignedUsers        int       `json:"assigned_users"`
@@ -59,7 +60,7 @@ func (h *adminNodeHandler) item(response http.ResponseWriter, request *http.Requ
 	var input struct {
 		SMTPHostname         *string `json:"smtp_hostname"`
 		IMAPHostname         *string `json:"imap_hostname"`
-		MailboxCapacity      *int    `json:"mailbox_capacity"`
+		UserCapacity         *int    `json:"user_capacity"`
 		AcceptingAssignments *bool   `json:"accepting_assignments"`
 	}
 	if !decodeNodeJSON(response, request, &input) {
@@ -67,7 +68,7 @@ func (h *adminNodeHandler) item(response http.ResponseWriter, request *http.Requ
 	}
 	node, err := h.nodes.Update(request.Context(), id, service.UpdateNodeInput{
 		SMTPHostname: input.SMTPHostname, IMAPHostname: input.IMAPHostname,
-		MailboxCapacity: input.MailboxCapacity, AcceptingAssignments: input.AcceptingAssignments,
+		UserCapacity: input.UserCapacity, AcceptingAssignments: input.AcceptingAssignments,
 	})
 	if errors.Is(err, service.ErrNodeNotFound) {
 		writeAPIError(response, request, http.StatusNotFound, "node_not_found", "node not found")
@@ -101,7 +102,7 @@ func (h *adminNodeHandler) register(response http.ResponseWriter, request *http.
 		ID                   string `json:"id"`
 		SMTPHostname         string `json:"smtp_hostname"`
 		IMAPHostname         string `json:"imap_hostname"`
-		MailboxCapacity      int    `json:"mailbox_capacity"`
+		UserCapacity         int    `json:"user_capacity"`
 		AcceptingAssignments bool   `json:"accepting_assignments"`
 	}
 	if !decodeNodeJSON(response, request, &input) {
@@ -109,7 +110,7 @@ func (h *adminNodeHandler) register(response http.ResponseWriter, request *http.
 	}
 	node, err := h.nodes.Register(request.Context(), service.RegisterNodeInput{
 		ID: input.ID, SMTPHostname: input.SMTPHostname, IMAPHostname: input.IMAPHostname,
-		MailboxCapacity: input.MailboxCapacity, AcceptingAssignments: input.AcceptingAssignments,
+		UserCapacity: input.UserCapacity, AcceptingAssignments: input.AcceptingAssignments,
 	})
 	if errors.Is(err, service.ErrNodeAlreadyExists) {
 		writeAPIError(response, request, http.StatusConflict, "node_already_exists", "node already exists")
@@ -179,6 +180,32 @@ func (h *adminNodeHandler) health(response http.ResponseWriter, request *http.Re
 	response.WriteHeader(http.StatusNoContent)
 }
 
+func (h *adminNodeHandler) secretReset(response http.ResponseWriter, request *http.Request, id string) {
+	if !h.requireAdmin(response, request) {
+		return
+	}
+	if request.Method != http.MethodPost {
+		response.Header().Set("Allow", "POST")
+		writeAPIError(response, request, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		return
+	}
+	body, err := io.ReadAll(request.Body)
+	if err != nil || len(body) != 0 {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "request body must be empty")
+		return
+	}
+	node, err := h.nodes.ResetSecret(request.Context(), id)
+	if errors.Is(err, service.ErrNodeNotFound) {
+		writeAPIError(response, request, http.StatusNotFound, "node_not_found", "node not found")
+		return
+	}
+	if err != nil {
+		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
+		return
+	}
+	writeJSON(response, http.StatusOK, nodeToResponse(node, true))
+}
+
 func requireJSON(response http.ResponseWriter, request *http.Request) bool {
 	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
@@ -207,13 +234,17 @@ func writeNodeServiceError(response http.ResponseWriter, request *http.Request, 
 		writeAPIError(response, request, http.StatusBadRequest, "node_invalid", "node configuration is invalid")
 		return
 	}
+	if errors.Is(err, service.ErrNodeUserCapacityBelowAssigned) {
+		writeAPIError(response, request, http.StatusConflict, "node_user_capacity_conflict", "user capacity is below assigned users")
+		return
+	}
 	writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 }
 
 func nodeToResponse(node domain.Node, includeSecret bool) nodeResponse {
 	result := nodeResponse{
 		ID: node.ID, SMTPHostname: node.SMTPHostname, IMAPHostname: node.IMAPHostname,
-		MailboxCapacity: node.MailboxCapacity, AcceptingAssignments: node.AcceptingAssignments,
+		UserCapacity: node.UserCapacity, AcceptingAssignments: node.AcceptingAssignments,
 		Healthy: node.Healthy, AssignedUsers: node.AssignedUsers, CreatedAt: node.CreatedAt,
 	}
 	if includeSecret {

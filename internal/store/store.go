@@ -17,6 +17,18 @@ var ErrNotFound = errors.New("store: not found")
 // with an existing row.
 var ErrAlreadyExists = errors.New("store: already exists")
 
+// ErrConflict is returned when a write would violate current persisted state.
+var ErrConflict = errors.New("store: conflict")
+
+// NodePatch contains only administrator-provided node fields. Nil fields are
+// left unchanged by the atomic persistence operation.
+type NodePatch struct {
+	SMTPHostname         *string
+	IMAPHostname         *string
+	UserCapacity         *int
+	AcceptingAssignments *bool
+}
+
 // Store executes a function in one database transaction.
 type Store interface {
 	WithTx(context.Context, func(Tx) error) error
@@ -25,8 +37,10 @@ type Store interface {
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
 	CreateNode(context.Context, domain.Node, []byte) error
 	GetNode(context.Context, string) (domain.Node, error)
+	GetNodeSecretHash(context.Context, string) ([]byte, error)
 	ListNodes(context.Context) ([]domain.Node, error)
-	UpdateNode(context.Context, domain.Node) (domain.Node, error)
+	UpdateNode(context.Context, string, NodePatch) (domain.Node, error)
+	ResetNodeSecret(context.Context, string, []byte) (domain.Node, error)
 	SetNodeHealth(context.Context, string, []byte, bool) (domain.Node, error)
 }
 

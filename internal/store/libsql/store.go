@@ -119,11 +119,11 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 func (s *Store) CreateNode(ctx context.Context, node domain.Node, secretHash []byte) error {
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO nodes (
-			id, smtp_hostname, imap_hostname, mailbox_capacity,
+			id, smtp_hostname, imap_hostname, user_capacity,
 			accepting_assignments, healthy, secret_hash, created_at
 		) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
 		ON CONFLICT(id) DO NOTHING
-	`, node.ID, node.SMTPHostname, node.IMAPHostname, node.MailboxCapacity,
+	`, node.ID, node.SMTPHostname, node.IMAPHostname, node.UserCapacity,
 		node.AcceptingAssignments, secretHash, unixNano(node.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("create node: %w", err)
@@ -143,6 +143,20 @@ func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
 	return scanNode(s.db.QueryRowContext(ctx, nodeSelect+`
 		WHERE n.id = ? GROUP BY n.id
 	`, id))
+}
+
+// GetNodeSecretHash returns the persisted digest. A legacy NULL digest is
+// returned as nil so the service can execute its fixed-length dummy compare.
+func (s *Store) GetNodeSecretHash(ctx context.Context, id string) ([]byte, error) {
+	var digest []byte
+	err := s.db.QueryRowContext(ctx, `SELECT secret_hash FROM nodes WHERE id = ?`, id).Scan(&digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get node secret hash: %w", err)
+	}
+	return digest, nil
 }
 
 // ListNodes returns nodes in stable identifier order.
@@ -168,13 +182,21 @@ func (s *Store) ListNodes(ctx context.Context) ([]domain.Node, error) {
 
 // UpdateNode changes administrator-managed node metadata without changing its
 // identifier, health, credential, or existing user assignments.
-func (s *Store) UpdateNode(ctx context.Context, node domain.Node) (domain.Node, error) {
+func (s *Store) UpdateNode(ctx context.Context, id string, patch store.NodePatch) (domain.Node, error) {
+	smtpHostname := optionalString(patch.SMTPHostname)
+	imapHostname := optionalString(patch.IMAPHostname)
+	userCapacity := optionalInt(patch.UserCapacity)
+	acceptingAssignments := optionalBool(patch.AcceptingAssignments)
 	result, err := s.db.ExecContext(ctx, `
-		UPDATE nodes SET smtp_hostname = ?, imap_hostname = ?,
-			mailbox_capacity = ?, accepting_assignments = ?
+		UPDATE nodes SET
+			smtp_hostname = COALESCE(?, smtp_hostname),
+			imap_hostname = COALESCE(?, imap_hostname),
+			user_capacity = COALESCE(?, user_capacity),
+			accepting_assignments = COALESCE(?, accepting_assignments)
 		WHERE id = ?
-	`, node.SMTPHostname, node.IMAPHostname, node.MailboxCapacity,
-		node.AcceptingAssignments, node.ID)
+		  AND (? IS NULL OR ? >= (SELECT COUNT(*) FROM users WHERE home_node_id = nodes.id))
+	`, smtpHostname, imapHostname, userCapacity, acceptingAssignments, id,
+		userCapacity, userCapacity)
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("update node: %w", err)
 	}
@@ -183,9 +205,57 @@ func (s *Store) UpdateNode(ctx context.Context, node domain.Node) (domain.Node, 
 		return domain.Node{}, fmt.Errorf("read node update result: %w", err)
 	}
 	if changed == 0 {
+		node, getErr := s.GetNode(ctx, id)
+		if errors.Is(getErr, store.ErrNotFound) {
+			return domain.Node{}, store.ErrNotFound
+		}
+		if getErr != nil {
+			return domain.Node{}, getErr
+		}
+		if patch.UserCapacity != nil && *patch.UserCapacity < node.AssignedUsers {
+			return domain.Node{}, store.ErrConflict
+		}
+		return domain.Node{}, fmt.Errorf("update node changed no rows")
+	}
+	return s.GetNode(ctx, id)
+}
+
+// ResetNodeSecret atomically replaces a node credential digest. A nil digest
+// is accepted only to support migration tests that model pre-credential rows.
+func (s *Store) ResetNodeSecret(ctx context.Context, id string, secretHash []byte) (domain.Node, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET secret_hash = ? WHERE id = ?`, secretHash, id)
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("reset node secret: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("read node secret reset result: %w", err)
+	}
+	if changed == 0 {
 		return domain.Node{}, store.ErrNotFound
 	}
-	return s.GetNode(ctx, node.ID)
+	return s.GetNode(ctx, id)
+}
+
+func optionalString(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func optionalInt(value *int) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func optionalBool(value *bool) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
 
 // SetNodeHealth authenticates with the stored digest and updates only health.
@@ -207,7 +277,7 @@ func (s *Store) SetNodeHealth(ctx context.Context, id string, secretHash []byte,
 }
 
 const nodeSelect = `
-	SELECT n.id, n.smtp_hostname, n.imap_hostname, n.mailbox_capacity,
+	SELECT n.id, n.smtp_hostname, n.imap_hostname, n.user_capacity,
 		n.accepting_assignments, n.healthy, COUNT(u.id), n.created_at
 	FROM nodes n LEFT JOIN users u ON u.home_node_id = n.id
 `
@@ -251,7 +321,7 @@ func (t transaction) SelectNodeForAssignment(ctx context.Context) (domain.Node, 
 	return scanNode(t.tx.QueryRowContext(ctx, nodeSelect+`
 		WHERE n.accepting_assignments = 1 AND n.healthy = 1
 		GROUP BY n.id
-		HAVING COUNT(u.id) < n.mailbox_capacity
+		HAVING COUNT(u.id) < n.user_capacity
 		ORDER BY COUNT(u.id), n.id
 		LIMIT 1
 	`))
@@ -296,7 +366,7 @@ func scanNode(row rowScanner) (domain.Node, error) {
 	var node domain.Node
 	var createdAt int64
 	err := row.Scan(
-		&node.ID, &node.SMTPHostname, &node.IMAPHostname, &node.MailboxCapacity,
+		&node.ID, &node.SMTPHostname, &node.IMAPHostname, &node.UserCapacity,
 		&node.AcceptingAssignments, &node.Healthy, &node.AssignedUsers, &createdAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -44,7 +44,7 @@ type Node struct {
 	ID                   string
 	SMTPHostname         string
 	IMAPHostname         string
-	MailboxCapacity      int
+	UserCapacity         int
 	AcceptingAssignments bool
 	Healthy              bool
 	AssignedUsers        int

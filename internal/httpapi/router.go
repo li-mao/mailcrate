@@ -38,6 +38,10 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, limiter ca
 		case "/api/v1/admin/nodes":
 			nodeHandler.collection(response, request)
 		default:
+			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/nodes/", "/secret-reset"); ok {
+				nodeHandler.secretReset(response, request, id)
+				return
+			}
 			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/nodes/", ""); ok {
 				nodeHandler.item(response, request, id)
 				return

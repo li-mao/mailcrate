@@ -46,13 +46,13 @@ func TestDatabaseRejectsDuplicateNodeID(t *testing.T) {
 	db := openTestStore(t)
 	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, createdAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, "node-01", "other.smtp.mail.test", "other.imap.mail.test", 100, true, createdAt); err == nil {
 		t.Fatal("expected duplicate node ID violation")
@@ -186,8 +186,46 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 2 {
-		t.Fatalf("total migration ledger rows = %d, want 2", versions)
+	if versions != 3 {
+		t.Fatalf("total migration ledger rows = %d, want 3", versions)
+	}
+}
+
+func TestMigrateUpgradesInitialNodeForUserCapacityAndSecretReset(t *testing.T) {
+	path := "file:" + filepath.Join(t.TempDir(), "legacy-node.db")
+	database := openRawTestDatabase(t, path)
+	ctx := context.Background()
+	for _, statement := range []string{
+		`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+		`CREATE TABLE nodes (
+			id TEXT PRIMARY KEY,
+			smtp_hostname TEXT NOT NULL,
+			imap_hostname TEXT NOT NULL,
+			mailbox_capacity INTEGER NOT NULL CHECK (mailbox_capacity > 0),
+			accepting_assignments INTEGER NOT NULL DEFAULT 1 CHECK (accepting_assignments IN (0, 1)),
+			created_at INTEGER NOT NULL
+		)`,
+		`INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		 VALUES ('node-01', 'smtp.mail.test', 'imap.mail.test', 10, 1, 0)`,
+		`INSERT INTO schema_migrations (version, applied_at) VALUES ('001_initial', 0)`,
+	} {
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	var capacity int
+	var healthy bool
+	var secretIsNull bool
+	if err := database.QueryRowContext(ctx, `
+		SELECT user_capacity, healthy, secret_hash IS NULL FROM nodes WHERE id = 'node-01'
+	`).Scan(&capacity, &healthy, &secretIsNull); err != nil {
+		t.Fatal(err)
+	}
+	if capacity != 10 || healthy || !secretIsNull {
+		t.Fatalf("upgraded legacy node = capacity %d, healthy %t, secret null %t", capacity, healthy, secretIsNull)
 	}
 }
 
@@ -326,7 +364,7 @@ func insertUser(t *testing.T, db *Store, role domain.Role) domain.User {
 		CreatedAt:  time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC),
 	}
 	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, user.CreatedAt); err != nil {
 		t.Fatal(err)
@@ -353,7 +391,7 @@ func insertSecondActiveBatch(db *Store, userID string, kind domain.BatchKind) er
 
 func insertBatchWithExtensionCount(db *Store, extensions int) error {
 	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
+		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)); err != nil {
 		return err

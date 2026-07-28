@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,14 +14,17 @@ import (
 )
 
 var (
-	ErrNodeAlreadyExists   = errors.New("node already exists")
-	ErrNodeInvalid         = errors.New("node configuration is invalid")
-	ErrNodeNotFound        = errors.New("node not found")
-	ErrNoNodeAvailable     = errors.New("no node available")
-	ErrNodeUnauthenticated = errors.New("node authentication failed")
+	ErrNodeAlreadyExists             = errors.New("node already exists")
+	ErrNodeInvalid                   = errors.New("node configuration is invalid")
+	ErrNodeNotFound                  = errors.New("node not found")
+	ErrNodeUserCapacityBelowAssigned = errors.New("node capacity is below assigned users")
+	ErrNoNodeAvailable               = errors.New("no node available")
+	ErrNodeUnauthenticated           = errors.New("node authentication failed")
 )
 
 const nodeSecretBytes = 32
+
+var dummyNodeSecretDigest = sha256.Sum256([]byte("mailsendbox node authentication dummy digest"))
 
 // NodeStore is the persistence boundary for node administration and fixed
 // user assignment.
@@ -28,8 +32,10 @@ type NodeStore interface {
 	WithTx(context.Context, func(store.Tx) error) error
 	CreateNode(context.Context, domain.Node, []byte) error
 	GetNode(context.Context, string) (domain.Node, error)
+	GetNodeSecretHash(context.Context, string) ([]byte, error)
 	ListNodes(context.Context) ([]domain.Node, error)
-	UpdateNode(context.Context, domain.Node) (domain.Node, error)
+	UpdateNode(context.Context, string, store.NodePatch) (domain.Node, error)
+	ResetNodeSecret(context.Context, string, []byte) (domain.Node, error)
 	SetNodeHealth(context.Context, string, []byte, bool) (domain.Node, error)
 }
 
@@ -37,14 +43,14 @@ type RegisterNodeInput struct {
 	ID                   string
 	SMTPHostname         string
 	IMAPHostname         string
-	MailboxCapacity      int
+	UserCapacity         int
 	AcceptingAssignments bool
 }
 
 type UpdateNodeInput struct {
 	SMTPHostname         *string
 	IMAPHostname         *string
-	MailboxCapacity      *int
+	UserCapacity         *int
 	AcceptingAssignments *bool
 }
 
@@ -91,38 +97,30 @@ func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
 }
 
 func (s *NodeService) Update(ctx context.Context, id string, input UpdateNodeInput) (domain.Node, error) {
-	if strings.TrimSpace(id) == "" || id != strings.TrimSpace(id) {
+	if !validNodeID(id) {
 		return domain.Node{}, fmt.Errorf("%w: node ID is required", ErrNodeInvalid)
 	}
-	node, err := s.nodes.GetNode(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		return domain.Node{}, ErrNodeNotFound
+	if input.SMTPHostname == nil && input.IMAPHostname == nil && input.UserCapacity == nil && input.AcceptingAssignments == nil {
+		return domain.Node{}, fmt.Errorf("%w: at least one node field is required", ErrNodeInvalid)
 	}
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("find node: %w", err)
+	if input.SMTPHostname != nil && (!validProtocolHostname(*input.SMTPHostname) || *input.SMTPHostname != strings.TrimSpace(*input.SMTPHostname)) {
+		return domain.Node{}, fmt.Errorf("%w: SMTP hostname is invalid", ErrNodeInvalid)
 	}
-	if input.SMTPHostname != nil {
-		node.SMTPHostname = *input.SMTPHostname
+	if input.IMAPHostname != nil && (!validProtocolHostname(*input.IMAPHostname) || *input.IMAPHostname != strings.TrimSpace(*input.IMAPHostname)) {
+		return domain.Node{}, fmt.Errorf("%w: IMAP hostname is invalid", ErrNodeInvalid)
 	}
-	if input.IMAPHostname != nil {
-		node.IMAPHostname = *input.IMAPHostname
+	if input.UserCapacity != nil && *input.UserCapacity <= 0 {
+		return domain.Node{}, fmt.Errorf("%w: capacity must be positive", ErrNodeInvalid)
 	}
-	if input.MailboxCapacity != nil {
-		node.MailboxCapacity = *input.MailboxCapacity
-	}
-	if input.AcceptingAssignments != nil {
-		node.AcceptingAssignments = *input.AcceptingAssignments
-	}
-	validated, err := validatedNode(RegisterNodeInput{
-		ID: node.ID, SMTPHostname: node.SMTPHostname, IMAPHostname: node.IMAPHostname,
-		MailboxCapacity: node.MailboxCapacity, AcceptingAssignments: node.AcceptingAssignments,
+	updated, err := s.nodes.UpdateNode(ctx, id, store.NodePatch{
+		SMTPHostname: input.SMTPHostname, IMAPHostname: input.IMAPHostname,
+		UserCapacity: input.UserCapacity, AcceptingAssignments: input.AcceptingAssignments,
 	})
-	if err != nil {
-		return domain.Node{}, err
-	}
-	updated, err := s.nodes.UpdateNode(ctx, validated)
 	if errors.Is(err, store.ErrNotFound) {
 		return domain.Node{}, ErrNodeNotFound
+	}
+	if errors.Is(err, store.ErrConflict) {
+		return domain.Node{}, ErrNodeUserCapacityBelowAssigned
 	}
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("update node: %w", err)
@@ -132,17 +130,47 @@ func (s *NodeService) Update(ctx context.Context, id string, input UpdateNodeInp
 
 // ReportHealth authenticates a node independently from administrator sessions.
 func (s *NodeService) ReportHealth(ctx context.Context, id, secret string, healthy bool) (domain.Node, error) {
-	if id == "" || secret == "" {
+	candidateDigest := sha256.Sum256([]byte(secret))
+	storedDigest := dummyNodeSecretDigest[:]
+	persistedDigest, err := s.nodes.GetNodeSecretHash(ctx, id)
+	if err == nil {
+		if len(persistedDigest) == sha256.Size {
+			storedDigest = persistedDigest
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return domain.Node{}, fmt.Errorf("read node credential: %w", err)
+	}
+	if subtle.ConstantTimeCompare(candidateDigest[:], storedDigest) != 1 {
 		return domain.Node{}, ErrNodeUnauthenticated
 	}
-	digest := sha256.Sum256([]byte(secret))
-	node, err := s.nodes.SetNodeHealth(ctx, id, digest[:], healthy)
+	node, err := s.nodes.SetNodeHealth(ctx, id, candidateDigest[:], healthy)
 	if errors.Is(err, store.ErrNotFound) {
 		return domain.Node{}, ErrNodeUnauthenticated
 	}
 	if err != nil {
 		return domain.Node{}, fmt.Errorf("report node health: %w", err)
 	}
+	return node, nil
+}
+
+// ResetSecret replaces a node credential and returns the new raw value once.
+func (s *NodeService) ResetSecret(ctx context.Context, id string) (domain.Node, error) {
+	if !validNodeID(id) {
+		return domain.Node{}, ErrNodeNotFound
+	}
+	secret, err := domain.Generate(nodeSecretBytes)
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("generate node secret: %w", err)
+	}
+	digest := sha256.Sum256([]byte(secret))
+	node, err := s.nodes.ResetNodeSecret(ctx, id, digest[:])
+	if errors.Is(err, store.ErrNotFound) {
+		return domain.Node{}, ErrNodeNotFound
+	}
+	if err != nil {
+		return domain.Node{}, fmt.Errorf("reset node secret: %w", err)
+	}
+	node.Secret = secret
 	return node, nil
 }
 
@@ -175,11 +203,28 @@ func (s *NodeService) AssignHomeNode(ctx context.Context, userID string) (domain
 }
 
 func validatedNode(input RegisterNodeInput) (domain.Node, error) {
-	id := strings.TrimSpace(input.ID)
-	smtp := strings.TrimSpace(input.SMTPHostname)
-	imap := strings.TrimSpace(input.IMAPHostname)
-	if id == "" || id != input.ID || len(id) > 128 {
+	id := input.ID
+	smtp := input.SMTPHostname
+	imap := input.IMAPHostname
+	if !validNodeID(id) {
 		return domain.Node{}, fmt.Errorf("%w: node ID is invalid", ErrNodeInvalid)
+	}
+	if smtp != strings.TrimSpace(smtp) || imap != strings.TrimSpace(imap) || !validProtocolHostname(smtp) || !validProtocolHostname(imap) {
+		return domain.Node{}, fmt.Errorf("%w: node hostnames are invalid", ErrNodeInvalid)
+	}
+	if input.UserCapacity <= 0 {
+		return domain.Node{}, fmt.Errorf("%w: user capacity must be positive", ErrNodeInvalid)
+	}
+	return domain.Node{
+		ID: id, SMTPHostname: smtp, IMAPHostname: imap,
+		UserCapacity:         input.UserCapacity,
+		AcceptingAssignments: input.AcceptingAssignments,
+	}, nil
+}
+
+func validNodeID(id string) bool {
+	if id == "" || id != strings.TrimSpace(id) || len(id) > 128 {
+		return false
 	}
 	for index := range id {
 		character := id[index]
@@ -187,19 +232,9 @@ func validatedNode(input RegisterNodeInput) (domain.Node, error) {
 			(character >= '0' && character <= '9') || (index > 0 && (character == '-' || character == '_' || character == '.')) {
 			continue
 		}
-		return domain.Node{}, fmt.Errorf("%w: node ID is invalid", ErrNodeInvalid)
+		return false
 	}
-	if !validProtocolHostname(smtp) || !validProtocolHostname(imap) {
-		return domain.Node{}, fmt.Errorf("%w: node hostnames are invalid", ErrNodeInvalid)
-	}
-	if input.MailboxCapacity <= 0 {
-		return domain.Node{}, fmt.Errorf("%w: mailbox capacity must be positive", ErrNodeInvalid)
-	}
-	return domain.Node{
-		ID: id, SMTPHostname: smtp, IMAPHostname: imap,
-		MailboxCapacity:      input.MailboxCapacity,
-		AcceptingAssignments: input.AcceptingAssignments,
-	}, nil
+	return true
 }
 
 func validProtocolHostname(hostname string) bool {

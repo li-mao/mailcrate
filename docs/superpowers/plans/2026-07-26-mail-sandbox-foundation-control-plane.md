@@ -393,11 +393,11 @@ func TestDuplicateNodeIDIsRejected(t *testing.T) {
 
 - [ ] **步骤 3：实现最简单的分配算法**
 
-只从 `enabled=true`、`healthy=true`、`assigned_mailboxes < mailbox_capacity` 的节点中选择；按已分配用户数升序、节点 ID 升序取第一个。用户已有 `home_node` 时原样返回，绝不重新平衡。
+只从 `enabled=true`、`healthy=true`、`assigned_users < user_capacity` 的节点中选择；容量只按固定归属用户数计算，试用版 2 个邮箱和正式版 5 个邮箱不额外占用节点容量。按已分配用户数升序、节点 ID 升序取第一个。用户已有 `home_node` 时原样返回，绝不重新平衡。
 
 - [ ] **步骤 4：实现管理员节点 API**
 
-普通用户访问必须返回 403。节点注册字段固定为节点 ID、SMTP 主机名、IMAP 主机名、邮箱容量和是否允许分配。健康上报认证单独使用节点 Secret，不复用管理员 Session。
+普通用户访问必须返回 403。节点注册字段固定为节点 ID、SMTP 主机名、IMAP 主机名、用户容量和是否允许分配。健康上报认证单独使用节点 Secret，不复用管理员 Session。
 
 - [ ] **步骤 5：运行测试**
 
@@ -590,7 +590,7 @@ it('shows one-time password warning', async () => {
 
 - [ ] **步骤 5：实现管理员控制台**
 
-展示用户/批次元数据、生成开通码、节点列表、容量和允许分配开关。兑换码明文只在生成后的临时对话框显示，并提供复制与关闭；关闭后不得从 API 再次读取。
+展示用户/批次元数据、生成开通码、节点列表、用户容量和允许分配开关。兑换码明文只在生成后的临时对话框显示，并提供复制与关闭；关闭后不得从 API 再次读取。
 
 - [ ] **步骤 6：运行测试和构建**
 
