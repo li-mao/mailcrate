@@ -27,6 +27,10 @@ type staticAsset struct {
 // NewSPAHandler serves a built Vue directory and fails construction unless a
 // regular index.html is present. Assets are read only from the provided root.
 func NewSPAHandler(root string) (http.Handler, error) {
+	return newSPAHandler(root, os.OpenRoot)
+}
+
+func newSPAHandler(root string, openRoot func(string) (*os.Root, error)) (http.Handler, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, errStaticUnavailable
 	}
@@ -34,11 +38,15 @@ func NewSPAHandler(root string) (http.Handler, error) {
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&fs.ModeSymlink != 0 {
 		return nil, errStaticUnavailable
 	}
-	rootHandle, err := os.OpenRoot(root)
+	rootHandle, err := openRoot(root)
 	if err != nil {
 		return nil, errStaticUnavailable
 	}
 	defer rootHandle.Close()
+	openedInfo, err := rootHandle.Stat(".")
+	if err != nil || !os.SameFile(rootInfo, openedInfo) {
+		return nil, errStaticUnavailable
+	}
 	assets := make(map[string]staticAsset)
 	err = fs.WalkDir(rootHandle.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.Type()&fs.ModeSymlink != 0 {

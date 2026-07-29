@@ -45,10 +45,12 @@ func (h healthHandler) ready(response http.ResponseWriter, request *http.Request
 	if timeout <= 0 {
 		timeout = defaultReadinessTimeout
 	}
-	databaseResult := probeReadiness(request.Context(), timeout, h.database)
-	redisResult := probeReadiness(request.Context(), timeout, h.redis)
-	databaseStatus := <-databaseResult
-	redisStatus := <-redisResult
+	databaseResult, databaseContext, cancelDatabase := probeReadiness(request.Context(), timeout, h.database)
+	defer cancelDatabase()
+	redisResult, redisContext, cancelRedis := probeReadiness(request.Context(), timeout, h.redis)
+	defer cancelRedis()
+	databaseStatus := awaitReadiness(databaseContext, databaseResult)
+	redisStatus := awaitReadiness(redisContext, redisResult)
 	status := "ok"
 	code := http.StatusOK
 	if databaseStatus != "ok" || redisStatus != "ok" {
@@ -64,14 +66,32 @@ func (h healthHandler) ready(response http.ResponseWriter, request *http.Request
 	})
 }
 
-func probeReadiness(parent context.Context, timeout time.Duration, checker ReadinessChecker) <-chan string {
+func probeReadiness(parent context.Context, timeout time.Duration, checker ReadinessChecker) (<-chan string, context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	result := make(chan string, 1)
 	go func() {
-		ctx, cancel := context.WithTimeout(parent, timeout)
-		defer cancel()
 		result <- readinessStatus(ctx, checker)
 	}()
-	return result
+	return result, ctx, cancel
+}
+
+func awaitReadiness(ctx context.Context, result <-chan string) string {
+	select {
+	case status := <-result:
+		return status
+	default:
+	}
+	select {
+	case status := <-result:
+		return status
+	case <-ctx.Done():
+		select {
+		case status := <-result:
+			return status
+		default:
+			return "unavailable"
+		}
+	}
 }
 
 func requireEmptyHealthBody(response http.ResponseWriter, request *http.Request) bool {

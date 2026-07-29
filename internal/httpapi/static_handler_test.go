@@ -102,6 +102,31 @@ func TestSPAHandlerRejectsSymlinksOutsideStaticRoot(t *testing.T) {
 	}
 }
 
+func TestSPAHandlerRejectsOpenedRootIdentityMismatch(t *testing.T) {
+	root := t.TempDir()
+	writeStaticFixture(t, root, "index.html", "expected root")
+	external := t.TempDir()
+	writeStaticFixture(t, external, "index.html", "external root must not be read")
+
+	var opened *os.Root
+	handler, err := newSPAHandler(root, func(string) (*os.Root, error) {
+		var openErr error
+		opened, openErr = os.OpenRoot(external)
+		return opened, openErr
+	})
+	if err == nil {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+		t.Fatalf("SPA handler accepted mismatched root: %d %q", response.Code, response.Body.String())
+	}
+	if opened == nil {
+		t.Fatal("test opener did not return a root handle")
+	}
+	if _, statErr := opened.Stat("."); statErr == nil {
+		t.Fatal("SPA handler did not close mismatched root")
+	}
+}
+
 func TestRouterKeepsAPIAndHealthPrecedenceOverSPA(t *testing.T) {
 	root := t.TempDir()
 	writeStaticFixture(t, root, "index.html", "SPA INDEX SENTINEL")

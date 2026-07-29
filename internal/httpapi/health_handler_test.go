@@ -88,7 +88,7 @@ func TestHealthReadyReportsEachDependencyWithoutErrorDetails(t *testing.T) {
 }
 
 func TestHealthReadyBindsProbeToTimeoutAndRequestCancellation(t *testing.T) {
-	probe := &readinessProbe{waitForContext: true}
+	probe := &readinessProbe{waitForContext: true, finished: make(chan struct{})}
 	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret:     "health-test-session-secret",
@@ -102,13 +102,14 @@ func TestHealthReadyBindsProbeToTimeoutAndRequestCancellation(t *testing.T) {
 	if timedOut.Code != http.StatusServiceUnavailable || time.Since(started) > time.Second {
 		t.Fatalf("timed readiness = %d after %s", timedOut.Code, time.Since(started))
 	}
+	awaitReadinessProbeCompletion(t, probe)
 	if !errors.Is(probe.contextError, context.DeadlineExceeded) {
 		t.Fatalf("probe context error = %v, want deadline exceeded", probe.contextError)
 	}
 
 	canceledContext, cancel := context.WithCancel(context.Background())
 	cancel()
-	probe = &readinessProbe{waitForContext: true}
+	probe = &readinessProbe{waitForContext: true, finished: make(chan struct{})}
 	router = NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret:     "health-test-session-secret",
@@ -117,6 +118,7 @@ func TestHealthReadyBindsProbeToTimeoutAndRequestCancellation(t *testing.T) {
 	})
 	canceled := httptest.NewRecorder()
 	router.ServeHTTP(canceled, httptest.NewRequest(http.MethodGet, "/health/ready", nil).WithContext(canceledContext))
+	awaitReadinessProbeCompletion(t, probe)
 	if canceled.Code != http.StatusServiceUnavailable || !errors.Is(probe.contextError, context.Canceled) {
 		t.Fatalf("canceled readiness = %d, probe error %v", canceled.Code, probe.contextError)
 	}
@@ -143,6 +145,51 @@ func TestHealthReadyReportsSlowAndHealthyDependenciesIndependently(t *testing.T)
 	}
 }
 
+func TestHealthReadyReturnsWhenCheckerIgnoresCancellation(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		cancel  bool
+	}{
+		{name: "probe timeout", timeout: 15 * time.Millisecond},
+		{name: "request cancellation", timeout: time.Second, cancel: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			blocked := &nonReturningReadinessProbe{started: make(chan struct{})}
+			router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
+				AppEnv: "development", PublicOrigin: testOrigin,
+				SessionSecret:     "health-test-session-secret",
+				DatabaseReadiness: blocked, RedisReadiness: &readinessProbe{},
+				ReadinessTimeout: test.timeout,
+			})
+			requestContext, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			response := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/health/ready", nil).WithContext(requestContext))
+				close(done)
+			}()
+			<-blocked.started
+			if test.cancel {
+				cancel()
+			}
+
+			select {
+			case <-done:
+			case <-time.After(250 * time.Millisecond):
+				t.Fatal("readiness response exceeded its outward deadline")
+			}
+			if response.Code != http.StatusServiceUnavailable ||
+				!strings.Contains(response.Body.String(), `"libsql":"unavailable"`) ||
+				!strings.Contains(response.Body.String(), `"status":"unavailable"`) {
+				t.Fatalf("bounded readiness response = %d %q", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestHealthRoutesRejectMethodsAndStillEnforceBodyLimit(t *testing.T) {
 	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
@@ -166,10 +213,20 @@ type readinessProbe struct {
 	waitForContext bool
 	contextError   error
 	calls          atomic.Int32
+	finished       chan struct{}
 }
 
 type contextAwareReadinessProbe struct {
 	contextError error
+}
+
+type nonReturningReadinessProbe struct {
+	started chan struct{}
+}
+
+func (p *nonReturningReadinessProbe) Ping(context.Context) error {
+	close(p.started)
+	select {}
 }
 
 func (p *contextAwareReadinessProbe) Ping(ctx context.Context) error {
@@ -182,9 +239,21 @@ func (p *readinessProbe) Ping(ctx context.Context) error {
 	if p.waitForContext {
 		<-ctx.Done()
 		p.contextError = ctx.Err()
+		if p.finished != nil {
+			close(p.finished)
+		}
 		return ctx.Err()
 	}
 	return p.err
+}
+
+func awaitReadinessProbeCompletion(t *testing.T, probe *readinessProbe) {
+	t.Helper()
+	select {
+	case <-probe.finished:
+	case <-time.After(time.Second):
+		t.Fatal("context-aware readiness probe did not finish")
+	}
 }
 
 func assertHealthSecurityHeaders(t *testing.T, response *httptest.ResponseRecorder) {

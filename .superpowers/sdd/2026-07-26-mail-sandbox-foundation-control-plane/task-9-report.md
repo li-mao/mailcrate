@@ -117,3 +117,50 @@ Implementation commit: `d74d119`.
 - Expired batches are denied active service access, but expired rows may remain
   persisted until a future cleanup worker exists.
 - Live authenticated Turso and Upstash smoke checks remain deployment tasks.
+
+## Formal Review Fix Round 1
+
+Two Important findings were addressed; the three Minor findings remain in the
+review ledger and were intentionally not changed in this round.
+
+### Readiness outward deadline
+
+- Root cause: each checker received a bounded context, but the handler then
+  received directly from both result channels. A checker that ignored context
+  cancellation could therefore block the HTTP request indefinitely.
+- RED: `TestHealthReadyReturnsWhenCheckerIgnoresCancellation` used a checker
+  that never returns. Both the configured probe-timeout and request-cancel
+  subtests exceeded the test's 250 ms outward bound against the old handler.
+- GREEN: probe contexts are now created before launch, results use a one-item
+  buffered channel, and the handler selects each result against that probe's
+  deadline/request context. Already-buffered results are preferred so a slow
+  database does not incorrectly mark a completed healthy Redis probe down.
+- Residual boundary: Go cannot terminate a third-party `Ping` implementation
+  that ignores cancellation forever. Such a checker goroutine may remain, but
+  it cannot hold the HTTP request open or block trying to send its eventual
+  result after the handler returns.
+
+### Static root identity
+
+- Root cause: pathname `Lstat` and `os.OpenRoot` were separate operations, and
+  construction did not verify that the acquired handle referenced the object
+  that passed the pre-open validation.
+- RED: `TestSPAHandlerRejectsOpenedRootIdentityMismatch` injects an opener that
+  deterministically returns a different external directory. The wished-for
+  construction seam was absent in the old implementation.
+- GREEN: after opening, construction calls `rootHandle.Stat(".")` and compares
+  it with the pre-open `Lstat` result using `os.SameFile`. A mismatch fails
+  before walking or reading files, and the deferred close releases the opened
+  root. The regression verifies both rejection and handle closure.
+
+### Fix-round verification
+
+- Focused regressions, normal and race: PASS.
+- Full `internal/httpapi` package, normal and race: PASS.
+- `make test`: PASS; every Go package passed and Vue passed 8 files / 18 tests.
+- `make build`: PASS; Vite and the Go production binary built successfully.
+- `go vet ./...`: PASS.
+- `go test -race ./... -count=1`: PASS for every package and integration test.
+- `git diff --check`: PASS.
+- `npm audit` was not repeated because package files did not change in this
+  fix round. The previously documented registry availability gap remains.
