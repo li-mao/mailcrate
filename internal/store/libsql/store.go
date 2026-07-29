@@ -643,11 +643,7 @@ func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte,
 		FROM activation_codes
 		WHERE code_hash = ? AND kind = 'formal' AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
-		  AND NOT EXISTS (
-			SELECT 1 FROM activation_codes consumed
-			WHERE consumed.kind = 'formal' AND consumed.redeemed_by_user_id = ?
-		  )
-	`, codeHash, unixNano(now), userID).Scan(
+	`, codeHash, unixNano(now)).Scan(
 		&code.ID, &code.CodeHash, &code.Kind, &code.Disabled, &createdAt,
 		&expiresAt,
 	)
@@ -661,13 +657,9 @@ func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte,
 	result, err := t.tx.ExecContext(ctx, `
 		UPDATE activation_codes
 		SET redeemed_by_user_id = ?, redeemed_at = ?
-		WHERE id = ? AND disabled = 0 AND redeemed_at IS NULL
+		WHERE id = ? AND kind = 'formal' AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
-		  AND NOT EXISTS (
-			SELECT 1 FROM activation_codes consumed
-			WHERE consumed.kind = 'formal' AND consumed.redeemed_by_user_id = ?
-		  )
-	`, userID, unixNano(now), code.ID, unixNano(now), userID)
+	`, userID, unixNano(now), code.ID, unixNano(now))
 	if err != nil {
 		return domain.ActivationCode{}, fmt.Errorf("consume activation code: %w", err)
 	}

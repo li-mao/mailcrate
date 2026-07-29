@@ -35,6 +35,7 @@ async function submit() {
     <section class="login-panel" aria-labelledby="login-title">
       <header class="login-brand"><span class="brand-mark"><LockKeyhole :size="22" /></span><div><p>MailSendBox</p><span>控制台</span></div></header>
       <div><p class="eyebrow">安全访问</p><h1 id="login-title">登录控制台</h1><p class="subtitle">使用分配给你的控制面账户登录</p></div>
+      <div v-if="session.logoutWarning" class="notice warning" role="alert"><AlertCircle :size="17" />{{ session.logoutWarning }}</div>
       <div v-if="error" class="notice error" role="alert"><AlertCircle :size="17" />{{ error }}</div>
       <form class="login-form" @submit.prevent="submit">
         <label for="username">用户名</label>

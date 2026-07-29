@@ -8,7 +8,7 @@ import { createAppRouter } from './router'
 import { useSessionStore } from './stores/session'
 import { jsonResponse, trialBatch, trialCredentials, user } from './test/fixtures'
 
-it('navigates to login and unmounts one-time credentials when logout DELETE fails', async () => {
+it('warns after a failed server logout while removing the dashboard and one-time credentials', async () => {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSessionStore(pinia)
@@ -29,4 +29,8 @@ it('navigates to login and unmounts one-time credentials when logout DELETE fail
 
   expect(await screen.findByRole('heading', { name: '登录控制台' })).toBeVisible()
   expect(screen.queryByText('one-time-1')).not.toBeInTheDocument()
+  const warning = screen.getByRole('alert')
+  expect(warning).toHaveTextContent('服务端会话失效未确认')
+  expect(warning).not.toHaveTextContent('logout unavailable')
+  expect(warning).not.toHaveTextContent(/redis/i)
 })

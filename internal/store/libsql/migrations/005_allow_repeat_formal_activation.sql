@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS activation_codes_one_formal_per_user;

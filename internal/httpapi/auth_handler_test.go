@@ -173,6 +173,33 @@ func TestLogoutDeletesSessionAndClearsCookie(t *testing.T) {
 	}
 }
 
+func TestLogoutClearsCookieWhenSessionDeletionFails(t *testing.T) {
+	harness := newAuthTestHarness(t, "production", domain.RoleUser)
+	login := performLogin(t, harness.router, "known-user", "correct password")
+	session := cookieNamed(t, login.Result().Cookies(), SessionCookieName)
+	csrf := issueCSRFCookie(t, harness.router)
+	harness.sessions.deleteErr = errors.New("session store unavailable")
+
+	request := httptest.NewRequest(http.MethodDelete, "/api/v1/session", nil)
+	request.Header.Set("Origin", testOrigin)
+	request.Header.Set(CSRFHeaderName, csrf.Value)
+	request.AddCookie(csrf)
+	request.AddCookie(session)
+	rr := httptest.NewRecorder()
+	harness.router.ServeHTTP(rr, request)
+
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("logout status = %d, want 503; body = %s", rr.Code, rr.Body.String())
+	}
+	cleared := cookieNamed(t, rr.Result().Cookies(), SessionCookieName)
+	if cleared.Value != "" || cleared.MaxAge != -1 || !cleared.Expires.Before(time.Now()) {
+		t.Fatalf("logout failure cookie was not expired: %#v", cleared)
+	}
+	if !cleared.HttpOnly || !cleared.Secure || cleared.Path != "/" || cleared.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("logout failure cookie lost protections: %#v", cleared)
+	}
+}
+
 func TestStateChangingRequestsRequireOriginAndCSRF(t *testing.T) {
 	router := newAuthTestRouter(t, "production")
 	csrf := issueCSRFCookie(t, router)
@@ -696,6 +723,7 @@ type httpMemorySessions struct {
 	values         map[string]string
 	counters       map[string]int64
 	incrementErr   error
+	deleteErr      error
 	lastCounterTTL time.Duration
 }
 
@@ -719,6 +747,9 @@ func (m *httpMemorySessions) GetSession(_ context.Context, tokenHash string) (st
 func (m *httpMemorySessions) DeleteSession(_ context.Context, tokenHash string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.deleteErr != nil {
+		return m.deleteErr
+	}
 	delete(m.values, tokenHash)
 	return nil
 }

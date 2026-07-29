@@ -18,3 +18,16 @@ it('keeps the session only in memory while logging in', async () => {
   expect(session.user).toEqual(user)
   expect(localStorageSpy).not.toHaveBeenCalled()
 })
+
+it('clears a prior logout warning after the next successful login', async () => {
+  document.cookie = 'mailsendbox_csrf=signed-token; Path=/'
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(jsonResponse(user)))
+  const session = useSessionStore()
+  session.logoutWarning = '服务端会话失效未确认。'
+
+  await session.login('operator', 'correct-password')
+
+  expect(session.logoutWarning).toBe('')
+})

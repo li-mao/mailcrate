@@ -105,16 +105,16 @@ func (h *authHandler) login(response http.ResponseWriter, request *http.Request)
 }
 
 func (h *authHandler) logout(response http.ResponseWriter, request *http.Request) {
+	http.SetCookie(response, &http.Cookie{
+		Name: SessionCookieName, Value: "", Path: "/", Expires: time.Unix(1, 0).UTC(),
+		MaxAge: -1, HttpOnly: true, Secure: h.secureCookies, SameSite: http.SameSiteLaxMode,
+	})
 	if cookie, err := request.Cookie(SessionCookieName); err == nil {
 		if err := h.auth.Logout(request.Context(), cookie.Value); err != nil {
 			writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 			return
 		}
 	}
-	http.SetCookie(response, &http.Cookie{
-		Name: SessionCookieName, Value: "", Path: "/", Expires: time.Unix(1, 0).UTC(),
-		MaxAge: -1, HttpOnly: true, Secure: h.secureCookies, SameSite: http.SameSiteLaxMode,
-	})
 	response.WriteHeader(http.StatusNoContent)
 }
 

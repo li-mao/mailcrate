@@ -14,6 +14,7 @@ export const useSessionStore = defineStore('session', {
   state: () => ({
     user: null as SessionUser | null,
     initialized: false,
+    logoutWarning: '',
   }),
   actions: {
     clear() {
@@ -38,9 +39,18 @@ export const useSessionStore = defineStore('session', {
       })
       this.initialized = false
       await this.initialize()
+      this.logoutWarning = ''
     },
     async logout() {
-      try { await apiRequest('/api/v1/session', { method: 'DELETE' }) } finally { this.clear() }
+      this.logoutWarning = ''
+      try {
+        await apiRequest('/api/v1/session', { method: 'DELETE' })
+      } catch (error) {
+        this.logoutWarning = '本地登录信息已清除，但服务端会话失效未确认。请稍后重新登录。'
+        throw error
+      } finally {
+        this.clear()
+      }
     },
   },
 })

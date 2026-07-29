@@ -18,6 +18,8 @@ const userCapacityMigrationVersion = "003_user_capacity"
 
 const formalActivationMigrationVersion = "004_formal_activation"
 
+const repeatFormalActivationMigrationVersion = "005_allow_repeat_formal_activation"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
@@ -30,6 +32,9 @@ var userCapacityMigration string
 //go:embed migrations/004_formal_activation.sql
 var formalActivationMigration string
 
+//go:embed migrations/005_allow_repeat_formal_activation.sql
+var repeatFormalActivationMigration string
+
 type migration struct {
 	version string
 	sql     string
@@ -40,6 +45,7 @@ var migrations = []migration{
 	{version: nodeHealthMigrationVersion, sql: nodeHealthMigration},
 	{version: userCapacityMigrationVersion, sql: userCapacityMigration},
 	{version: formalActivationMigrationVersion, sql: formalActivationMigration},
+	{version: repeatFormalActivationMigrationVersion, sql: repeatFormalActivationMigration},
 }
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an

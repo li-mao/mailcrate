@@ -13,7 +13,7 @@ async function logout() {
   try {
     await session.logout()
   } catch {
-    // The store clears local authorization in its finally block; fail closed.
+    // The store records a user-facing warning and clears local authorization.
   } finally {
     await router.replace('/login')
   }

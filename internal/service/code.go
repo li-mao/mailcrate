@@ -143,7 +143,7 @@ func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID
 	return nil
 }
 
-// ActivateFormal atomically consumes a formal code and permanently replaces a
+// ActivateFormal atomically consumes a formal code and replaces the current
 // live trial with a seven-day, five-mailbox formal batch.
 func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, []OneTimeCredential, error) {
 	canonicalCode, ok := canonicalActivationCode(plainCode)

@@ -167,7 +167,11 @@ func TestConcurrentCodesCreateOnlyOneFormalBatchForAUser(t *testing.T) {
 	}
 
 	start := make(chan struct{})
-	results := make(chan error, 2)
+	type activationResult struct {
+		code string
+		err  error
+	}
+	results := make(chan activationResult, 2)
 	var workers sync.WaitGroup
 	for _, code := range codes {
 		code := code.Code
@@ -176,26 +180,36 @@ func TestConcurrentCodesCreateOnlyOneFormalBatchForAUser(t *testing.T) {
 			defer workers.Done()
 			<-start
 			_, _, activationErr := harness.codes.ActivateFormal(context.Background(), "user-1", code)
-			results <- activationErr
+			results <- activationResult{code: code, err: activationErr}
 		}()
 	}
 	close(start)
 	workers.Wait()
 	close(results)
 	successes := 0
+	rejectedCode := ""
 	for result := range results {
-		if result == nil {
+		if result.err == nil {
 			successes++
-		} else if !errors.Is(result, ErrActivationRejected) {
-			t.Fatalf("concurrent same-user activation error = %v", result)
+		} else if errors.Is(result.err, ErrActivationRejected) {
+			rejectedCode = result.code
+		} else {
+			t.Fatalf("concurrent same-user activation error = %v", result.err)
 		}
 	}
-	if successes != 1 {
-		t.Fatalf("same-user concurrent successes = %d, want 1", successes)
+	if successes != 1 || rejectedCode == "" {
+		t.Fatalf("same-user concurrent results = %d successes, rejected code %q; want one of each", successes, rejectedCode)
 	}
 	current, err := harness.batches.Current(context.Background(), "user-1")
 	if err != nil || current.Kind != domain.BatchFormal || len(current.Mailboxes) != 5 {
 		t.Fatalf("current formal batch = %#v, %v", current, err)
+	}
+	createBatchUser(t, harness.database, "user-2", domain.RoleUser)
+	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-2", rejectedCode); err != nil || len(credentials) != 5 {
+		t.Fatalf("code rejected by same-user concurrency = %d credentials, %v; want reusable", len(credentials), err)
 	}
 }
 
@@ -277,7 +291,7 @@ func TestActivationRequiresLiveTrialAndDoesNotConsumeCodeOnEligibilityFailure(t 
 	}
 }
 
-func TestUserCannotActivateASecondFormalAfterFirstExpires(t *testing.T) {
+func TestUserCanActivateASecondFormalAfterFirstExpiresAndTrialIsRegenerated(t *testing.T) {
 	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
@@ -296,12 +310,19 @@ func TestUserCannotActivateASecondFormalAfterFirstExpires(t *testing.T) {
 		t.Fatalf("post-formal trial = %#v, %v", trial, err)
 	}
 
+	secondFormal, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[1].Code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondFormal.Kind != domain.BatchFormal || secondFormal.ID == formal.ID || secondFormal.ID == trial.ID || len(credentials) != 5 {
+		t.Fatalf("second formal = %#v, credentials = %d", secondFormal, len(credentials))
+	}
 	if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[1].Code); !errors.Is(err, ErrActivationRejected) {
-		t.Fatalf("second lifetime formal activation error = %v, want ErrActivationRejected", err)
+		t.Fatalf("reused second code error = %v, want ErrActivationRejected", err)
 	}
 	current, err := harness.batches.Current(context.Background(), "user-1")
-	if err != nil || current.ID != trial.ID || current.Kind != domain.BatchTrial {
-		t.Fatalf("trial after second-formal rejection = %#v, %v", current, err)
+	if err != nil || current.ID != secondFormal.ID || current.Kind != domain.BatchFormal {
+		t.Fatalf("current batch after second activation = %#v, %v", current, err)
 	}
 }
 

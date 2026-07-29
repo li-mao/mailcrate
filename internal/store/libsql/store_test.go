@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -218,8 +219,8 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 4 {
-		t.Fatalf("total migration ledger rows = %d, want 4", versions)
+	if versions != 5 {
+		t.Fatalf("total migration ledger rows = %d, want 5", versions)
 	}
 }
 
@@ -261,7 +262,7 @@ func TestMigrateUpgradesInitialNodeForUserCapacityAndSecretReset(t *testing.T) {
 	}
 }
 
-func TestFormalActivationMigrationRepairsLegacyDatabaseMissingActivationCodes(t *testing.T) {
+func TestFormalActivationMigrationsRepairLegacyDatabaseWithoutLifetimeIndex(t *testing.T) {
 	database := openRawTestDatabase(t, "file:"+filepath.Join(t.TempDir(), "legacy-activation.db"))
 	ctx := context.Background()
 	if _, err := database.ExecContext(ctx, `
@@ -292,8 +293,61 @@ func TestFormalActivationMigrationRepairsLegacyDatabaseMissingActivationCodes(t 
 	`).Scan(&indexCount); err != nil {
 		t.Fatal(err)
 	}
-	if tableCount != 1 || indexCount != 1 {
-		t.Fatalf("repaired activation schema = %d tables, %d indexes; want 1, 1", tableCount, indexCount)
+	if tableCount != 1 || indexCount != 0 {
+		t.Fatalf("repaired activation schema = %d tables, %d lifetime indexes; want 1, 0", tableCount, indexCount)
+	}
+}
+
+func TestMigrationDropsFormalLifetimeIndexFromVersion004Database(t *testing.T) {
+	database := openRawTestDatabase(t, "file:"+filepath.Join(t.TempDir(), "version-004.db"))
+	ctx := context.Background()
+	if _, err := database.ExecContext(ctx, `
+		CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations[:4] {
+		for _, statement := range strings.Split(migration.sql, ";") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err := database.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("apply pre-upgrade %s: %v", migration.version, err)
+			}
+		}
+		if _, err := database.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, migration.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var indexCount int
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index' AND name = 'activation_codes_one_formal_per_user'
+	`).Scan(&indexCount); err != nil {
+		t.Fatal(err)
+	}
+	if indexCount != 1 {
+		t.Fatalf("pre-upgrade lifetime indexes = %d, want 1", indexCount)
+	}
+
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'index' AND name = 'activation_codes_one_formal_per_user'
+	`).Scan(&indexCount); err != nil {
+		t.Fatal(err)
+	}
+	if indexCount != 0 {
+		t.Fatalf("post-upgrade lifetime indexes = %d, want 0", indexCount)
+	}
+	var migrationCount int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = '005_allow_repeat_formal_activation'`).Scan(&migrationCount); err != nil {
+		t.Fatal(err)
+	}
+	if migrationCount != 1 {
+		t.Fatalf("version 005 ledger rows = %d, want 1", migrationCount)
 	}
 }
 
@@ -388,7 +442,7 @@ func TestInsertActivationCodePersistsOnlyDigestAndMetadata(t *testing.T) {
 	}
 }
 
-func TestConsumeActivationCodeRejectsSecondFormalForSameUserWithoutBurningIt(t *testing.T) {
+func TestConsumeActivationCodeAllowsSeparateFormalCodesForSameUser(t *testing.T) {
 	db := openTestStore(t)
 	insertUser(t, db, domain.RoleUser)
 	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
@@ -422,14 +476,14 @@ func TestConsumeActivationCodeRejectsSecondFormalForSameUserWithoutBurningIt(t *
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		_, err := tx.ConsumeActivationCode(context.Background(), secondHash[:], "user-1", now)
 		return err
-	}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("second formal consumption error = %v, want store.ErrNotFound", err)
+	}); err != nil {
+		t.Fatalf("second formal consumption error = %v, want success", err)
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		_, err := tx.ConsumeActivationCode(context.Background(), secondHash[:], "user-2", now)
 		return err
-	}); err != nil {
-		t.Fatalf("second code was burned by rejected redemption: %v", err)
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("reused second code error = %v, want store.ErrNotFound", err)
 	}
 }
 
