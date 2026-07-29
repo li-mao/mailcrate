@@ -10,8 +10,13 @@ const router = useRouter()
 const authenticated = computed(() => route.name !== 'login' && session.user)
 
 async function logout() {
-  await session.logout()
-  await router.replace('/login')
+  try {
+    await session.logout()
+  } catch {
+    // The store clears local authorization in its finally block; fail closed.
+  } finally {
+    await router.replace('/login')
+  }
 }
 </script>
 

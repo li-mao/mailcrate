@@ -42,13 +42,21 @@ async function load(createWhenMissing: boolean) {
     batch.value = response.batch
   } catch (caught) {
     if (createWhenMissing && caught instanceof ApiError && caught.status === 404) {
-      const response = await apiRequest<{ batch: BatchView; credentials: OneTimeCredential[] }>('/api/v1/batch', { method: 'POST' })
-      batch.value = response.batch
-      credentials.value = response.credentials
+      await createTrialBatch()
       return
     }
     if (caught instanceof ApiError && caught.status === 404) batch.value = null
     else error.value = errorText(caught)
+  }
+}
+
+async function createTrialBatch() {
+  try {
+    const response = await apiRequest<{ batch: BatchView; credentials: OneTimeCredential[] }>('/api/v1/batch', { method: 'POST' })
+    batch.value = response.batch
+    credentials.value = response.credentials
+  } catch (caught) {
+    error.value = errorText(caught)
   }
 }
 
@@ -92,8 +100,11 @@ async function activate() {
 }
 
 onMounted(async () => {
-  await load(true)
-  loading.value = false
+  try {
+    await load(true)
+  } finally {
+    loading.value = false
+  }
 })
 </script>
 

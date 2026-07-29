@@ -72,6 +72,20 @@
   The focused regression test and the full frontend suite now pass (7 files,
   15 tests); production build and `git diff --check` also pass.
 
+## Review fix round 1
+
+- RED: `npm test -- --run src/views/UserDashboard.spec.ts src/App.logout.spec.ts`
+  reproduced trial-creation POST 403/503 leaving the initial loading state
+  active with unhandled rejections, and logout DELETE 503 retaining the user
+  dashboard and one-time credential DOM.
+- GREEN: isolated trial creation in its own `try/catch`, cleared initial
+  loading in the mounted hook's `finally`, and made App logout navigate to
+  `/login` in `finally` after the session store clears local authorization.
+- Added component/route tests for both trial POST failure statuses and for
+  failed logout unmounting a displayed one-time credential. Full frontend
+  verification now passes: `npm test -- --run` reports 8 files and 18 tests;
+  `npm run build` and `git diff --check` pass.
+
 ## Concerns
 
 - Re-run the full and race Go suites once `/tmp` has sufficient space.

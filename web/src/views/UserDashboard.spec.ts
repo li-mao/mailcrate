@@ -21,6 +21,20 @@ describe('UserDashboard', () => {
     expect(fetchMock.mock.calls[1][1]).toEqual(expect.objectContaining({ method: 'POST' }))
   })
 
+  it.each([
+    [403, '当前账户没有执行此操作的权限。'],
+    [503, 'service unavailable'],
+  ])('ends initial loading and shows the trial creation failure for POST %i', async (status, message) => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'batch_not_found', message: 'not found' } }, 404))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'request_failed', message } }, status)))
+
+    render(UserDashboard, { global: { plugins: [createPinia()] } })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    await waitFor(() => expect(screen.queryByText('正在读取批次...')).not.toBeInTheDocument())
+  })
+
   it('refreshes with GET only and never reveals an old password', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ batch: trialBatch }))
     vi.stubGlobal('fetch', fetchMock)
