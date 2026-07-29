@@ -60,6 +60,18 @@
   one-column layouts at narrow breakpoints. This is not a substitute for the
   required browser visual test.
 
+## Viewport regression fix
+
+- Playwright visual verification reported a 375 px viewport retaining a 1280
+  px document width. The entry HTML used `initial-scale=1.0` rather than the
+  required canonical mobile viewport declaration.
+- RED: `web/src/index-html.spec.ts` failed against the old entry document
+  because it did not contain `width=device-width, initial-scale=1`.
+- GREEN: normalized the entry declaration to
+  `<meta name="viewport" content="width=device-width, initial-scale=1">`.
+  The focused regression test and the full frontend suite now pass (7 files,
+  15 tests); production build and `git diff --check` also pass.
+
 ## Concerns
 
 - Re-run the full and race Go suites once `/tmp` has sufficient space.
