@@ -13,6 +13,7 @@ import (
 	"github.com/limao/mailsendbox/internal/domain"
 	"github.com/limao/mailsendbox/internal/store"
 	client "github.com/tursodatabase/libsql-client-go/libsql"
+	_ "modernc.org/sqlite"
 )
 
 // Store uses the official libSQL connector for remote Turso URLs and, in
@@ -45,6 +46,18 @@ func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 // Close releases database resources.
 func (s *Store) Close() error {
 	return s.db.Close()
+}
+
+// Ping checks that the local libSQL or remote Turso dependency can execute a
+// request. The returned error deliberately excludes endpoint details.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.db.PingContext(ctx); err != nil {
+		if contextError := ctx.Err(); contextError != nil {
+			return contextError
+		}
+		return errors.New("libsql readiness failed")
+	}
+	return nil
 }
 
 // WithTx runs fn atomically. A returned callback error always rolls back.

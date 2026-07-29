@@ -109,6 +109,12 @@ func (c *Cache) Close() error {
 	return c.client.Close()
 }
 
+// Ping checks the Redis-compatible dependency without exposing its endpoint
+// or command error to the HTTP boundary.
+func (c *Cache) Ping(ctx context.Context) error {
+	return mapCommandError(ctx, c.client.Ping(ctx).Err())
+}
+
 func mapCommandError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil

@@ -184,6 +184,9 @@ func TestLoadReadsProductionConfiguration(t *testing.T) {
 	if got.HTTPAddr != ":8080" {
 		t.Errorf("HTTPAddr = %q, want :8080", got.HTTPAddr)
 	}
+	if got.WebDistDir != "web/dist" {
+		t.Errorf("WebDistDir = %q, want web/dist", got.WebDistDir)
+	}
 	if got.PublicOrigin != "https://control.mail.example.com" {
 		t.Errorf("PublicOrigin = %q, want https://control.mail.example.com", got.PublicOrigin)
 	}

@@ -1,3 +1,5 @@
 .worktrees/
 .superpowers/
 .env
+/build/
+/.cache/

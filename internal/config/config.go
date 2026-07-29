@@ -14,6 +14,7 @@ import (
 type Config struct {
 	AppEnv               string
 	HTTPAddr             string
+	WebDistDir           string
 	PublicOrigin         string
 	MailDomain           string
 	NodeID               string
@@ -45,6 +46,7 @@ func Load() (Config, error) {
 	config := Config{
 		AppEnv:               appEnv,
 		HTTPAddr:             envOr("HTTP_ADDR", ":8080"),
+		WebDistDir:           envOr("WEB_DIST_DIR", "web/dist"),
 		PublicOrigin:         os.Getenv("PUBLIC_ORIGIN"),
 		MailDomain:           os.Getenv("MAIL_DOMAIN"),
 		NodeID:               os.Getenv("NODE_ID"),

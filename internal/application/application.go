@@ -1,0 +1,214 @@
+// Package application assembles and owns the control-plane process resources.
+package application
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	rediscache "github.com/limao/mailsendbox/internal/cache/redis"
+	"github.com/limao/mailsendbox/internal/clock"
+	"github.com/limao/mailsendbox/internal/config"
+	"github.com/limao/mailsendbox/internal/httpapi"
+	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailsendbox/internal/store/libsql"
+)
+
+// Application owns the HTTP handler and the durable and ephemeral clients it
+// depends on. Construction succeeds only after migrations and bootstrap do.
+type Application struct {
+	handler  http.Handler
+	database resourceCloser
+	cache    resourceCloser
+
+	closeOnce sync.Once
+	closeErr  error
+}
+
+type resourceCloser interface {
+	Close() error
+}
+
+type httpServer interface {
+	ListenAndServe() error
+	Shutdown(context.Context) error
+	Close() error
+}
+
+// New constructs the complete control-plane application without opening an
+// HTTP listener, allowing integration tests to exercise the production graph.
+func New(ctx context.Context, configuration config.Config) (*Application, error) {
+	database, err := libsql.Open(ctx, configuration.TursoURL, configuration.TursoAuthToken)
+	if err != nil {
+		return nil, fmt.Errorf("open database dependency")
+	}
+	sessionCache, err := rediscache.New(configuration.RedisURL)
+	if err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("open cache dependency")
+	}
+	fail := func(err error) (*Application, error) {
+		_ = database.Close()
+		_ = sessionCache.Close()
+		return nil, err
+	}
+	static, err := httpapi.NewSPAHandler(configuration.WebDistDir)
+	if err != nil {
+		return fail(fmt.Errorf("load static web bundle"))
+	}
+
+	timeSource := clock.System{}
+	if err := service.Bootstrap(ctx, database, bootstrapConfig(configuration), timeSource); err != nil {
+		return fail(fmt.Errorf("bootstrap accounts"))
+	}
+	auth, err := service.NewAuthService(database, sessionCache, timeSource, 24*time.Hour)
+	if err != nil {
+		return fail(fmt.Errorf("construct authentication service"))
+	}
+	nodes, err := service.NewNodeService(database, timeSource)
+	if err != nil {
+		return fail(fmt.Errorf("construct node service"))
+	}
+	batches, err := service.NewBatchService(database, nodes, timeSource, configuration.MailDomain)
+	if err != nil {
+		return fail(fmt.Errorf("construct batch service"))
+	}
+	codes, err := service.NewCodeService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper)
+	if err != nil {
+		return fail(fmt.Errorf("construct activation service"))
+	}
+	admins, err := service.NewAdminService(database)
+	if err != nil {
+		return fail(fmt.Errorf("construct administration service"))
+	}
+
+	handler := httpapi.NewRouter(auth, nodes, batches, codes, admins, sessionCache, httpapi.Config{
+		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
+		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
+		DatabaseReadiness: database, RedisReadiness: sessionCache,
+		Static: static,
+	})
+	return &Application{handler: handler, database: database, cache: sessionCache}, nil
+}
+
+// Handler returns the fully configured production HTTP boundary.
+func (a *Application) Handler() http.Handler { return a.handler }
+
+// Run serves HTTP until the process context is canceled or the listener
+// fails. Dependency clients are closed only after HTTP has drained or has been
+// forcibly closed.
+func (a *Application) Run(ctx context.Context, address string, shutdownTimeout time.Duration) error {
+	server := &http.Server{
+		Addr: address, Handler: a.handler,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
+		MaxHeaderBytes: 1 << 20,
+	}
+	return a.run(ctx, server, shutdownTimeout)
+}
+
+func (a *Application) run(ctx context.Context, server httpServer, shutdownTimeout time.Duration) error {
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = 15 * time.Second
+	}
+	serveResult := make(chan error, 1)
+	go func() { serveResult <- server.ListenAndServe() }()
+
+	select {
+	case serveErr := <-serveResult:
+		shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		closeErr, closed := closeWithin(shutdownContext, a.Close)
+		var result []error
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			result = append(result, errors.New("HTTP server failed"))
+		}
+		if !closed {
+			result = append(result, errors.New("dependency shutdown timed out"))
+		} else if closeErr != nil {
+			result = append(result, closeErr)
+		}
+		return errors.Join(result...)
+	case <-ctx.Done():
+		shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		var result []error
+		gracefulContext, cancelGraceful := context.WithTimeout(shutdownContext, shutdownTimeout/2)
+		shutdownErr, shutdownFinished := closeWithin(gracefulContext, func() error {
+			return server.Shutdown(gracefulContext)
+		})
+		cancelGraceful()
+		httpStopped := shutdownFinished && shutdownErr == nil
+		if !httpStopped {
+			result = append(result, errors.New("HTTP shutdown failed"))
+			closeErr, closeFinished := closeWithin(shutdownContext, server.Close)
+			if closeFinished && closeErr == nil {
+				httpStopped = true
+			} else {
+				result = append(result, errors.New("HTTP force close failed"))
+			}
+		}
+		if !httpStopped {
+			select {
+			case serveErr := <-serveResult:
+				httpStopped = true
+				if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+					result = append(result, errors.New("HTTP server failed"))
+				}
+			case <-shutdownContext.Done():
+			}
+		}
+		if httpStopped {
+			closeErr, closed := closeWithin(shutdownContext, a.Close)
+			if !closed {
+				result = append(result, errors.New("dependency shutdown timed out"))
+			} else if closeErr != nil {
+				result = append(result, closeErr)
+			}
+		}
+		return errors.Join(result...)
+	}
+}
+
+func closeWithin(ctx context.Context, close func() error) (error, bool) {
+	result := make(chan error, 1)
+	go func() { result <- close() }()
+	select {
+	case err := <-result:
+		return err, true
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+// Close releases the database before Redis and is safe to call more than once.
+func (a *Application) Close() error {
+	a.closeOnce.Do(func() {
+		var result []error
+		if err := a.database.Close(); err != nil {
+			result = append(result, errors.New("database shutdown failed"))
+		}
+		if err := a.cache.Close(); err != nil {
+			result = append(result, errors.New("cache shutdown failed"))
+		}
+		a.closeErr = errors.Join(result...)
+	})
+	return a.closeErr
+}
+
+func bootstrapConfig(configuration config.Config) service.BootstrapConfig {
+	users := make([]service.BootstrapCredential, len(configuration.BootstrapUsers))
+	for index, user := range configuration.BootstrapUsers {
+		users[index] = service.BootstrapCredential{Username: user.Username, Password: user.Password}
+	}
+	return service.BootstrapConfig{
+		Admin: service.BootstrapCredential{
+			Username: configuration.BootstrapAdmin.Username,
+			Password: configuration.BootstrapAdmin.Password,
+		},
+		Users: users,
+	}
+}
