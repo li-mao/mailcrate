@@ -38,13 +38,41 @@ func TestRemovedNodeRoutesReturnNotFound(t *testing.T) {
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret: "removed-node-route-test-secret",
 	})
-	for _, path := range []string{"/api/v1/admin/nodes", "/api/v1/nodes/node-1/health"} {
-		request := httptest.NewRequest(http.MethodGet, path, nil)
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		if response.Code != http.StatusNotFound {
-			t.Fatalf("GET %s status = %d, want 404; body = %s", path, response.Code, response.Body.String())
-		}
+	for _, test := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/api/v1/admin/nodes"},
+		{method: http.MethodPost, path: "/api/v1/admin/nodes"},
+		{method: http.MethodPatch, path: "/api/v1/admin/nodes/node-1"},
+		{method: http.MethodPost, path: "/api/v1/admin/nodes/node-1/secret-reset"},
+		{method: http.MethodPost, path: "/api/v1/nodes/node-1/health"},
+	} {
+		t.Run(test.method+" "+test.path, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404; body = %s", response.Code, response.Body.String())
+			}
+			apiError := decodeAPIError(t, response)
+			if apiError.Code != "not_found" || apiError.Message != "resource not found" {
+				t.Fatalf("error = %#v, want standard not_found", apiError)
+			}
+		})
+	}
+}
+
+func TestUnknownWriteRoutesStillRequireOrigin(t *testing.T) {
+	router := NewRouter(nil, nil, nil, nil, nil, Config{
+		AppEnv: "development", PublicOrigin: testOrigin,
+		SessionSecret: "unknown-route-csrf-test-secret",
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/admin/unknown", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || decodeAPIError(t, response).Code != "origin_forbidden" {
+		t.Fatalf("unknown write route = %d %s, want CSRF-layer 403", response.Code, response.Body.String())
 	}
 }
 

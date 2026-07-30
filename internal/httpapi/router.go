@@ -80,6 +80,10 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 			health.ready(response, request)
 			return
 		}
+		if removedNodePath(request.URL.Path) {
+			writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
+			return
+		}
 		web.ServeHTTP(response, request)
 	})
 
@@ -101,6 +105,20 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 		}
 		static.ServeHTTP(response, request)
 	})
+}
+
+func removedNodePath(requestPath string) bool {
+	if requestPath == "/api/v1/admin/nodes" {
+		return true
+	}
+	if _, ok := pathIdentifier(requestPath, "/api/v1/admin/nodes/", "/secret-reset"); ok {
+		return true
+	}
+	if _, ok := pathIdentifier(requestPath, "/api/v1/admin/nodes/", ""); ok {
+		return true
+	}
+	_, ok := pathIdentifier(requestPath, "/api/v1/nodes/", "/health")
+	return ok
 }
 
 func reservedHTTPPath(requestPath string) bool {

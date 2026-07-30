@@ -363,9 +363,15 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 	ctx := context.Background()
 	createdAt := time.Date(2026, time.July, 30, 1, 2, 3, 4, time.UTC)
 	expiresAt := createdAt.Add(9*24*time.Hour + 7*time.Minute)
+	cleanedBatchCreatedAt := createdAt.Add(-48 * time.Hour)
+	cleanedBatchExpiresAt := cleanedBatchCreatedAt.Add(24 * time.Hour)
+	cleanedAt := cleanedBatchExpiresAt.Add(5 * time.Minute)
 	plaintext := "preserved-plaintext"
 	formalRedeemedAt := createdAt.Add(time.Hour)
 	unitRedeemedAt := createdAt.Add(2 * time.Hour)
+	sendingRedeemedAt := createdAt.Add(3 * time.Hour)
+	externalIdentityCreatedAt := createdAt.Add(-time.Hour)
+	auditCreatedAt := createdAt.Add(4 * time.Hour)
 	for _, statement := range []struct {
 		query string
 		args  []any
@@ -374,16 +380,28 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 		  VALUES (?, ?, ?, ?, 1, 1, ?)`, []any{"node-01", "smtp.mail.test", "imap.mail.test", 10, unixNano(createdAt)}},
 		{`INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
 		  VALUES (?, ?, ?, ?, ?, ?)`, []any{"user-1", "user-1", "user-hash", domain.RoleUser, "node-01", unixNano(createdAt)}},
+		{`INSERT INTO external_identities (id, user_id, provider, provider_subject, created_at)
+		  VALUES (?, ?, ?, ?, ?)`, []any{"identity-1", "user-1", "oidc", "subject-1", unixNano(externalIdentityCreatedAt)}},
 		{`INSERT INTO batches (id, user_id, node_id, kind, created_at, expires_at, extension_count)
 		  VALUES (?, ?, ?, ?, ?, ?, 2)`, []any{"batch-1", "user-1", "node-01", domain.BatchFormal, unixNano(createdAt), unixNano(expiresAt)}},
+		{`INSERT INTO batches (id, user_id, node_id, kind, created_at, expires_at, extension_count, cleaned_at)
+		  VALUES (?, ?, ?, ?, ?, ?, 1, ?)`, []any{"batch-cleaned", "user-1", "node-01", domain.BatchTrial, unixNano(cleanedBatchCreatedAt), unixNano(cleanedBatchExpiresAt), unixNano(cleanedAt)}},
 		{`INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, password_plaintext, created_at)
 		  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, []any{"mailbox-1", "batch-1", "node-01", "mailbox-1", "mailbox-1@mail.test", "mailbox-hash", plaintext, unixNano(createdAt)}},
 		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
 		  VALUES (?, ?, 'formal', ?, ?, ?, ?)`, []any{"formal-code-1", []byte{1, 2, 3}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(formalRedeemedAt)}},
 		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
 		  VALUES (?, ?, 'unit', ?, ?, ?, ?)`, []any{"unit-code-1", []byte{4, 5, 6}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(unitRedeemedAt)}},
+		{`INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
+		  VALUES (?, ?, 'formal', 1, ?)`, []any{"disabled-code-1", []byte{7, 8, 9}, unixNano(createdAt)}},
+		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
+		  VALUES (?, ?, 'unit', ?, ?, ?, ?)`, []any{"sending-code-1", []byte{10, 11, 12}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(sendingRedeemedAt)}},
 		{`INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, redeemed_at)
 		  VALUES (?, ?, ?, 'mailbox', ?)`, []any{"unit-code-1", "user-1", "batch-1", unixNano(unitRedeemedAt)}},
+		{`INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
+		  VALUES (?, ?, ?, 'sending', ?, ?)`, []any{"sending-code-1", "user-1", "batch-1", "2026-08-01", unixNano(sendingRedeemedAt)}},
+		{`INSERT INTO audit_events (id, actor_user_id, action, subject_type, subject_id, metadata_json, created_at)
+		  VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{"audit-1", "user-1", "batch.inspect", "batch", "batch-1", `{"source":"migration"}`, unixNano(auditCreatedAt)}},
 	} {
 		if _, err := database.ExecContext(ctx, statement.query, statement.args...); err != nil {
 			t.Fatal(err)
@@ -426,19 +444,32 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 	if batchKind != string(domain.BatchFormal) || batchCreatedAt != unixNano(createdAt) || batchExpiresAt != unixNano(expiresAt) {
 		t.Fatalf("preserved batch = %q %d %d", batchKind, batchCreatedAt, batchExpiresAt)
 	}
+	var cleanedKind string
+	var persistedCleanedCreatedAt, persistedCleanedExpiresAt, persistedCleanedAt int64
+	if err := database.QueryRowContext(ctx, `
+		SELECT kind, created_at, expires_at, cleaned_at FROM batches WHERE id = 'batch-cleaned'
+	`).Scan(&cleanedKind, &persistedCleanedCreatedAt, &persistedCleanedExpiresAt, &persistedCleanedAt); err != nil {
+		t.Fatal(err)
+	}
+	if cleanedKind != string(domain.BatchTrial) || persistedCleanedCreatedAt != unixNano(cleanedBatchCreatedAt) ||
+		persistedCleanedExpiresAt != unixNano(cleanedBatchExpiresAt) || persistedCleanedAt != unixNano(cleanedAt) {
+		t.Fatalf("preserved cleaned batch = %q %d %d %d", cleanedKind, persistedCleanedCreatedAt, persistedCleanedExpiresAt, persistedCleanedAt)
+	}
 
-	var address, mailboxHash string
+	var localPart, address, mailboxHash string
 	var mailboxPlaintext sql.NullString
-	if err := database.QueryRowContext(ctx, `SELECT address, password_hash, password_plaintext FROM mailboxes WHERE id = 'mailbox-1'`).Scan(
-		&address, &mailboxHash, &mailboxPlaintext,
+	var mailboxCreatedAt int64
+	if err := database.QueryRowContext(ctx, `SELECT local_part, address, password_hash, password_plaintext, created_at FROM mailboxes WHERE id = 'mailbox-1'`).Scan(
+		&localPart, &address, &mailboxHash, &mailboxPlaintext, &mailboxCreatedAt,
 	); err != nil {
 		t.Fatal(err)
 	}
-	if address != "mailbox-1@mail.test" || mailboxHash != "mailbox-hash" || !mailboxPlaintext.Valid || mailboxPlaintext.String != plaintext {
-		t.Fatalf("preserved mailbox = %q %q %#v", address, mailboxHash, mailboxPlaintext)
+	if localPart != "mailbox-1" || address != "mailbox-1@mail.test" || mailboxHash != "mailbox-hash" ||
+		!mailboxPlaintext.Valid || mailboxPlaintext.String != plaintext || mailboxCreatedAt != unixNano(createdAt) {
+		t.Fatalf("preserved mailbox = %q %q %q %#v %d", localPart, address, mailboxHash, mailboxPlaintext, mailboxCreatedAt)
 	}
 
-	var formalCount, unitCount, redemptionCount int
+	var formalCount, unitCount, disabledCount, redemptionCount, sendingRedemptionCount int
 	if err := database.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM activation_codes
 		WHERE id = 'formal-code-1' AND code_hash = ? AND kind = 'formal' AND expires_at = ?
@@ -454,14 +485,53 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 		t.Fatal(err)
 	}
 	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM activation_codes
+		WHERE id = 'disabled-code-1' AND code_hash = ? AND kind = 'formal' AND disabled = 1
+		  AND created_at = ? AND expires_at IS NULL AND redeemed_by_user_id IS NULL AND redeemed_at IS NULL
+	`, []byte{7, 8, 9}, unixNano(createdAt)).Scan(&disabledCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM unit_redemptions
 		WHERE code_id = 'unit-code-1' AND user_id = 'user-1' AND batch_id = 'batch-1'
 		  AND purpose = 'mailbox' AND target_date IS NULL AND redeemed_at = ?
 	`, unixNano(unitRedeemedAt)).Scan(&redemptionCount); err != nil {
 		t.Fatal(err)
 	}
-	if formalCount != 1 || unitCount != 1 || redemptionCount != 1 {
-		t.Fatalf("preserved codes/redemptions = formal %d, unit %d, redemption %d", formalCount, unitCount, redemptionCount)
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM unit_redemptions
+		WHERE code_id = 'sending-code-1' AND user_id = 'user-1' AND batch_id = 'batch-1'
+		  AND purpose = 'sending' AND target_date = '2026-08-01' AND redeemed_at = ?
+	`, unixNano(sendingRedeemedAt)).Scan(&sendingRedemptionCount); err != nil {
+		t.Fatal(err)
+	}
+	if formalCount != 1 || unitCount != 1 || disabledCount != 1 || redemptionCount != 1 || sendingRedemptionCount != 1 {
+		t.Fatalf("preserved codes/redemptions = formal %d, unit %d, disabled %d, mailbox %d, sending %d", formalCount, unitCount, disabledCount, redemptionCount, sendingRedemptionCount)
+	}
+
+	var provider, providerSubject string
+	var persistedIdentityCreatedAt int64
+	if err := database.QueryRowContext(ctx, `
+		SELECT provider, provider_subject, created_at FROM external_identities
+		WHERE id = 'identity-1' AND user_id = 'user-1'
+	`).Scan(&provider, &providerSubject, &persistedIdentityCreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if provider != "oidc" || providerSubject != "subject-1" || persistedIdentityCreatedAt != unixNano(externalIdentityCreatedAt) {
+		t.Fatalf("preserved external identity = %q %q %d", provider, providerSubject, persistedIdentityCreatedAt)
+	}
+
+	var actorUserID, action, subjectType, subjectID, metadataJSON string
+	var persistedAuditCreatedAt int64
+	if err := database.QueryRowContext(ctx, `
+		SELECT actor_user_id, action, subject_type, subject_id, metadata_json, created_at
+		FROM audit_events WHERE id = 'audit-1'
+	`).Scan(&actorUserID, &action, &subjectType, &subjectID, &metadataJSON, &persistedAuditCreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if actorUserID != "user-1" || action != "batch.inspect" || subjectType != "batch" || subjectID != "batch-1" ||
+		metadataJSON != `{"source":"migration"}` || persistedAuditCreatedAt != unixNano(auditCreatedAt) {
+		t.Fatalf("preserved audit = %q %q %q %q %q %d", actorUserID, action, subjectType, subjectID, metadataJSON, persistedAuditCreatedAt)
 	}
 
 	if _, err := database.ExecContext(ctx, `DELETE FROM batches WHERE id = 'batch-1'`); err != nil {
