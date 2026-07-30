@@ -78,8 +78,8 @@ type BatchView struct {
 	ExpiresAt   time.Time         `json:"expires_at"`
 	Mailboxes   []MailboxView     `json:"mailboxes"`
 	Quota       QuotaSummary      `json:"quota"`
-	Capacity    CapacitySummary   `json:"capacity"`
-	Daily       []DailyQuotaView  `json:"daily"`
+	Capacity    *CapacitySummary  `json:"capacity,omitempty"`
+	Daily       []DailyQuotaView  `json:"daily,omitempty"`
 	Thunderbird ThunderbirdConfig `json:"thunderbird"`
 }
 
@@ -338,7 +338,7 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		},
 	}
 	if batch.Kind == domain.BatchFormal {
-		view.Capacity = CapacitySummary{MailboxUnits: mailboxUnits, MaxMailboxUnits: maxMailboxUnits}
+		view.Capacity = &CapacitySummary{MailboxUnits: mailboxUnits, MaxMailboxUnits: maxMailboxUnits}
 		view.Daily = formalDailyQuotas(batch, len(mailboxes), layers)
 	}
 	return view, nil

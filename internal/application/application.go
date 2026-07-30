@@ -38,6 +38,8 @@ type httpServer interface {
 	Close() error
 }
 
+const capacityWriteTimeout = 90 * time.Second
+
 // New constructs the complete control-plane application without opening an
 // HTTP listener, allowing integration tests to exercise the production graph.
 func New(ctx context.Context, configuration config.Config) (*Application, error) {
@@ -102,13 +104,16 @@ func (a *Application) Handler() http.Handler { return a.handler }
 // fails. Dependency clients are closed only after HTTP has drained or has been
 // forcibly closed.
 func (a *Application) Run(ctx context.Context, address string, shutdownTimeout time.Duration) error {
-	server := &http.Server{
-		Addr: address, Handler: a.handler,
+	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
+}
+
+func newHTTPServer(handler http.Handler, address string) *http.Server {
+	return &http.Server{
+		Addr: address, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-		WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second,
+		WriteTimeout: capacityWriteTimeout, IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
-	return a.run(ctx, server, shutdownTimeout)
 }
 
 func (a *Application) run(ctx context.Context, server httpServer, shutdownTimeout time.Duration) error {

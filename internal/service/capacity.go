@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/limao/mailsendbox/internal/clock"
@@ -17,6 +18,7 @@ var (
 	ErrCapacityRequestInvalid = errors.New("capacity request is invalid")
 	ErrCapacityForbidden      = errors.New("capacity redemption is forbidden")
 	ErrCapacityRejected       = errors.New("capacity redemption was rejected")
+	errCapacityPreflightDone  = errors.New("capacity preflight complete")
 )
 
 const (
@@ -36,15 +38,22 @@ type CapacityStore interface {
 	WithTx(context.Context, func(store.Tx) error) error
 }
 
+type MailboxPreparer interface {
+	Prepare(context.Context, string, time.Time) (domain.Mailbox, error)
+}
+
+type defaultMailboxPreparer struct{}
+
 type CapacityService struct {
 	store      CapacityStore
 	clock      clock.Clock
 	mailDomain string
 	pepper     []byte
 	protocol   ProtocolConfig
+	preparer   MailboxPreparer
 }
 
-func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig) (*CapacityService, error) {
+func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig, preparers ...MailboxPreparer) (*CapacityService, error) {
 	if capacityStore == nil || timeSource == nil || strings.TrimSpace(pepper) == "" {
 		return nil, fmt.Errorf("capacity service dependencies are required")
 	}
@@ -55,9 +64,16 @@ func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mai
 	if !validProtocolHostname(mailDomain) || !validProtocolConfig(protocol) {
 		return nil, fmt.Errorf("capacity service protocol configuration is invalid")
 	}
+	preparer := MailboxPreparer(defaultMailboxPreparer{})
+	if len(preparers) > 1 || (len(preparers) == 1 && preparers[0] == nil) {
+		return nil, fmt.Errorf("capacity service mailbox preparer is invalid")
+	}
+	if len(preparers) == 1 {
+		preparer = preparers[0]
+	}
 	return &CapacityService{
 		store: capacityStore, clock: timeSource, mailDomain: mailDomain,
-		pepper: append([]byte(nil), pepper...), protocol: protocol,
+		pepper: append([]byte(nil), pepper...), protocol: protocol, preparer: preparer,
 	}, nil
 }
 
@@ -67,7 +83,10 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 		return BatchView{}, err
 	}
 	now := s.clock.Now().UTC()
-	prepared, err := s.prepareMailboxes(request.Purpose, len(canonicalCodes), now)
+	if err := s.preflight(ctx, userID, request, hashes, now); err != nil {
+		return BatchView{}, err
+	}
+	prepared, err := s.prepareMailboxes(ctx, request.Purpose, len(canonicalCodes), now)
 	if err != nil {
 		return BatchView{}, fmt.Errorf("prepare capacity mailboxes: %w", err)
 	}
@@ -160,6 +179,49 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 	return view, nil
 }
 
+func (s *CapacityService) preflight(ctx context.Context, userID string, request CapacityRequest, hashes [][]byte, now time.Time) error {
+	err := s.store.WithTx(ctx, func(tx store.Tx) error {
+		user, err := tx.GetUserForUpdate(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if user.Role != domain.RoleUser {
+			return ErrCapacityForbidden
+		}
+		batch, err := tx.GetActiveBatch(ctx, userID, now)
+		if err != nil {
+			return err
+		}
+		if batch == nil || batch.Kind != domain.BatchFormal {
+			return ErrCapacityRejected
+		}
+		mailboxes, err := tx.ListMailboxes(ctx, batch.ID)
+		if err != nil {
+			return err
+		}
+		mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
+		if err != nil {
+			return err
+		}
+		if _, err := validateCapacityLimits(request, now, *batch, len(mailboxes), mailboxUnits, layers); err != nil {
+			return err
+		}
+		if _, err := tx.ConsumeUnitCodes(ctx, hashes, userID, now); errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict) {
+			return ErrCapacityRejected
+		} else if err != nil {
+			return err
+		}
+		return errCapacityPreflightDone
+	})
+	if errors.Is(err, errCapacityPreflightDone) {
+		return nil
+	}
+	if errors.Is(err, ErrCapacityRequestInvalid) || errors.Is(err, ErrCapacityForbidden) || errors.Is(err, ErrCapacityRejected) {
+		return err
+	}
+	return fmt.Errorf("preflight capacity: %w", err)
+}
+
 func (s *CapacityService) validateRequest(request CapacityRequest) ([]string, [][]byte, error) {
 	if len(request.Codes) == 0 || len(request.Codes) > 100 {
 		return nil, nil, ErrCapacityRequestInvalid
@@ -222,34 +284,83 @@ func validateCapacityLimits(request CapacityRequest, now time.Time, batch domain
 	return dates, nil
 }
 
-func (s *CapacityService) prepareMailboxes(purpose domain.UnitPurpose, units int, now time.Time) ([]domain.Mailbox, error) {
+func (s *CapacityService) prepareMailboxes(parent context.Context, purpose domain.UnitPurpose, units int, now time.Time) ([]domain.Mailbox, error) {
 	if purpose != domain.UnitPurposeMailbox {
 		return nil, nil
 	}
 	mailboxes := make([]domain.Mailbox, units*formalMailboxCount)
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	jobs := make(chan int)
+	errCh := make(chan error, 1)
+	var workers sync.WaitGroup
+	for range 2 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				if err := ctx.Err(); err != nil {
+					return
+				}
+				mailbox, err := s.preparer.Prepare(ctx, s.mailDomain, now)
+				if err != nil {
+					select {
+					case errCh <- err:
+					default:
+					}
+					cancel()
+					return
+				}
+				mailboxes[index] = mailbox
+			}
+		}()
+	}
+dispatch:
 	for index := range mailboxes {
-		localPart, err := randomUUID()
-		if err != nil {
-			return nil, err
-		}
-		mailboxID, err := randomUUID()
-		if err != nil {
-			return nil, err
-		}
-		password, err := domain.Generate(mailboxPasswordBytes)
-		if err != nil {
-			return nil, err
-		}
-		passwordHash, err := domain.Hash(password)
-		if err != nil {
-			return nil, err
-		}
-		mailboxes[index] = domain.Mailbox{
-			ID: mailboxID, LocalPart: localPart, Address: localPart + "@" + s.mailDomain,
-			PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
+		select {
+		case jobs <- index:
+		case <-ctx.Done():
+			break dispatch
 		}
 	}
+	close(jobs)
+	workers.Wait()
+	select {
+	case err := <-errCh:
+		return nil, err
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return mailboxes, nil
+}
+
+func (defaultMailboxPreparer) Prepare(ctx context.Context, mailDomain string, now time.Time) (domain.Mailbox, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Mailbox{}, err
+	}
+	localPart, err := randomUUID()
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	mailboxID, err := randomUUID()
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	password, err := domain.Generate(mailboxPasswordBytes)
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Mailbox{}, err
+	}
+	passwordHash, err := domain.Hash(password)
+	if err != nil {
+		return domain.Mailbox{}, err
+	}
+	return domain.Mailbox{ID: mailboxID, LocalPart: localPart, Address: localPart + "@" + mailDomain,
+		PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now}, nil
 }
 
 func (s *CapacityService) digest(canonical string) []byte {

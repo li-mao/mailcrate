@@ -36,6 +36,16 @@ func TestRunShutsDownHTTPBeforeDatabaseAndRedisWithDeadline(t *testing.T) {
 	}
 }
 
+func TestHTTPServerAllowsMaximumSynchronousCapacityResponse(t *testing.T) {
+	server := newHTTPServer(http.NotFoundHandler(), "127.0.0.1:0")
+	if server.WriteTimeout != 90*time.Second {
+		t.Fatalf("WriteTimeout = %v, want 90s", server.WriteTimeout)
+	}
+	if server.ReadHeaderTimeout != 5*time.Second || server.ReadTimeout != 10*time.Second {
+		t.Fatalf("read timeouts = %v/%v, want 5s/10s", server.ReadHeaderTimeout, server.ReadTimeout)
+	}
+}
+
 func TestRunForcesHTTPClosedBeforeDependenciesAfterShutdownTimeout(t *testing.T) {
 	record := &eventRecord{}
 	server := newFakeHTTPServer(record)

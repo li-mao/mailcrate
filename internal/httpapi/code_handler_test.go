@@ -271,7 +271,7 @@ type codeAPIHarness struct {
 	database *libsql.Store
 }
 
-func newCodeAPIHarness(t *testing.T) codeAPIHarness {
+func newCodeAPIHarness(t *testing.T, preparers ...service.MailboxPreparer) codeAPIHarness {
 	t.Helper()
 	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "code-api.db"), "")
 	if err != nil {
@@ -301,7 +301,7 @@ func newCodeAPIHarness(t *testing.T) codeAPIHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "http-test-activation-code-pepper", protocol)
+	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "http-test-activation-code-pepper", protocol, preparers...)
 	if err != nil {
 		t.Fatal(err)
 	}
