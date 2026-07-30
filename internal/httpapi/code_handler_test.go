@@ -65,8 +65,9 @@ func TestFormalActivationHTTPReturnsFiveCredentialsOnceAndForbidsAdmin(t *testin
 	if body.Batch.Kind != domain.BatchFormal || len(body.Batch.Mailboxes) != 5 || len(body.Credentials) != 5 {
 		t.Fatalf("activation response = %#v", body)
 	}
-	if !body.Batch.ExpiresAt.Equal(body.Batch.CreatedAt.Add(7 * 24 * time.Hour)) {
-		t.Fatalf("formal expiry = %v, want %v", body.Batch.ExpiresAt, body.Batch.CreatedAt.Add(7*24*time.Hour))
+	wantExpiresAt := time.Date(2026, time.August, 3, 16, 0, 0, 0, time.UTC)
+	if !body.Batch.CreatedAt.Equal(time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC)) || !body.Batch.ExpiresAt.Equal(wantExpiresAt) {
+		t.Fatalf("formal window = %v to %v, want real activation time and expiry %v", body.Batch.CreatedAt, body.Batch.ExpiresAt, wantExpiresAt)
 	}
 	for _, credential := range body.Credentials {
 		if credential.Password == "" {

@@ -66,7 +66,7 @@ func TestGenerateActivationCodesRequiresAdminAndCountBetweenOneAndOneHundred(t *
 }
 
 func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) {
-	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 4, 5, 6, 0, time.UTC))
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 59, 0, time.UTC))
 	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,9 @@ func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) 
 	if view.Kind != domain.BatchFormal || len(view.Mailboxes) != 5 || len(credentials) != 5 {
 		t.Fatalf("formal activation = %#v, credentials = %#v", view, credentials)
 	}
-	if !view.CreatedAt.Equal(harness.now) || !view.ExpiresAt.Equal(harness.now.Add(7*24*time.Hour)) {
+	wantExpiresAt := time.Date(2026, time.August, 5, 16, 0, 0, 0, time.UTC)
+	if !view.CreatedAt.Equal(harness.now) || view.CreatedAt.Location() != time.UTC ||
+		!view.ExpiresAt.Equal(wantExpiresAt) || view.ExpiresAt.Location() != time.UTC {
 		t.Fatalf("formal lifetime = created %v, expires %v", view.CreatedAt, view.ExpiresAt)
 	}
 	if view.Thunderbird.SMTPHostname != "smtp.mail.test" || view.Thunderbird.IMAPHostname != "imap.mail.test" {
@@ -302,7 +304,7 @@ func TestActivationRequiresLiveTrialAndDoesNotConsumeCodeOnEligibilityFailure(t 
 }
 
 func TestUserCanActivateASecondFormalAfterFirstExpiresAndTrialIsRegenerated(t *testing.T) {
-	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 59, 0, time.UTC))
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -314,10 +316,24 @@ func TestUserCanActivateASecondFormalAfterFirstExpiresAndTrialIsRegenerated(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantFirstExpiry := time.Date(2026, time.August, 5, 16, 0, 0, 0, time.UTC)
+	if !formal.ExpiresAt.Equal(wantFirstExpiry) {
+		t.Fatalf("first formal expiry = %v, want %v", formal.ExpiresAt, wantFirstExpiry)
+	}
+	harness.clock.Set(formal.ExpiresAt.Add(-time.Nanosecond))
+	if current, err := harness.batches.Current(context.Background(), "user-1"); err != nil || current.ID != formal.ID {
+		t.Fatalf("formal immediately before expiry = %#v, %v; want %q", current, err, formal.ID)
+	}
 	harness.clock.Set(formal.ExpiresAt)
+	if current, err := harness.batches.Current(context.Background(), "user-1"); !errors.Is(err, ErrBatchNotFound) || current.ID != "" {
+		t.Fatalf("formal at exclusive expiry = %#v, %v; want ErrBatchNotFound", current, err)
+	}
 	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
 	if err != nil || trial.Kind != domain.BatchTrial {
 		t.Fatalf("post-formal trial = %#v, %v", trial, err)
+	}
+	if !trial.CreatedAt.Equal(wantFirstExpiry) || !trial.ExpiresAt.Equal(wantFirstExpiry.Add(24*time.Hour)) {
+		t.Fatalf("fallback trial window = %v to %v, want %v to %v", trial.CreatedAt, trial.ExpiresAt, wantFirstExpiry, wantFirstExpiry.Add(24*time.Hour))
 	}
 
 	secondFormal, credentials, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[1].Code)
@@ -326,6 +342,10 @@ func TestUserCanActivateASecondFormalAfterFirstExpiresAndTrialIsRegenerated(t *t
 	}
 	if secondFormal.Kind != domain.BatchFormal || secondFormal.ID == formal.ID || secondFormal.ID == trial.ID || len(credentials) != 5 {
 		t.Fatalf("second formal = %#v, credentials = %d", secondFormal, len(credentials))
+	}
+	wantSecondExpiry := time.Date(2026, time.August, 12, 16, 0, 0, 0, time.UTC)
+	if !secondFormal.CreatedAt.Equal(wantFirstExpiry) || !secondFormal.ExpiresAt.Equal(wantSecondExpiry) {
+		t.Fatalf("second formal window = %v to %v, want %v to %v", secondFormal.CreatedAt, secondFormal.ExpiresAt, wantFirstExpiry, wantSecondExpiry)
 	}
 	if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", codes[1].Code); !errors.Is(err, ErrActivationRejected) {
 		t.Fatalf("reused second code error = %v, want ErrActivationRejected", err)

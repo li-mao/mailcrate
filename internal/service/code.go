@@ -25,7 +25,6 @@ var (
 const (
 	activationCodeRandomBytes = 16
 	formalMailboxCount        = 5
-	formalLifetime            = 7 * 24 * time.Hour
 )
 
 var activationCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -210,9 +209,10 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 	if err != nil {
 		return domain.Batch{}, nil, nil, err
 	}
+	createdAt, expiresAt, _ := formalWindow(now)
 	batch := domain.Batch{
 		ID: batchID, UserID: user.ID, Kind: domain.BatchFormal,
-		CreatedAt: now, ExpiresAt: now.Add(formalLifetime),
+		CreatedAt: createdAt, ExpiresAt: expiresAt,
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
 		return domain.Batch{}, nil, nil, err
@@ -238,7 +238,7 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 		}
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
-			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
+			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: createdAt,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, nil, err
