@@ -32,7 +32,7 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(auth, nil, nil, admins, sessions, Config{
+	router := NewRouter(auth, nil, nil, nil, admins, sessions, Config{
 		AppEnv: "production", PublicOrigin: testOrigin,
 		SessionSecret: "test-session-secret-with-enough-entropy", SecureCookies: true,
 	})

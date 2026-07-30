@@ -72,14 +72,15 @@ func (h *codeHandler) generate(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	var input struct {
-		Count int `json:"count"`
+		Kind  domain.ActivationCodeKind `json:"kind"`
+		Count int                       `json:"count"`
 	}
 	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
-	codes, err := h.codes.GenerateActivationCodes(request.Context(), user.ID, input.Count)
-	if errors.Is(err, service.ErrActivationCodeCountInvalid) {
-		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "count must be between 1 and 100")
+	codes, err := h.codes.GenerateActivationCodes(request.Context(), user.ID, input.Kind, input.Count)
+	if errors.Is(err, service.ErrActivationCodeCountInvalid) || errors.Is(err, service.ErrActivationCodeKindInvalid) {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "kind and count are invalid")
 		return
 	}
 	if errors.Is(err, service.ErrActivationForbidden) {

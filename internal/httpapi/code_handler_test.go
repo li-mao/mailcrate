@@ -20,7 +20,7 @@ import (
 func TestAdminActivationCodeGenerationReturnsOneTimePlaintextAndEnforcesRole(t *testing.T) {
 	harness := newCodeAPIHarness(t)
 	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
-	response := codeAPIJSONRequest(t, harness.router, adminSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":2}`)
+	response := codeAPIJSONRequest(t, harness.router, adminSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"formal","count":2}`)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("generation status = %d, want 201; body = %s", response.Code, response.Body.String())
 	}
@@ -35,11 +35,11 @@ func TestAdminActivationCodeGenerationReturnsOneTimePlaintextAndEnforcesRole(t *
 	}
 
 	userSession := codeAPILogin(t, harness.router, "user-1", "user-password")
-	forbidden := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":1}`)
+	forbidden := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"formal","count":1}`)
 	if forbidden.Code != http.StatusForbidden {
 		t.Fatalf("normal-user generation status = %d, want 403; body = %s", forbidden.Code, forbidden.Body.String())
 	}
-	unauthenticated := codeAPIJSONRequest(t, harness.router, nil, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":1}`)
+	unauthenticated := codeAPIJSONRequest(t, harness.router, nil, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"formal","count":1}`)
 	if unauthenticated.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated generation status = %d, want 401; body = %s", unauthenticated.Code, unauthenticated.Body.String())
 	}
@@ -133,9 +133,10 @@ func TestActivationCodeRoutesEnforceJSONMethodAndEmptyBodyBoundaries(t *testing.
 		wantStatus  int
 	}{
 		{name: "generation empty body", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", contentType: true, wantStatus: http.StatusBadRequest},
-		{name: "generation missing content type", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"count":1}`, wantStatus: http.StatusUnsupportedMediaType},
-		{name: "generation invalid count", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"count":0}`, contentType: true, wantStatus: http.StatusBadRequest},
-		{name: "generation unknown field", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"count":1,"kind":"extension"}`, contentType: true, wantStatus: http.StatusBadRequest},
+		{name: "generation missing content type", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"formal","count":1}`, wantStatus: http.StatusUnsupportedMediaType},
+		{name: "generation invalid count", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"formal","count":0}`, contentType: true, wantStatus: http.StatusBadRequest},
+		{name: "generation invalid kind", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"extension","count":1}`, contentType: true, wantStatus: http.StatusBadRequest},
+		{name: "generation unknown field", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"formal","count":1,"extra":true}`, contentType: true, wantStatus: http.StatusBadRequest},
 		{name: "generation method", session: adminSession, method: http.MethodGet, path: "/api/v1/admin/activation-codes", contentType: true, wantStatus: http.StatusMethodNotAllowed},
 		{name: "activation empty body", session: userSession, method: http.MethodPost, path: "/api/v1/formal-activation", contentType: true, wantStatus: http.StatusBadRequest},
 		{name: "activation missing content type", session: userSession, method: http.MethodPost, path: "/api/v1/formal-activation", body: `{"code":"AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA"}`, wantStatus: http.StatusUnsupportedMediaType},
@@ -300,13 +301,17 @@ func newCodeAPIHarness(t *testing.T) codeAPIHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "http-test-activation-code-pepper", protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sessions := &httpMemorySessions{values: make(map[string]string), counters: make(map[string]int64)}
 	auth, err := service.NewAuthService(database, sessions, timeSource, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return codeAPIHarness{
-		router: NewRouter(auth, batches, codes, nil, sessions, Config{
+		router: NewRouter(auth, batches, codes, capacity, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
 			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
 			SecureCookies: true,
@@ -331,7 +336,7 @@ func generateCodeThroughAPI(t *testing.T, router http.Handler, adminSession *htt
 
 func generateCodeRecordThroughAPI(t *testing.T, router http.Handler, adminSession *http.Cookie) service.PlainCode {
 	t.Helper()
-	response := codeAPIJSONRequest(t, router, adminSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":1}`)
+	response := codeAPIJSONRequest(t, router, adminSession, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"formal","count":1}`)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("generation status = %d; body = %s", response.Code, response.Body.String())
 	}

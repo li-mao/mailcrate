@@ -319,7 +319,7 @@ func newBatchAPIHarness(t *testing.T, role domain.Role) batchAPIHarness {
 		t.Fatal(err)
 	}
 	return batchAPIHarness{
-		router: NewRouter(auth, batches, nil, nil, sessions, Config{
+		router: NewRouter(auth, batches, nil, nil, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
 			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
 			SecureCookies: true,

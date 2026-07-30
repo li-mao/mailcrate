@@ -27,7 +27,7 @@ type Config struct {
 
 // NewRouter constructs the web routes with their security middleware.
 // Configuration validation happens before this boundary.
-func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *service.CodeService, admins *service.AdminService, limiter cache.Cache, configuration Config) http.Handler {
+func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *service.CodeService, capacityService *service.CapacityService, admins *service.AdminService, limiter cache.Cache, configuration Config) http.Handler {
 	if configuration.MaxBodyBytes <= 0 {
 		configuration.MaxBodyBytes = defaultMaxBodyBytes
 	}
@@ -35,6 +35,7 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 	handler := &authHandler{auth: auth, limiter: limiter, secureCookies: secureCookies}
 	batchHandler := &batchHandler{auth: auth, batches: batches}
 	codeHandler := &codeHandler{auth: auth, codes: codes}
+	capacity := &capacityHandler{auth: auth, capacity: capacityService}
 	adminUsers := &adminUserHandler{auth: auth, admins: admins}
 	health := healthHandler{
 		database: configuration.DatabaseReadiness,
@@ -55,6 +56,8 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 			adminUsers.collection(response, request)
 		case "/api/v1/formal-activation":
 			codeHandler.activate(response, request)
+		case "/api/v1/capacity-redemptions":
+			capacity.redeem(response, request)
 		default:
 			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/activation-codes/", ""); ok {
 				codeHandler.disable(response, request, id)

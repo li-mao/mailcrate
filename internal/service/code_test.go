@@ -33,15 +33,18 @@ func TestGenerateActivationCodesRequiresAdminAndCountBetweenOneAndOneHundred(t *
 	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 1, 2, 3, 0, time.UTC))
 
 	for _, count := range []int{0, -1, 101} {
-		if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", count); !errors.Is(err, ErrActivationCodeCountInvalid) || codes != nil {
+		if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, count); !errors.Is(err, ErrActivationCodeCountInvalid) || codes != nil {
 			t.Fatalf("GenerateActivationCodes count %d = %#v, %v; want nil, ErrActivationCodeCountInvalid", count, codes, err)
 		}
 	}
-	if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "user-1", 1); !errors.Is(err, ErrActivationForbidden) || codes != nil {
+	if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeKind("wrong"), 1); !errors.Is(err, ErrActivationCodeKindInvalid) || codes != nil {
+		t.Fatalf("invalid kind generation = %#v, %v; want nil, ErrActivationCodeKindInvalid", codes, err)
+	}
+	if codes, err := harness.codes.GenerateActivationCodes(context.Background(), "user-1", domain.ActivationCodeFormal, 1); !errors.Is(err, ErrActivationForbidden) || codes != nil {
 		t.Fatalf("normal-user generation = %#v, %v; want nil, ErrActivationForbidden", codes, err)
 	}
 
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 100)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +74,7 @@ func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +132,7 @@ func TestActivationCodeCanBeConsumedOnlyOnceConcurrently(t *testing.T) {
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +176,7 @@ func TestConcurrentCodesCreateOnlyOneFormalBatchForAUser(t *testing.T) {
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 2)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +278,7 @@ func TestActivationRequiresLiveTrialAndDoesNotConsumeCodeOnEligibilityFailure(t 
 					harness.clock.Set(trial.ExpiresAt)
 				}
 				if state == "formal" {
-					first, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+					first, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -284,7 +287,7 @@ func TestActivationRequiresLiveTrialAndDoesNotConsumeCodeOnEligibilityFailure(t 
 					}
 				}
 			}
-			codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+			codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -308,7 +311,7 @@ func TestUserCanActivateASecondFormalAfterFirstExpiresAndTrialIsRegenerated(t *t
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 2)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +365,7 @@ func TestActivationFailureRollsBackCodeAndTrialWithoutReturningPasswords(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +393,7 @@ func TestDisableActivationCodeRequiresAdminWithoutChangingCode(t *testing.T) {
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +412,7 @@ func TestDisableActivationCodeMakesCodeUnredeemableWithoutChangingTrial(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +434,7 @@ func TestDisableActivationCodeFailureDoesNotChangeAnotherCode(t *testing.T) {
 	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", 1)
+	codes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

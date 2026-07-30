@@ -77,12 +77,16 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct activation service"))
 	}
+	capacity, err := service.NewCapacityService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, protocol)
+	if err != nil {
+		return fail(fmt.Errorf("construct capacity service"))
+	}
 	admins, err := service.NewAdminService(database)
 	if err != nil {
 		return fail(fmt.Errorf("construct administration service"))
 	}
 
-	handler := httpapi.NewRouter(auth, batches, codes, admins, sessionCache, httpapi.Config{
+	handler := httpapi.NewRouter(auth, batches, codes, capacity, admins, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 		DatabaseReadiness: database, RedisReadiness: sessionCache,

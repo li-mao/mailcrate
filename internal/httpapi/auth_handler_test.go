@@ -679,7 +679,7 @@ func newAuthTestHarness(t *testing.T, environment string, role domain.Role) auth
 	if err != nil {
 		t.Fatal(err)
 	}
-	return authTestHarness{router: NewRouter(auth, nil, nil, nil, sessions, Config{
+	return authTestHarness{router: NewRouter(auth, nil, nil, nil, nil, sessions, Config{
 		AppEnv:        environment,
 		PublicOrigin:  testOrigin,
 		SessionSecret: "test-session-secret-with-enough-entropy",

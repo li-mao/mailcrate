@@ -47,6 +47,19 @@ type QuotaSummary struct {
 	BatchDailyLimit    int `json:"batch_daily_limit"`
 }
 
+type CapacitySummary struct {
+	MailboxUnits    int `json:"mailbox_units"`
+	MaxMailboxUnits int `json:"max_mailbox_units"`
+}
+
+type DailyQuotaView struct {
+	Date               ShanghaiDate `json:"date"`
+	AddedLayers        int          `json:"added_layers"`
+	MailMultiplier     int          `json:"mail_multiplier"`
+	MailboxHourlyLimit int          `json:"mailbox_hourly_limit"`
+	BatchDailyLimit    int          `json:"batch_daily_limit"`
+}
+
 // ThunderbirdConfig contains the application-wide protocol connection settings.
 type ThunderbirdConfig struct {
 	SMTPHostname   string `json:"smtp_hostname"`
@@ -65,6 +78,8 @@ type BatchView struct {
 	ExpiresAt   time.Time         `json:"expires_at"`
 	Mailboxes   []MailboxView     `json:"mailboxes"`
 	Quota       QuotaSummary      `json:"quota"`
+	Capacity    CapacitySummary   `json:"capacity"`
+	Daily       []DailyQuotaView  `json:"daily"`
 	Thunderbird ThunderbirdConfig `json:"thunderbird"`
 }
 
@@ -135,7 +150,11 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 			if err != nil {
 				return err
 			}
-			view, err = batchView(*batch, lockedUser, mailboxes, s.protocol)
+			mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
+			if err != nil {
+				return err
+			}
+			view, err = batchView(*batch, lockedUser, mailboxes, mailboxUnits, layers, s.protocol)
 			return err
 		}
 
@@ -143,7 +162,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		if err != nil {
 			return err
 		}
-		view, err = batchView(created, lockedUser, mailboxes, s.protocol)
+		view, err = batchView(created, lockedUser, mailboxes, 0, nil, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -179,7 +198,11 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 		if err != nil {
 			return err
 		}
-		view, err = batchView(*batch, user, mailboxes, s.protocol)
+		mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
+		if err != nil {
+			return err
+		}
+		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, s.protocol)
 		return err
 	})
 	if err != nil {
@@ -286,7 +309,7 @@ func randomUUID() (string, error) {
 	return id.String(), nil
 }
 
-func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, protocol ProtocolConfig) (BatchView, error) {
+func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, mailboxUnits int, layers map[string]int, protocol ProtocolConfig) (BatchView, error) {
 	if batch.UserID != user.ID {
 		return BatchView{}, fmt.Errorf("batch ownership metadata is inconsistent")
 	}
@@ -306,14 +329,52 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		mailboxViews[index] = view
 	}
 	sort.Slice(mailboxViews, func(i, j int) bool { return mailboxViews[i].Address < mailboxViews[j].Address })
-	return BatchView{
+	view := BatchView{
 		ID: batch.ID, Kind: batch.Kind, CreatedAt: batch.CreatedAt.UTC(), ExpiresAt: batch.ExpiresAt.UTC(),
 		Mailboxes: mailboxViews, Quota: quotaFor(batch.Kind),
 		Thunderbird: ThunderbirdConfig{
 			SMTPHostname: protocol.SMTPHostname, SMTPPort: 587, SMTPEncryption: "starttls",
 			IMAPHostname: protocol.IMAPHostname, IMAPPort: 993, IMAPEncryption: "tls",
 		},
-	}, nil
+	}
+	if batch.Kind == domain.BatchFormal {
+		view.Capacity = CapacitySummary{MailboxUnits: mailboxUnits, MaxMailboxUnits: maxMailboxUnits}
+		view.Daily = formalDailyQuotas(batch, len(mailboxes), layers)
+	}
+	return view, nil
+}
+
+func capacityState(ctx context.Context, tx store.Tx, batch domain.Batch) (int, map[string]int, error) {
+	if batch.Kind != domain.BatchFormal {
+		return 0, nil, nil
+	}
+	mailboxUnits, err := tx.CountMailboxUnits(ctx, batch.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	layers, err := tx.SendingLayers(ctx, batch.ID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return mailboxUnits, layers, nil
+}
+
+func formalDailyQuotas(batch domain.Batch, mailboxCount int, layers map[string]int) []DailyQuotaView {
+	firstDate := shanghaiDate(batch.CreatedAt)
+	firstMidnight, _ := parseShanghaiDate(string(firstDate))
+	mailboxShares := mailboxCount / formalMailboxCount
+	daily := make([]DailyQuotaView, 7)
+	for index := range daily {
+		date := shanghaiDate(firstMidnight.AddDate(0, 0, index))
+		addedLayers := layers[string(date)]
+		multiplier := 1 + addedLayers
+		daily[index] = DailyQuotaView{
+			Date: date, AddedLayers: addedLayers, MailMultiplier: multiplier,
+			MailboxHourlyLimit: 15 * multiplier,
+			BatchDailyLimit:    100 * mailboxShares * multiplier,
+		}
+	}
+	return daily
 }
 
 func quotaFor(kind domain.BatchKind) QuotaSummary {

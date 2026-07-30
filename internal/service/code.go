@@ -17,6 +17,7 @@ import (
 
 var (
 	ErrActivationCodeCountInvalid   = errors.New("activation code count must be between 1 and 100")
+	ErrActivationCodeKindInvalid    = errors.New("activation code kind must be formal or unit")
 	ErrActivationCodeNotDisableable = errors.New("activation code cannot be disabled")
 	ErrActivationForbidden          = errors.New("activation operation is forbidden")
 	ErrActivationRejected           = errors.New("formal activation was rejected")
@@ -75,11 +76,15 @@ func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper 
 	}, nil
 }
 
-// GenerateActivationCodes creates between one and one hundred formal codes.
+// GenerateActivationCodes creates between one and one hundred codes of the
+// explicitly selected kind.
 // The returned plaintext values cannot be recovered from persistence.
-func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID string, count int) ([]PlainCode, error) {
+func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID string, kind domain.ActivationCodeKind, count int) ([]PlainCode, error) {
 	if count < 1 || count > 100 {
 		return nil, ErrActivationCodeCountInvalid
+	}
+	if kind != domain.ActivationCodeFormal && kind != domain.ActivationCodeUnit {
+		return nil, ErrActivationCodeKindInvalid
 	}
 	admin, err := s.codes.GetUserByID(ctx, adminID)
 	if err != nil {
@@ -102,7 +107,7 @@ func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID strin
 			return nil, err
 		}
 		persistedCodes = append(persistedCodes, domain.ActivationCode{
-			ID: id, CodeHash: s.digest(plain), Kind: domain.ActivationCodeFormal,
+			ID: id, CodeHash: s.digest(plain), Kind: kind,
 			CreatedAt: now,
 		})
 		plainCodes = append(plainCodes, PlainCode{ID: id, Code: plain, CreatedAt: now})
@@ -187,7 +192,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if err != nil {
 			return err
 		}
-		view, err := batchView(batch, user, mailboxes, s.protocol)
+		view, err := batchView(batch, user, mailboxes, 0, nil, s.protocol)
 		if err != nil {
 			return err
 		}

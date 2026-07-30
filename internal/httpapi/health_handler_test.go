@@ -14,7 +14,7 @@ import (
 func TestHealthLiveDoesNotProbeDependencies(t *testing.T) {
 	database := &readinessProbe{err: errors.New("libsql://user:token@private.example")}
 	redis := &readinessProbe{err: errors.New("rediss://user:password@private.example")}
-	router := NewRouter(nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "production", PublicOrigin: testOrigin,
 		SessionSecret: "health-test-session-secret", MaxBodyBytes: 32,
 		DatabaseReadiness: database, RedisReadiness: redis,
@@ -34,7 +34,7 @@ func TestHealthLiveDoesNotProbeDependencies(t *testing.T) {
 }
 
 func TestRemovedNodeRoutesReturnNotFound(t *testing.T) {
-	router := NewRouter(nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret: "removed-node-route-test-secret",
 	})
@@ -64,7 +64,7 @@ func TestRemovedNodeRoutesReturnNotFound(t *testing.T) {
 }
 
 func TestUnknownWriteRoutesStillRequireOrigin(t *testing.T) {
-	router := NewRouter(nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret: "unknown-route-csrf-test-secret",
 	})
@@ -106,7 +106,7 @@ func TestHealthReadyReportsEachDependencyWithoutErrorDetails(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			database := &readinessProbe{err: test.databaseError}
 			redis := &readinessProbe{err: test.redisError}
-			router := NewRouter(nil, nil, nil, nil, nil, Config{
+			router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 				AppEnv: "production", PublicOrigin: testOrigin,
 				SessionSecret:     "health-test-session-secret",
 				DatabaseReadiness: database, RedisReadiness: redis,
@@ -132,7 +132,7 @@ func TestHealthReadyReportsEachDependencyWithoutErrorDetails(t *testing.T) {
 
 func TestHealthReadyBindsProbeToTimeoutAndRequestCancellation(t *testing.T) {
 	probe := &readinessProbe{waitForContext: true, finished: make(chan struct{})}
-	router := NewRouter(nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret:     "health-test-session-secret",
 		DatabaseReadiness: probe, RedisReadiness: &readinessProbe{},
@@ -153,7 +153,7 @@ func TestHealthReadyBindsProbeToTimeoutAndRequestCancellation(t *testing.T) {
 	canceledContext, cancel := context.WithCancel(context.Background())
 	cancel()
 	probe = &readinessProbe{waitForContext: true, finished: make(chan struct{})}
-	router = NewRouter(nil, nil, nil, nil, nil, Config{
+	router = NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret:     "health-test-session-secret",
 		DatabaseReadiness: probe, RedisReadiness: &readinessProbe{},
@@ -170,7 +170,7 @@ func TestHealthReadyBindsProbeToTimeoutAndRequestCancellation(t *testing.T) {
 func TestHealthReadyReportsSlowAndHealthyDependenciesIndependently(t *testing.T) {
 	database := &readinessProbe{waitForContext: true}
 	redis := &contextAwareReadinessProbe{}
-	router := NewRouter(nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret:     "health-test-session-secret",
 		DatabaseReadiness: database, RedisReadiness: redis,
@@ -200,7 +200,7 @@ func TestHealthReadyReturnsWhenCheckerIgnoresCancellation(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			blocked := &nonReturningReadinessProbe{started: make(chan struct{})}
-			router := NewRouter(nil, nil, nil, nil, nil, Config{
+			router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 				AppEnv: "development", PublicOrigin: testOrigin,
 				SessionSecret:     "health-test-session-secret",
 				DatabaseReadiness: blocked, RedisReadiness: &readinessProbe{},
@@ -234,7 +234,7 @@ func TestHealthReadyReturnsWhenCheckerIgnoresCancellation(t *testing.T) {
 }
 
 func TestHealthRoutesRejectMethodsAndStillEnforceBodyLimit(t *testing.T) {
-	router := NewRouter(nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret: "health-test-session-secret", MaxBodyBytes: 4,
 		DatabaseReadiness: &readinessProbe{}, RedisReadiness: &readinessProbe{},
