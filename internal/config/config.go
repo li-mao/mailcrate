@@ -17,7 +17,6 @@ type Config struct {
 	WebDistDir           string
 	PublicOrigin         string
 	MailDomain           string
-	NodeID               string
 	SMTPHostname         string
 	IMAPHostname         string
 	TursoURL             string
@@ -49,7 +48,6 @@ func Load() (Config, error) {
 		WebDistDir:           envOr("WEB_DIST_DIR", "web/dist"),
 		PublicOrigin:         os.Getenv("PUBLIC_ORIGIN"),
 		MailDomain:           os.Getenv("MAIL_DOMAIN"),
-		NodeID:               os.Getenv("NODE_ID"),
 		SMTPHostname:         os.Getenv("SMTP_HOSTNAME"),
 		IMAPHostname:         os.Getenv("IMAP_HOSTNAME"),
 		TursoURL:             os.Getenv("TURSO_URL"),
@@ -92,6 +90,12 @@ func validateProduction(config Config) error {
 	if err := validateMailDomain(config.MailDomain); err != nil {
 		return err
 	}
+	if err := validateProtocolHostname("SMTP_HOSTNAME", config.SMTPHostname); err != nil {
+		return err
+	}
+	if err := validateProtocolHostname("IMAP_HOSTNAME", config.IMAPHostname); err != nil {
+		return err
+	}
 	if err := validateTursoURL(config.TursoURL); err != nil {
 		return err
 	}
@@ -103,9 +107,6 @@ func validateProduction(config Config) error {
 		name  string
 		value string
 	}{
-		{"NODE_ID", config.NodeID},
-		{"SMTP_HOSTNAME", config.SMTPHostname},
-		{"IMAP_HOSTNAME", config.IMAPHostname},
 		{"TURSO_AUTH_TOKEN", config.TursoAuthToken},
 	} {
 		if strings.TrimSpace(value.value) == "" {
@@ -137,6 +138,15 @@ func ValidateServer(config Config) error {
 		return fmt.Errorf("ACTIVATION_CODE_PEPPER is required to start the server")
 	}
 	if err := validateDevelopmentOrigin(config.PublicOrigin); err != nil {
+		return err
+	}
+	if err := validateMailDomain(config.MailDomain); err != nil {
+		return err
+	}
+	if err := validateProtocolHostname("SMTP_HOSTNAME", config.SMTPHostname); err != nil {
+		return err
+	}
+	if err := validateProtocolHostname("IMAP_HOSTNAME", config.IMAPHostname); err != nil {
 		return err
 	}
 	if err := validateDevelopmentTursoURL(config.TursoURL); err != nil {
@@ -241,6 +251,23 @@ func validateMailDomain(domain string) error {
 		for _, character := range label {
 			if !((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '-') {
 				return fmt.Errorf("MAIL_DOMAIN must be a valid mail domain in production")
+			}
+		}
+	}
+	return nil
+}
+
+func validateProtocolHostname(name, hostname string) error {
+	if hostname == "" || strings.TrimSpace(hostname) != hostname || len(hostname) > 253 {
+		return fmt.Errorf("%s must be a valid protocol hostname", name)
+	}
+	for _, label := range strings.Split(hostname, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return fmt.Errorf("%s must be a valid protocol hostname", name)
+		}
+		for _, character := range label {
+			if !((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '-') {
+				return fmt.Errorf("%s must be a valid protocol hostname", name)
 			}
 		}
 	}

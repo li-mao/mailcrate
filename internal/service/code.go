@@ -50,9 +50,10 @@ type CodeService struct {
 	clock      clock.Clock
 	mailDomain string
 	pepper     []byte
+	protocol   ProtocolConfig
 }
 
-func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper string) (*CodeService, error) {
+func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig) (*CodeService, error) {
 	if codes == nil || timeSource == nil {
 		return nil, fmt.Errorf("activation code service dependencies are required")
 	}
@@ -66,9 +67,12 @@ func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper 
 	if !validProtocolHostname(mailDomain) {
 		return nil, fmt.Errorf("mail domain is invalid")
 	}
+	if !validProtocolConfig(protocol) {
+		return nil, fmt.Errorf("protocol hostnames are invalid")
+	}
 	return &CodeService{
 		codes: codes, clock: timeSource, mailDomain: mailDomain,
-		pepper: append([]byte(nil), pepper...),
+		pepper: append([]byte(nil), pepper...), protocol: protocol,
 	}, nil
 }
 
@@ -169,12 +173,8 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if trial == nil || trial.Kind != domain.BatchTrial {
 			return ErrActivationRejected
 		}
-		if user.HomeNodeID == "" || trial.UserID != user.ID || trial.NodeID != user.HomeNodeID {
+		if trial.UserID != user.ID {
 			return fmt.Errorf("trial ownership metadata is inconsistent")
-		}
-		node, err := tx.GetNode(ctx, user.HomeNodeID)
-		if err != nil {
-			return err
 		}
 		if _, err := tx.ConsumeActivationCode(ctx, codeHash, userID, now); errors.Is(err, store.ErrNotFound) {
 			return ErrActivationRejected
@@ -188,7 +188,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if err != nil {
 			return err
 		}
-		view, err := batchView(batch, user, node, mailboxes)
+		view, err := batchView(batch, user, mailboxes, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -211,7 +211,7 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 		return domain.Batch{}, nil, nil, err
 	}
 	batch := domain.Batch{
-		ID: batchID, UserID: user.ID, NodeID: user.HomeNodeID, Kind: domain.BatchFormal,
+		ID: batchID, UserID: user.ID, Kind: domain.BatchFormal,
 		CreatedAt: now, ExpiresAt: now.Add(formalLifetime),
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
@@ -237,7 +237,7 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 			return domain.Batch{}, nil, nil, err
 		}
 		mailbox := domain.Mailbox{
-			ID: mailboxID, BatchID: batch.ID, NodeID: batch.NodeID, LocalPart: localPart,
+			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
 			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, CreatedAt: now,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {

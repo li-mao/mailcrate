@@ -20,9 +20,11 @@ import (
 
 const testActivationPepper = "test-only-activation-code-pepper"
 
+var testProtocolConfig = ProtocolConfig{SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test"}
+
 func TestNewCodeServiceRejectsMissingPepper(t *testing.T) {
 	harness := newBatchServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
-	if service, err := NewCodeService(harness.database, harness.clock, "mail.test", " \t "); err == nil || service != nil {
+	if service, err := NewCodeService(harness.database, harness.clock, "mail.test", " \t ", testProtocolConfig); err == nil || service != nil {
 		t.Fatalf("NewCodeService with blank pepper = %#v, %v", service, err)
 	}
 }
@@ -81,8 +83,8 @@ func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) 
 	if view.Kind != domain.BatchFormal || len(view.Mailboxes) != 5 || len(credentials) != 5 {
 		t.Fatalf("formal activation = %#v, credentials = %#v", view, credentials)
 	}
-	if !view.CreatedAt.Equal(harness.now) || !view.ExpiresAt.Equal(harness.now.Add(7*24*time.Hour)) || view.ExtensionCount != 0 {
-		t.Fatalf("formal lifetime = created %v, expires %v, extensions %d", view.CreatedAt, view.ExpiresAt, view.ExtensionCount)
+	if !view.CreatedAt.Equal(harness.now) || !view.ExpiresAt.Equal(harness.now.Add(7*24*time.Hour)) {
+		t.Fatalf("formal lifetime = created %v, expires %v", view.CreatedAt, view.ExpiresAt)
 	}
 	if view.Thunderbird.SMTPHostname != "smtp.mail.test" || view.Thunderbird.IMAPHostname != "imap.mail.test" {
 		t.Fatalf("formal batch moved off the user's node: %#v", view.Thunderbird)
@@ -337,7 +339,7 @@ func TestActivationFailureRollsBackCodeAndTrialWithoutReturningPasswords(t *test
 		t.Fatal(err)
 	}
 	failingStore := &mailboxFailingStore{Store: harness.database, failAt: 3}
-	failingService, err := NewCodeService(failingStore, harness.clock, "mail.test", testActivationPepper)
+	failingService, err := NewCodeService(failingStore, harness.clock, "mail.test", testActivationPepper, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,21 +435,13 @@ func newCodeServiceHarness(t *testing.T, now time.Time) codeServiceHarness {
 		}
 	})
 	timeSource := &batchTestClock{value: now}
-	nodes, err := NewNodeService(database, timeSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	createNode(t, nodes, RegisterNodeInput{
-		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
-		UserCapacity: 20, AcceptingAssignments: true,
-	})
 	createBatchUser(t, database, "user-1", domain.RoleUser)
 	createBatchUser(t, database, "admin-1", domain.RoleAdmin)
-	batches, err := NewBatchService(database, nodes, timeSource, "mail.test")
+	batches, err := NewBatchService(database, timeSource, "mail.test", testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := NewCodeService(database, timeSource, "mail.test", testActivationPepper)
+	codes, err := NewCodeService(database, timeSource, "mail.test", testActivationPepper, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

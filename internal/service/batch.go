@@ -46,7 +46,7 @@ type QuotaSummary struct {
 	BatchDailyLimit    int `json:"batch_daily_limit"`
 }
 
-// ThunderbirdConfig contains only the node-specific connection settings.
+// ThunderbirdConfig contains the application-wide protocol connection settings.
 type ThunderbirdConfig struct {
 	SMTPHostname   string `json:"smtp_hostname"`
 	SMTPPort       int    `json:"smtp_port"`
@@ -58,14 +58,13 @@ type ThunderbirdConfig struct {
 
 // BatchView is the complete mailbox-management representation of a live batch.
 type BatchView struct {
-	ID             string            `json:"id"`
-	Kind           domain.BatchKind  `json:"kind"`
-	CreatedAt      time.Time         `json:"created_at"`
-	ExpiresAt      time.Time         `json:"expires_at"`
-	ExtensionCount int               `json:"extension_count"`
-	Mailboxes      []MailboxView     `json:"mailboxes"`
-	Quota          QuotaSummary      `json:"quota"`
-	Thunderbird    ThunderbirdConfig `json:"thunderbird"`
+	ID          string            `json:"id"`
+	Kind        domain.BatchKind  `json:"kind"`
+	CreatedAt   time.Time         `json:"created_at"`
+	ExpiresAt   time.Time         `json:"expires_at"`
+	Mailboxes   []MailboxView     `json:"mailboxes"`
+	Quota       QuotaSummary      `json:"quota"`
+	Thunderbird ThunderbirdConfig `json:"thunderbird"`
 }
 
 // OneTimeCredential is returned only from a successful creation or reset.
@@ -78,13 +77,13 @@ type OneTimeCredential struct {
 // BatchService owns trial lifecycle and mailbox credential rotation.
 type BatchService struct {
 	batches    BatchStore
-	nodes      *NodeService
 	clock      clock.Clock
 	mailDomain string
+	protocol   ProtocolConfig
 }
 
-func NewBatchService(batches BatchStore, nodes *NodeService, timeSource clock.Clock, mailDomain string) (*BatchService, error) {
-	if batches == nil || nodes == nil || timeSource == nil {
+func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain string, protocol ProtocolConfig) (*BatchService, error) {
+	if batches == nil || timeSource == nil {
 		return nil, fmt.Errorf("batch service dependencies are required")
 	}
 	mailDomain = strings.ToLower(strings.TrimSpace(mailDomain))
@@ -94,7 +93,10 @@ func NewBatchService(batches BatchStore, nodes *NodeService, timeSource clock.Cl
 	if !validProtocolHostname(mailDomain) {
 		return nil, fmt.Errorf("mail domain is invalid")
 	}
-	return &BatchService{batches: batches, nodes: nodes, clock: timeSource, mailDomain: mailDomain}, nil
+	if !validProtocolConfig(protocol) {
+		return nil, fmt.Errorf("protocol hostnames are invalid")
+	}
+	return &BatchService{batches: batches, clock: timeSource, mailDomain: mailDomain, protocol: protocol}, nil
 }
 
 // EnsureTrial returns the current live batch, creating a trial only when none
@@ -108,10 +110,6 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 	if user.Role != domain.RoleUser {
 		return BatchView{}, nil, ErrBatchForbidden
 	}
-	if _, err := s.nodes.AssignHomeNode(ctx, userID); err != nil {
-		return BatchView{}, nil, fmt.Errorf("assign batch home node: %w", err)
-	}
-
 	now := s.clock.Now().UTC()
 	var view BatchView
 	var credentials []OneTimeCredential
@@ -122,13 +120,6 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		}
 		if lockedUser.Role != domain.RoleUser {
 			return ErrBatchForbidden
-		}
-		if lockedUser.HomeNodeID == "" {
-			return fmt.Errorf("batch user has no home node")
-		}
-		node, err := tx.GetNode(ctx, lockedUser.HomeNodeID)
-		if err != nil {
-			return err
 		}
 		batch, err := tx.GetUncleanedBatch(ctx, userID)
 		if err != nil {
@@ -145,7 +136,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 			if err != nil {
 				return err
 			}
-			view, err = batchView(*batch, lockedUser, node, mailboxes)
+			view, err = batchView(*batch, lockedUser, mailboxes, s.protocol)
 			return err
 		}
 
@@ -153,7 +144,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		if err != nil {
 			return err
 		}
-		view, err = batchView(created, lockedUser, node, mailboxes)
+		view, err = batchView(created, lockedUser, mailboxes, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -185,15 +176,11 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 		if batch == nil {
 			return ErrBatchNotFound
 		}
-		node, err := tx.GetNode(ctx, batch.NodeID)
-		if err != nil {
-			return err
-		}
 		mailboxes, err := tx.ListMailboxes(ctx, batch.ID)
 		if err != nil {
 			return err
 		}
-		view, err = batchView(*batch, user, node, mailboxes)
+		view, err = batchView(*batch, user, mailboxes, s.protocol)
 		return err
 	})
 	if err != nil {
@@ -254,7 +241,7 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 		return domain.Batch{}, nil, nil, err
 	}
 	batch := domain.Batch{
-		ID: batchID, UserID: user.ID, NodeID: user.HomeNodeID, Kind: domain.BatchTrial,
+		ID: batchID, UserID: user.ID, Kind: domain.BatchTrial,
 		CreatedAt: now, ExpiresAt: now.Add(trialLifetime),
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
@@ -280,7 +267,7 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 			return domain.Batch{}, nil, nil, err
 		}
 		mailbox := domain.Mailbox{
-			ID: mailboxID, BatchID: batch.ID, NodeID: batch.NodeID, LocalPart: localPart,
+			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
 			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, CreatedAt: now,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
@@ -300,13 +287,13 @@ func randomUUID() (string, error) {
 	return id.String(), nil
 }
 
-func batchView(batch domain.Batch, user domain.User, node domain.Node, mailboxes []domain.Mailbox) (BatchView, error) {
-	if batch.UserID != user.ID || batch.NodeID != user.HomeNodeID || batch.NodeID != node.ID {
+func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, protocol ProtocolConfig) (BatchView, error) {
+	if batch.UserID != user.ID {
 		return BatchView{}, fmt.Errorf("batch ownership metadata is inconsistent")
 	}
 	mailboxViews := make([]MailboxView, len(mailboxes))
 	for index, mailbox := range mailboxes {
-		if mailbox.BatchID != batch.ID || mailbox.NodeID != batch.NodeID {
+		if mailbox.BatchID != batch.ID {
 			return BatchView{}, fmt.Errorf("mailbox ownership metadata is inconsistent")
 		}
 		mailboxViews[index] = MailboxView{ID: mailbox.ID, Address: mailbox.Address}
@@ -314,10 +301,10 @@ func batchView(batch domain.Batch, user domain.User, node domain.Node, mailboxes
 	sort.Slice(mailboxViews, func(i, j int) bool { return mailboxViews[i].Address < mailboxViews[j].Address })
 	return BatchView{
 		ID: batch.ID, Kind: batch.Kind, CreatedAt: batch.CreatedAt.UTC(), ExpiresAt: batch.ExpiresAt.UTC(),
-		ExtensionCount: batch.ExtensionCount, Mailboxes: mailboxViews, Quota: quotaFor(batch.Kind),
+		Mailboxes: mailboxViews, Quota: quotaFor(batch.Kind),
 		Thunderbird: ThunderbirdConfig{
-			SMTPHostname: node.SMTPHostname, SMTPPort: 587, SMTPEncryption: "starttls",
-			IMAPHostname: node.IMAPHostname, IMAPPort: 993, IMAPEncryption: "tls",
+			SMTPHostname: protocol.SMTPHostname, SMTPPort: 587, SMTPEncryption: "starttls",
+			IMAPHostname: protocol.IMAPHostname, IMAPPort: 993, IMAPEncryption: "tls",
 		},
 	}, nil
 }

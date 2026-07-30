@@ -17,6 +17,31 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestTrialUsesGlobalProtocolConfigurationWithoutNode(t *testing.T) {
+	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "stateless-trial.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	createBatchUser(t, database, "user-1", domain.RoleUser)
+	timeSource := &batchTestClock{value: time.Date(2026, time.July, 30, 6, 0, 0, 0, time.UTC)}
+	service, err := NewBatchService(database, timeSource, "mail.test", ProtocolConfig{
+		SMTPHostname: "smtp.global.test",
+		IMAPHostname: "imap.global.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view, credentials, err := service.EnsureTrial(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(credentials) != 2 || view.Thunderbird.SMTPHostname != "smtp.global.test" || view.Thunderbird.IMAPHostname != "imap.global.test" {
+		t.Fatalf("stateless trial = %#v, credentials = %d", view, len(credentials))
+	}
+}
+
 func TestEnsureTrialCreatesExactlyTwoMailboxes(t *testing.T) {
 	now := time.Date(2026, time.July, 26, 8, 30, 0, 0, time.FixedZone("test", 8*60*60))
 	harness := newBatchServiceHarness(t, now)
@@ -86,22 +111,15 @@ func TestEnsureTrialDoesNotRegenerateLiveBatchOrLeakPasswords(t *testing.T) {
 	}
 }
 
-func TestEnsureTrialRejectsAdministratorWithoutAssigningNode(t *testing.T) {
+func TestEnsureTrialRejectsAdministrator(t *testing.T) {
 	harness := newBatchServiceHarnessForRole(t, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC), domain.RoleAdmin)
 
 	if _, _, err := harness.service.EnsureTrial(context.Background(), "user-1"); !errors.Is(err, ErrBatchForbidden) {
 		t.Fatalf("administrator EnsureTrial error = %v, want ErrBatchForbidden", err)
 	}
-	user, err := harness.database.GetUserByID(context.Background(), "user-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.HomeNodeID != "" {
-		t.Fatalf("administrator was assigned home node %q", user.HomeNodeID)
-	}
 }
 
-func TestEnsureTrialReplacesExpiredBatchAndKeepsHomeNode(t *testing.T) {
+func TestEnsureTrialReplacesExpiredBatchAndKeepsGlobalProtocolConfiguration(t *testing.T) {
 	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	harness := newBatchServiceHarness(t, now)
 	first, firstCredentials, err := harness.service.EnsureTrial(context.Background(), "user-1")
@@ -120,7 +138,7 @@ func TestEnsureTrialReplacesExpiredBatchAndKeepsHomeNode(t *testing.T) {
 		t.Fatalf("expired replacement = first %q/%d credentials, second %q/%d credentials", first.ID, len(firstCredentials), second.ID, len(secondCredentials))
 	}
 	if second.Thunderbird != first.Thunderbird {
-		t.Fatalf("home-node configuration changed: first=%#v second=%#v", first.Thunderbird, second.Thunderbird)
+		t.Fatalf("global protocol configuration changed: first=%#v second=%#v", first.Thunderbird, second.Thunderbird)
 	}
 	for _, mailbox := range second.Mailboxes {
 		if mailbox.ID == oldMailboxID || mailbox.Address == oldAddress {
@@ -129,13 +147,6 @@ func TestEnsureTrialReplacesExpiredBatchAndKeepsHomeNode(t *testing.T) {
 	}
 	if _, err := harness.service.ResetMailboxPassword(context.Background(), "user-1", oldMailboxID); !errors.Is(err, ErrMailboxNotFound) {
 		t.Fatalf("expired mailbox reset error = %v, want ErrMailboxNotFound", err)
-	}
-	nodes, err := harness.nodes.List(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(nodes) != 1 || nodes[0].AssignedUsers != 1 {
-		t.Fatalf("replacement consumed another capacity slot: %#v", nodes)
 	}
 }
 
@@ -295,7 +306,6 @@ func (c *batchTestClock) Set(value time.Time) {
 
 type batchServiceHarness struct {
 	service  *BatchService
-	nodes    *NodeService
 	database *libsql.Store
 	clock    *batchTestClock
 }
@@ -317,20 +327,14 @@ func newBatchServiceHarnessForRole(t *testing.T, now time.Time, role domain.Role
 		}
 	})
 	timeSource := &batchTestClock{value: now}
-	nodes, err := NewNodeService(database, timeSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	createNode(t, nodes, RegisterNodeInput{
-		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
-		UserCapacity: 10, AcceptingAssignments: true,
-	})
 	createBatchUser(t, database, "user-1", role)
-	batchService, err := NewBatchService(database, nodes, timeSource, "mail.test")
+	batchService, err := NewBatchService(database, timeSource, "mail.test", ProtocolConfig{
+		SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return batchServiceHarness{service: batchService, nodes: nodes, database: database, clock: timeSource}
+	return batchServiceHarness{service: batchService, database: database, clock: timeSource}
 }
 
 func createBatchUser(t *testing.T, database *libsql.Store, id string, role domain.Role) {

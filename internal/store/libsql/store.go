@@ -81,7 +81,7 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 // index. Callers normalize usernames before this boundary as well.
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		SELECT id, username, password_hash, role, created_at
 		FROM users WHERE username = ?
 	`, username))
 }
@@ -89,7 +89,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (domain.
 // GetUserByID finds the account associated with an authenticated session.
 func (s *Store) GetUserByID(ctx context.Context, id string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		SELECT id, username, password_hash, role, created_at
 		FROM users WHERE id = ?
 	`, id))
 }
@@ -103,10 +103,10 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
-		VALUES (?, ?, ?, ?, NULLIF(?, ''), ?)
+		INSERT INTO users (id, username, password_hash, role, created_at)
+		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(username) DO NOTHING
-	`, user.ID, user.Username, user.PasswordHash, user.Role, user.HomeNodeID, unixNano(user.CreatedAt))
+	`, user.ID, user.Username, user.PasswordHash, user.Role, unixNano(user.CreatedAt))
 	if err != nil {
 		return domain.User{}, false, fmt.Errorf("create bootstrap user: %w", err)
 	}
@@ -115,7 +115,7 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 		return domain.User{}, false, fmt.Errorf("read bootstrap insert result: %w", err)
 	}
 	persisted, err := scanUser(tx.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		SELECT id, username, password_hash, role, created_at
 		FROM users WHERE username = ?
 	`, user.Username))
 	if err != nil {
@@ -130,8 +130,8 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 // ListAdminUsers returns only account and current batch runtime metadata.
 func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT u.id, u.username, u.role, COALESCE(u.home_node_id, ''), u.created_at,
-		       b.kind, b.created_at, b.expires_at, b.extension_count
+		SELECT u.id, u.username, u.role, u.created_at,
+		       b.kind, b.created_at, b.expires_at
 		FROM users u
 		LEFT JOIN batches b ON b.id = (
 			SELECT candidate.id FROM batches candidate
@@ -149,10 +149,10 @@ func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, 
 		var metadata store.AdminUserMetadata
 		var userCreatedAt int64
 		var kind sql.NullString
-		var batchCreatedAt, expiresAt, extensionCount sql.NullInt64
+		var batchCreatedAt, expiresAt sql.NullInt64
 		if err := rows.Scan(
-			&metadata.ID, &metadata.Username, &metadata.Role, &metadata.HomeNodeID, &userCreatedAt,
-			&kind, &batchCreatedAt, &expiresAt, &extensionCount,
+			&metadata.ID, &metadata.Username, &metadata.Role, &userCreatedAt,
+			&kind, &batchCreatedAt, &expiresAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan admin user: %w", err)
 		}
@@ -160,7 +160,7 @@ func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, 
 		if kind.Valid {
 			metadata.Batch = &store.AdminBatchMetadata{
 				Kind: domain.BatchKind(kind.String), CreatedAt: fromUnixNano(batchCreatedAt.Int64),
-				ExpiresAt: fromUnixNano(expiresAt.Int64), ExtensionCount: int(extensionCount.Int64),
+				ExpiresAt: fromUnixNano(expiresAt.Int64),
 			}
 		}
 		result = append(result, metadata)
@@ -171,174 +171,12 @@ func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, 
 	return result, nil
 }
 
-// CreateNode inserts a globally unique node and its non-reversible credential
-// digest. Newly registered nodes remain unhealthy until authenticated health
-// reporting succeeds.
-func (s *Store) CreateNode(ctx context.Context, node domain.Node, secretHash []byte) error {
-	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO nodes (
-			id, smtp_hostname, imap_hostname, user_capacity,
-			accepting_assignments, healthy, secret_hash, created_at
-		) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-		ON CONFLICT(id) DO NOTHING
-	`, node.ID, node.SMTPHostname, node.IMAPHostname, node.UserCapacity,
-		node.AcceptingAssignments, secretHash, unixNano(node.CreatedAt))
-	if err != nil {
-		return fmt.Errorf("create node: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read node insert result: %w", err)
-	}
-	if changed == 0 {
-		return store.ErrAlreadyExists
-	}
-	return nil
-}
-
-// GetNode returns a node together with its current assigned-user count.
-func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
-	return scanNode(s.db.QueryRowContext(ctx, nodeSelect+`
-		WHERE n.id = ? GROUP BY n.id
-	`, id))
-}
-
-// GetNodeSecretHash returns the persisted digest. A legacy NULL digest is
-// returned as nil so the service can execute its fixed-length dummy compare.
-func (s *Store) GetNodeSecretHash(ctx context.Context, id string) ([]byte, error) {
-	var digest []byte
-	err := s.db.QueryRowContext(ctx, `SELECT secret_hash FROM nodes WHERE id = ?`, id).Scan(&digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, store.ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get node secret hash: %w", err)
-	}
-	return digest, nil
-}
-
-// ListNodes returns nodes in stable identifier order.
-func (s *Store) ListNodes(ctx context.Context) ([]domain.Node, error) {
-	rows, err := s.db.QueryContext(ctx, nodeSelect+` GROUP BY n.id ORDER BY n.id`)
-	if err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
-	}
-	defer rows.Close()
-	nodes := make([]domain.Node, 0)
-	for rows.Next() {
-		node, err := scanNode(rows)
-		if err != nil {
-			return nil, err
-		}
-		nodes = append(nodes, node)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list nodes: %w", err)
-	}
-	return nodes, nil
-}
-
-// UpdateNode changes administrator-managed node metadata without changing its
-// identifier, health, credential, or existing user assignments.
-func (s *Store) UpdateNode(ctx context.Context, id string, patch store.NodePatch) (domain.Node, error) {
-	smtpHostname := optionalString(patch.SMTPHostname)
-	imapHostname := optionalString(patch.IMAPHostname)
-	userCapacity := optionalInt(patch.UserCapacity)
-	acceptingAssignments := optionalBool(patch.AcceptingAssignments)
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE nodes SET
-			smtp_hostname = COALESCE(?, smtp_hostname),
-			imap_hostname = COALESCE(?, imap_hostname),
-			user_capacity = COALESCE(?, user_capacity),
-			accepting_assignments = COALESCE(?, accepting_assignments)
-		WHERE id = ?
-		  AND (? IS NULL OR ? >= (SELECT COUNT(*) FROM users WHERE home_node_id = nodes.id))
-	`, smtpHostname, imapHostname, userCapacity, acceptingAssignments, id,
-		userCapacity, userCapacity)
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("update node: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("read node update result: %w", err)
-	}
-	if changed == 0 {
-		node, getErr := s.GetNode(ctx, id)
-		if errors.Is(getErr, store.ErrNotFound) {
-			return domain.Node{}, store.ErrNotFound
-		}
-		if getErr != nil {
-			return domain.Node{}, getErr
-		}
-		if patch.UserCapacity != nil && *patch.UserCapacity < node.AssignedUsers {
-			return domain.Node{}, store.ErrConflict
-		}
-		return domain.Node{}, fmt.Errorf("update node changed no rows")
-	}
-	return s.GetNode(ctx, id)
-}
-
-// ResetNodeSecret atomically replaces a node credential digest. A nil digest
-// is accepted only to support migration tests that model pre-credential rows.
-func (s *Store) ResetNodeSecret(ctx context.Context, id string, secretHash []byte) (domain.Node, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET secret_hash = ? WHERE id = ?`, secretHash, id)
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("reset node secret: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("read node secret reset result: %w", err)
-	}
-	if changed == 0 {
-		return domain.Node{}, store.ErrNotFound
-	}
-	return s.GetNode(ctx, id)
-}
-
 func optionalString(value *string) any {
 	if value == nil {
 		return nil
 	}
 	return *value
 }
-
-func optionalInt(value *int) any {
-	if value == nil {
-		return nil
-	}
-	return *value
-}
-
-func optionalBool(value *bool) any {
-	if value == nil {
-		return nil
-	}
-	return *value
-}
-
-// SetNodeHealth authenticates with the stored digest and updates only health.
-func (s *Store) SetNodeHealth(ctx context.Context, id string, secretHash []byte, healthy bool) (domain.Node, error) {
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE nodes SET healthy = ? WHERE id = ? AND secret_hash = ?
-	`, healthy, id, secretHash)
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("set node health: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("read node health result: %w", err)
-	}
-	if changed == 0 {
-		return domain.Node{}, store.ErrNotFound
-	}
-	return s.GetNode(ctx, id)
-}
-
-const nodeSelect = `
-	SELECT n.id, n.smtp_hostname, n.imap_hostname, n.user_capacity,
-		n.accepting_assignments, n.healthy, COUNT(u.id), n.created_at
-	FROM nodes n LEFT JOIN users u ON u.home_node_id = n.id
-`
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
 	_, err := s.db.ExecContext(ctx, query, databaseArgs(args)...)
@@ -364,42 +202,9 @@ func (t transaction) GetUserForUpdate(ctx context.Context, id string) (domain.Us
 		return domain.User{}, store.ErrNotFound
 	}
 	return scanUser(t.tx.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, role, COALESCE(home_node_id, ''), created_at
+		SELECT id, username, password_hash, role, created_at
 		FROM users WHERE id = ?
 	`, id))
-}
-
-func (t transaction) GetNode(ctx context.Context, id string) (domain.Node, error) {
-	return scanNode(t.tx.QueryRowContext(ctx, nodeSelect+`
-		WHERE n.id = ? GROUP BY n.id
-	`, id))
-}
-
-func (t transaction) SelectNodeForAssignment(ctx context.Context) (domain.Node, error) {
-	return scanNode(t.tx.QueryRowContext(ctx, nodeSelect+`
-		WHERE n.accepting_assignments = 1 AND n.healthy = 1
-		GROUP BY n.id
-		HAVING COUNT(u.id) < n.user_capacity
-		ORDER BY COUNT(u.id), n.id
-		LIMIT 1
-	`))
-}
-
-func (t transaction) SetUserHomeNode(ctx context.Context, userID, nodeID string) error {
-	result, err := t.tx.ExecContext(ctx, `
-		UPDATE users SET home_node_id = ? WHERE id = ? AND home_node_id IS NULL
-	`, nodeID, userID)
-	if err != nil {
-		return fmt.Errorf("set user home node: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read home node update result: %w", err)
-	}
-	if changed == 0 {
-		return store.ErrNotFound
-	}
-	return nil
 }
 
 type rowScanner interface {
@@ -409,7 +214,7 @@ type rowScanner interface {
 func scanUser(row rowScanner) (domain.User, error) {
 	var user domain.User
 	var createdAt int64
-	err := row.Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Role, &user.HomeNodeID, &createdAt)
+	err := row.Scan(&user.ID, &user.Username, &user.PasswordHash, &user.Role, &createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.User{}, store.ErrNotFound
 	}
@@ -420,26 +225,9 @@ func scanUser(row rowScanner) (domain.User, error) {
 	return user, nil
 }
 
-func scanNode(row rowScanner) (domain.Node, error) {
-	var node domain.Node
-	var createdAt int64
-	err := row.Scan(
-		&node.ID, &node.SMTPHostname, &node.IMAPHostname, &node.UserCapacity,
-		&node.AcceptingAssignments, &node.Healthy, &node.AssignedUsers, &createdAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Node{}, store.ErrNotFound
-	}
-	if err != nil {
-		return domain.Node{}, fmt.Errorf("get node: %w", err)
-	}
-	node.CreatedAt = fromUnixNano(createdAt)
-	return node, nil
-}
-
 func (t transaction) GetUncleanedBatch(ctx context.Context, userID string) (*domain.Batch, error) {
 	return scanOptionalBatch(t.tx.QueryRowContext(ctx, `
-		SELECT id, user_id, node_id, kind, created_at, expires_at, extension_count
+		SELECT id, user_id, kind, created_at, expires_at
 		FROM batches
 		WHERE user_id = ? AND cleaned_at IS NULL
 		ORDER BY created_at DESC LIMIT 1
@@ -448,7 +236,7 @@ func (t transaction) GetUncleanedBatch(ctx context.Context, userID string) (*dom
 
 func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time.Time) (*domain.Batch, error) {
 	return scanOptionalBatch(t.tx.QueryRowContext(ctx, `
-		SELECT id, user_id, node_id, kind, created_at, expires_at, extension_count
+		SELECT id, user_id, kind, created_at, expires_at
 		FROM batches
 		WHERE user_id = ? AND cleaned_at IS NULL AND expires_at > ?
 		ORDER BY created_at DESC LIMIT 1
@@ -458,10 +246,7 @@ func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time
 func scanOptionalBatch(row rowScanner, operation string) (*domain.Batch, error) {
 	var batch domain.Batch
 	var createdAt, expiresAt int64
-	err := row.Scan(
-		&batch.ID, &batch.UserID, &batch.NodeID, &batch.Kind,
-		&createdAt, &expiresAt, &batch.ExtensionCount,
-	)
+	err := row.Scan(&batch.ID, &batch.UserID, &batch.Kind, &createdAt, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -475,9 +260,9 @@ func scanOptionalBatch(row rowScanner, operation string) (*domain.Batch, error) 
 
 func (t transaction) InsertBatch(ctx context.Context, batch domain.Batch) error {
 	_, err := t.tx.ExecContext(ctx, `
-		INSERT INTO batches (id, user_id, node_id, kind, created_at, expires_at, extension_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, batch.ID, batch.UserID, batch.NodeID, batch.Kind, unixNano(batch.CreatedAt), unixNano(batch.ExpiresAt), batch.ExtensionCount)
+		INSERT INTO batches (id, user_id, kind, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, batch.ID, batch.UserID, batch.Kind, unixNano(batch.CreatedAt), unixNano(batch.ExpiresAt))
 	if err != nil {
 		return fmt.Errorf("insert batch: %w", err)
 	}
@@ -504,10 +289,10 @@ func (t transaction) ExpireBatch(ctx context.Context, batchID string, expiredAt 
 func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) error {
 	_, err := t.tx.ExecContext(ctx, `
 		INSERT INTO mailboxes (
-			id, batch_id, node_id, local_part, address, password_hash,
+			id, batch_id, local_part, address, password_hash,
 			password_plaintext, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, mailbox.ID, mailbox.BatchID, mailbox.NodeID, mailbox.LocalPart, mailbox.Address,
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, mailbox.ID, mailbox.BatchID, mailbox.LocalPart, mailbox.Address,
 		mailbox.PasswordHash, optionalString(mailbox.PasswordPlaintext), unixNano(mailbox.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("insert mailbox: %w", err)
@@ -517,7 +302,7 @@ func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) 
 
 func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domain.Mailbox, error) {
 	rows, err := t.tx.QueryContext(ctx, `
-		SELECT id, batch_id, node_id, local_part, address, password_hash, password_plaintext, created_at
+		SELECT id, batch_id, local_part, address, password_hash, password_plaintext, created_at
 		FROM mailboxes WHERE batch_id = ? ORDER BY address, id
 	`, batchID)
 	if err != nil {
@@ -540,7 +325,7 @@ func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domai
 
 func (t transaction) GetMailboxForUpdate(ctx context.Context, userID, mailboxID string, now time.Time) (domain.Mailbox, error) {
 	return scanMailbox(t.tx.QueryRowContext(ctx, `
-		SELECT m.id, m.batch_id, m.node_id, m.local_part, m.address, m.password_hash,
+		SELECT m.id, m.batch_id, m.local_part, m.address, m.password_hash,
 		       m.password_plaintext, m.created_at
 		FROM mailboxes m
 		JOIN batches b ON b.id = m.batch_id
@@ -569,8 +354,8 @@ func scanMailbox(row rowScanner) (domain.Mailbox, error) {
 	var mailbox domain.Mailbox
 	var createdAt int64
 	err := row.Scan(
-		&mailbox.ID, &mailbox.BatchID, &mailbox.NodeID, &mailbox.LocalPart,
-		&mailbox.Address, &mailbox.PasswordHash, &mailbox.PasswordPlaintext, &createdAt,
+		&mailbox.ID, &mailbox.BatchID, &mailbox.LocalPart, &mailbox.Address,
+		&mailbox.PasswordHash, &mailbox.PasswordPlaintext, &createdAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Mailbox{}, store.ErrNotFound

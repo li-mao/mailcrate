@@ -24,12 +24,11 @@ func TestLoadRejectsMissingActivationCodePepper(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsDuplicatePublicAndNodeIdentity(t *testing.T) {
+func TestLoadDoesNotRequireNodeIdentity(t *testing.T) {
 	setValidEnv(t)
 	t.Setenv("NODE_ID", "")
-	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "NODE_ID") {
-		t.Fatalf("expected NODE_ID error, got %v", err)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load required removed NODE_ID: %v", err)
 	}
 }
 
@@ -193,9 +192,6 @@ func TestLoadReadsProductionConfiguration(t *testing.T) {
 	if got.MailDomain != "mail.example.com" {
 		t.Errorf("MailDomain = %q, want mail.example.com", got.MailDomain)
 	}
-	if got.NodeID != "node-01" {
-		t.Errorf("NodeID = %q, want node-01", got.NodeID)
-	}
 	if got.SMTPHostname != "smtp.mail.example.com" {
 		t.Errorf("SMTPHostname = %q, want smtp.mail.example.com", got.SMTPHostname)
 	}
@@ -244,6 +240,7 @@ func TestValidateServerRejectsIncompleteDevelopmentConfiguration(t *testing.T) {
 func TestValidateServerAllowsDevelopmentRedisAndLocalDatabase(t *testing.T) {
 	configuration := Config{
 		AppEnv: "development", HTTPAddr: ":8080", PublicOrigin: "http://localhost:8080",
+		MailDomain: "mail.test", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
 		TursoURL: "file:control-plane.db", RedisURL: "redis://localhost:6379",
 		SessionSecret:        "development-session-secret",
 		ActivationCodePepper: "development-activation-code-pepper",
@@ -259,13 +256,43 @@ func TestValidateServerAllowsDevelopmentRedisAndLocalDatabase(t *testing.T) {
 	}
 }
 
+func TestValidateServerRequiresGlobalProtocolHostnamesInDevelopment(t *testing.T) {
+	configuration := Config{
+		AppEnv: "development", HTTPAddr: ":8080", PublicOrigin: "http://localhost:8080",
+		MailDomain: "mail.test", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		TursoURL: "file:control-plane.db", RedisURL: "redis://localhost:6379",
+		SessionSecret:        "development-session-secret",
+		ActivationCodePepper: "development-activation-code-pepper",
+		BootstrapAdmin:       BootstrapUser{Username: "admin", Password: "admin-password"},
+		BootstrapUsers: []BootstrapUser{
+			{Username: "user-1", Password: "user-1-password"},
+			{Username: "user-2", Password: "user-2-password"},
+			{Username: "user-3", Password: "user-3-password"},
+		},
+	}
+	for _, field := range []struct {
+		name  string
+		clear func(*Config)
+	}{
+		{name: "SMTP_HOSTNAME", clear: func(config *Config) { config.SMTPHostname = "" }},
+		{name: "IMAP_HOSTNAME", clear: func(config *Config) { config.IMAPHostname = "" }},
+	} {
+		t.Run(field.name, func(t *testing.T) {
+			invalid := configuration
+			field.clear(&invalid)
+			if err := ValidateServer(invalid); err == nil || !strings.Contains(err.Error(), field.name) {
+				t.Fatalf("ValidateServer error = %v, want %s", err, field.name)
+			}
+		})
+	}
+}
+
 func setValidEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("HTTP_ADDR", ":8080")
 	t.Setenv("PUBLIC_ORIGIN", "https://control.mail.example.com")
 	t.Setenv("MAIL_DOMAIN", "mail.example.com")
-	t.Setenv("NODE_ID", "node-01")
 	t.Setenv("SMTP_HOSTNAME", "smtp.mail.example.com")
 	t.Setenv("IMAP_HOSTNAME", "imap.mail.example.com")
 	t.Setenv("TURSO_URL", "libsql://example.turso.io")

@@ -20,32 +20,21 @@ var ErrAlreadyExists = errors.New("store: already exists")
 // ErrConflict is returned when a write would violate current persisted state.
 var ErrConflict = errors.New("store: conflict")
 
-// NodePatch contains only administrator-provided node fields. Nil fields are
-// left unchanged by the atomic persistence operation.
-type NodePatch struct {
-	SMTPHostname         *string
-	IMAPHostname         *string
-	UserCapacity         *int
-	AcceptingAssignments *bool
-}
-
 // AdminBatchMetadata is the non-secret lifecycle state exposed to operators.
 type AdminBatchMetadata struct {
-	Kind           domain.BatchKind
-	CreatedAt      time.Time
-	ExpiresAt      time.Time
-	ExtensionCount int
+	Kind      domain.BatchKind
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 // AdminUserMetadata intentionally excludes credentials, mailbox addresses,
 // activation codes, and message data.
 type AdminUserMetadata struct {
-	ID         string
-	Username   string
-	Role       domain.Role
-	HomeNodeID string
-	CreatedAt  time.Time
-	Batch      *AdminBatchMetadata
+	ID        string
+	Username  string
+	Role      domain.Role
+	CreatedAt time.Time
+	Batch     *AdminBatchMetadata
 }
 
 // Store executes a function in one database transaction.
@@ -55,22 +44,12 @@ type Store interface {
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
 	ListAdminUsers(context.Context) ([]AdminUserMetadata, error)
-	CreateNode(context.Context, domain.Node, []byte) error
-	GetNode(context.Context, string) (domain.Node, error)
-	GetNodeSecretHash(context.Context, string) ([]byte, error)
-	ListNodes(context.Context) ([]domain.Node, error)
-	UpdateNode(context.Context, string, NodePatch) (domain.Node, error)
-	ResetNodeSecret(context.Context, string, []byte) (domain.Node, error)
-	SetNodeHealth(context.Context, string, []byte, bool) (domain.Node, error)
 }
 
 // Tx is the transaction boundary needed by assignment, lifecycle, and
 // activation services.
 type Tx interface {
 	GetUserForUpdate(context.Context, string) (domain.User, error)
-	GetNode(context.Context, string) (domain.Node, error)
-	SelectNodeForAssignment(context.Context) (domain.Node, error)
-	SetUserHomeNode(context.Context, string, string) error
 	GetUncleanedBatch(context.Context, string) (*domain.Batch, error)
 	GetActiveBatch(context.Context, string, time.Time) (*domain.Batch, error)
 	InsertBatch(context.Context, domain.Batch) error

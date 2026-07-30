@@ -17,7 +17,7 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 		},
 		metadata: []store.AdminUserMetadata{{
 			ID: "user-1", Username: "user", Role: domain.RoleUser,
-			Batch: &store.AdminBatchMetadata{Kind: domain.BatchFormal, ExtensionCount: 1},
+			Batch: &store.AdminBatchMetadata{Kind: domain.BatchFormal},
 		}},
 	}
 	service, err := NewAdminService(repository)

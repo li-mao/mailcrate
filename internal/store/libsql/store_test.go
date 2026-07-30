@@ -19,8 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// These tests would fail if the partial active-batch index were removed or if
-// the batches extension_count check allowed a third extension.
+// This fails if the partial active-batch index is removed.
 func TestDatabaseEnforcesOneActiveBatchPerUser(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
@@ -32,34 +31,10 @@ func TestDatabaseEnforcesOneActiveBatchPerUser(t *testing.T) {
 	}
 }
 
-func TestDatabaseRejectsMoreThanTwoExtensions(t *testing.T) {
-	db := openTestStore(t)
-	if err := insertBatchWithExtensionCount(db, 3); err == nil {
-		t.Fatal("expected extension_count constraint")
-	}
-}
-
 func TestDatabaseRejectsBatchExpiryPastThirtySevenDays(t *testing.T) {
 	db := openTestStore(t)
 	if err := insertBatchWithLifetime(db, 37*24*time.Hour+time.Nanosecond); err == nil {
 		t.Fatal("expected 37-day lifetime constraint")
-	}
-}
-
-func TestDatabaseRejectsDuplicateNodeID(t *testing.T) {
-	db := openTestStore(t)
-	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
-	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, createdAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, "node-01", "other.smtp.mail.test", "other.imap.mail.test", 100, true, createdAt); err == nil {
-		t.Fatal("expected duplicate node ID violation")
 	}
 }
 
@@ -69,15 +44,15 @@ func TestDatabaseRejectsDuplicateMailboxAddress(t *testing.T) {
 	insertActiveBatch(t, db, user.ID, domain.BatchTrial)
 	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	if err := db.exec(context.Background(), `
-		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, "mailbox-1", "batch-1", "node-01", "uuid-1", "uuid@mail.test", "hash", createdAt); err != nil {
+		INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, "mailbox-1", "batch-1", "uuid-1", "uuid@mail.test", "hash", createdAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.exec(context.Background(), `
-		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, "mailbox-2", "batch-1", "node-01", "uuid-2", "UUID@mail.test", "hash", createdAt); err == nil {
+		INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, "mailbox-2", "batch-1", "uuid-2", "UUID@mail.test", "hash", createdAt); err == nil {
 		t.Fatal("expected duplicate mailbox address violation")
 	}
 }
@@ -104,10 +79,10 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 		t.Fatalf("admin batch = %#v, want nil", users[0].Batch)
 	}
 	batch := users[1].Batch
-	if batch == nil || batch.Kind != domain.BatchFormal || batch.ExtensionCount != 0 {
+	if batch == nil || batch.Kind != domain.BatchFormal {
 		t.Fatalf("user batch = %#v", batch)
 	}
-	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser || users[1].HomeNodeID != "node-01" {
+	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser {
 		t.Fatalf("user runtime metadata = %#v", users[1])
 	}
 }
@@ -119,7 +94,7 @@ func TestWithTxRollsBackBatchInsertion(t *testing.T) {
 	rollback := errors.New("rollback")
 	err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		if err := tx.InsertBatch(context.Background(), domain.Batch{
-			ID: "batch-1", UserID: user.ID, NodeID: "node-01", Kind: domain.BatchTrial,
+			ID: "batch-1", UserID: user.ID, Kind: domain.BatchTrial,
 			CreatedAt: createdAt, ExpiresAt: createdAt.Add(24 * time.Hour),
 		}); err != nil {
 			return err
@@ -220,48 +195,8 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 6 {
-		t.Fatalf("total migration ledger rows = %d, want 6", versions)
-	}
-}
-
-func TestMigrateUpgradesInitialNodeForUserCapacityAndSecretReset(t *testing.T) {
-	path := "file:" + filepath.Join(t.TempDir(), "legacy-node.db")
-	database := openRawTestDatabase(t, path)
-	ctx := context.Background()
-	if _, err := database.ExecContext(ctx, `CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range strings.Split(initialMigration, ";") {
-		if strings.TrimSpace(statement) == "" {
-			continue
-		}
-		if _, err := database.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, statement := range []string{
-		`INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
-		 VALUES ('node-01', 'smtp.mail.test', 'imap.mail.test', 10, 1, 0)`,
-		`INSERT INTO schema_migrations (version, applied_at) VALUES ('001_initial', 0)`,
-	} {
-		if _, err := database.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := Migrate(ctx, database); err != nil {
-		t.Fatal(err)
-	}
-	var capacity int
-	var healthy bool
-	var secretIsNull bool
-	if err := database.QueryRowContext(ctx, `
-		SELECT user_capacity, healthy, secret_hash IS NULL FROM nodes WHERE id = 'node-01'
-	`).Scan(&capacity, &healthy, &secretIsNull); err != nil {
-		t.Fatal(err)
-	}
-	if capacity != 10 || healthy || !secretIsNull {
-		t.Fatalf("upgraded legacy node = capacity %d, healthy %t, secret null %t", capacity, healthy, secretIsNull)
+	if versions != 7 {
+		t.Fatalf("total migration ledger rows = %d, want 7", versions)
 	}
 }
 
@@ -375,9 +310,9 @@ func TestStoreEnforcesForeignKeysAfterConnectionReplacement(t *testing.T) {
 	insertActiveBatch(t, db, user.ID, domain.BatchTrial)
 	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	if err := db.exec(context.Background(), `
-		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, "mailbox-1", "batch-1", "node-01", "uuid-1", "uuid-1@mail.test", "hash", createdAt); err != nil {
+		INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, "mailbox-1", "batch-1", "uuid-1", "uuid-1@mail.test", "hash", createdAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.exec(context.Background(), `DELETE FROM batches WHERE id = ?`, "batch-1"); err != nil {
@@ -389,64 +324,6 @@ func TestStoreEnforcesForeignKeysAfterConnectionReplacement(t *testing.T) {
 	}
 	if mailboxes != 0 {
 		t.Fatalf("mailboxes left after batch delete = %d, want 0", mailboxes)
-	}
-}
-
-func TestMigration006AddsCapacityWithoutLosingLifecycle(t *testing.T) {
-	database := openDatabaseAtVersion005(t)
-	seedVersion005Lifecycle(t, database, domain.ActivationCodeFormal)
-	if err := Migrate(context.Background(), database); err != nil {
-		t.Fatal(err)
-	}
-
-	assertTableExists(t, database, "nodes")
-	assertColumnExists(t, database, "mailboxes", "password_plaintext")
-	assertActivationKinds(t, database)
-	assertTableExists(t, database, "unit_redemptions")
-
-	persisted := &Store{db: database}
-	node, err := persisted.GetNode(context.Background(), "node-01")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if node.SMTPHostname != "smtp.mail.test" || node.AssignedUsers != 1 {
-		t.Fatalf("preserved node = %#v", node)
-	}
-	user, err := persisted.GetUserByID(context.Background(), "user-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.HomeNodeID != "node-01" {
-		t.Fatalf("preserved user = %#v", user)
-	}
-	if err := persisted.WithTx(context.Background(), func(tx store.Tx) error {
-		batch, err := tx.GetActiveBatch(context.Background(), "user-1", time.Date(2026, time.July, 30, 0, 0, 0, 0, time.UTC))
-		if err != nil {
-			return err
-		}
-		if batch == nil || batch.ID != "batch-1" || batch.NodeID != "node-01" {
-			t.Fatalf("preserved batch = %#v", batch)
-		}
-		mailboxes, err := tx.ListMailboxes(context.Background(), "batch-1")
-		if err != nil {
-			return err
-		}
-		if len(mailboxes) != 1 || mailboxes[0].ID != "mailbox-1" || mailboxes[0].PasswordPlaintext != nil {
-			t.Fatalf("preserved mailboxes = %#v", mailboxes)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	var formalCodes int
-	if err := database.QueryRowContext(context.Background(), `
-		SELECT COUNT(*) FROM activation_codes
-		WHERE id = 'formal-code-1' AND kind = 'formal' AND code_hash = x'010203'
-	`).Scan(&formalCodes); err != nil {
-		t.Fatal(err)
-	}
-	if formalCodes != 1 {
-		t.Fatalf("preserved formal codes = %d, want 1", formalCodes)
 	}
 }
 
@@ -481,6 +358,138 @@ func TestMigration006RejectsLegacyExtensionWithoutChangingMeaning(t *testing.T) 
 	}
 }
 
+func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.T) {
+	database := openDatabaseAtVersion006(t)
+	ctx := context.Background()
+	createdAt := time.Date(2026, time.July, 30, 1, 2, 3, 4, time.UTC)
+	expiresAt := createdAt.Add(9*24*time.Hour + 7*time.Minute)
+	plaintext := "preserved-plaintext"
+	formalRedeemedAt := createdAt.Add(time.Hour)
+	unitRedeemedAt := createdAt.Add(2 * time.Hour)
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, healthy, created_at)
+		  VALUES (?, ?, ?, ?, 1, 1, ?)`, []any{"node-01", "smtp.mail.test", "imap.mail.test", 10, unixNano(createdAt)}},
+		{`INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
+		  VALUES (?, ?, ?, ?, ?, ?)`, []any{"user-1", "user-1", "user-hash", domain.RoleUser, "node-01", unixNano(createdAt)}},
+		{`INSERT INTO batches (id, user_id, node_id, kind, created_at, expires_at, extension_count)
+		  VALUES (?, ?, ?, ?, ?, ?, 2)`, []any{"batch-1", "user-1", "node-01", domain.BatchFormal, unixNano(createdAt), unixNano(expiresAt)}},
+		{`INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, password_plaintext, created_at)
+		  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, []any{"mailbox-1", "batch-1", "node-01", "mailbox-1", "mailbox-1@mail.test", "mailbox-hash", plaintext, unixNano(createdAt)}},
+		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
+		  VALUES (?, ?, 'formal', ?, ?, ?, ?)`, []any{"formal-code-1", []byte{1, 2, 3}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(formalRedeemedAt)}},
+		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
+		  VALUES (?, ?, 'unit', ?, ?, ?, ?)`, []any{"unit-code-1", []byte{4, 5, 6}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(unitRedeemedAt)}},
+		{`INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, redeemed_at)
+		  VALUES (?, ?, ?, 'mailbox', ?)`, []any{"unit-code-1", "user-1", "batch-1", unixNano(unitRedeemedAt)}},
+	} {
+		if _, err := database.ExecContext(ctx, statement.query, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+
+	assertTableMissing(t, database, "nodes")
+	for table, columns := range map[string][]string{
+		"users":     {"home_node_id"},
+		"batches":   {"node_id", "extension_count"},
+		"mailboxes": {"node_id"},
+	} {
+		for _, column := range columns {
+			assertColumnMissing(t, database, table, column)
+		}
+	}
+
+	var username, userHash, role string
+	var userCreatedAt int64
+	if err := database.QueryRowContext(ctx, `SELECT username, password_hash, role, created_at FROM users WHERE id = 'user-1'`).Scan(
+		&username, &userHash, &role, &userCreatedAt,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if username != "user-1" || userHash != "user-hash" || role != string(domain.RoleUser) || userCreatedAt != unixNano(createdAt) {
+		t.Fatalf("preserved user = %q %q %q %d", username, userHash, role, userCreatedAt)
+	}
+
+	var batchKind string
+	var batchCreatedAt, batchExpiresAt int64
+	if err := database.QueryRowContext(ctx, `SELECT kind, created_at, expires_at FROM batches WHERE id = 'batch-1'`).Scan(
+		&batchKind, &batchCreatedAt, &batchExpiresAt,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if batchKind != string(domain.BatchFormal) || batchCreatedAt != unixNano(createdAt) || batchExpiresAt != unixNano(expiresAt) {
+		t.Fatalf("preserved batch = %q %d %d", batchKind, batchCreatedAt, batchExpiresAt)
+	}
+
+	var address, mailboxHash string
+	var mailboxPlaintext sql.NullString
+	if err := database.QueryRowContext(ctx, `SELECT address, password_hash, password_plaintext FROM mailboxes WHERE id = 'mailbox-1'`).Scan(
+		&address, &mailboxHash, &mailboxPlaintext,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if address != "mailbox-1@mail.test" || mailboxHash != "mailbox-hash" || !mailboxPlaintext.Valid || mailboxPlaintext.String != plaintext {
+		t.Fatalf("preserved mailbox = %q %q %#v", address, mailboxHash, mailboxPlaintext)
+	}
+
+	var formalCount, unitCount, redemptionCount int
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM activation_codes
+		WHERE id = 'formal-code-1' AND code_hash = ? AND kind = 'formal' AND expires_at = ?
+		  AND redeemed_by_user_id = 'user-1' AND redeemed_at = ?
+	`, []byte{1, 2, 3}, unixNano(expiresAt), unixNano(formalRedeemedAt)).Scan(&formalCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM activation_codes
+		WHERE id = 'unit-code-1' AND code_hash = ? AND kind = 'unit' AND expires_at = ?
+		  AND redeemed_by_user_id = 'user-1' AND redeemed_at = ?
+	`, []byte{4, 5, 6}, unixNano(expiresAt), unixNano(unitRedeemedAt)).Scan(&unitCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM unit_redemptions
+		WHERE code_id = 'unit-code-1' AND user_id = 'user-1' AND batch_id = 'batch-1'
+		  AND purpose = 'mailbox' AND target_date IS NULL AND redeemed_at = ?
+	`, unixNano(unitRedeemedAt)).Scan(&redemptionCount); err != nil {
+		t.Fatal(err)
+	}
+	if formalCount != 1 || unitCount != 1 || redemptionCount != 1 {
+		t.Fatalf("preserved codes/redemptions = formal %d, unit %d, redemption %d", formalCount, unitCount, redemptionCount)
+	}
+
+	if _, err := database.ExecContext(ctx, `DELETE FROM batches WHERE id = 'batch-1'`); err != nil {
+		t.Fatal(err)
+	}
+	var mailboxes, redemptions int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM mailboxes WHERE batch_id = 'batch-1'`).Scan(&mailboxes); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM unit_redemptions WHERE batch_id = 'batch-1'`).Scan(&redemptions); err != nil {
+		t.Fatal(err)
+	}
+	if mailboxes != 0 || redemptions != 0 {
+		t.Fatalf("batch cascade left %d mailboxes and %d redemptions", mailboxes, redemptions)
+	}
+	rows, err := database.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("migration 007 left a foreign key violation")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMailboxPlaintextRoundTripsNullableAndUpdatesAtomically(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
@@ -491,11 +500,11 @@ func TestMailboxPlaintextRoundTripsNullableAndUpdatesAtomically(t *testing.T) {
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		for _, mailbox := range []domain.Mailbox{
 			{
-				ID: "mailbox-plain", BatchID: "batch-1", NodeID: "node-01", LocalPart: "plain",
+				ID: "mailbox-plain", BatchID: "batch-1", LocalPart: "plain",
 				Address: "plain@mail.test", PasswordHash: "plain-hash", PasswordPlaintext: &plaintext, CreatedAt: createdAt,
 			},
 			{
-				ID: "mailbox-migrated", BatchID: "batch-1", NodeID: "node-01", LocalPart: "migrated",
+				ID: "mailbox-migrated", BatchID: "batch-1", LocalPart: "migrated",
 				Address: "migrated@mail.test", PasswordHash: "migrated-hash", CreatedAt: createdAt,
 			},
 		} {
@@ -898,8 +907,8 @@ func TestUnitRedemptionRejectsCodesWithoutMatchingUnitConsumption(t *testing.T) 
 	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
 	now := time.Date(2026, time.July, 30, 3, 30, 0, 0, time.UTC)
 	if err := db.exec(context.Background(), `
-		INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
-		VALUES ('user-2', 'user-2', 'hash', 'user', 'node-01', ?)
+		INSERT INTO users (id, username, password_hash, role, created_at)
+		VALUES ('user-2', 'user-2', 'hash', 'user', ?)
 	`, now); err != nil {
 		t.Fatal(err)
 	}
@@ -1087,7 +1096,7 @@ func TestConsumeActivationCodeAllowsSeparateFormalCodesForSameUser(t *testing.T)
 	insertUser(t, db, domain.RoleUser)
 	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
 		ID: "user-2", Username: "user-2", PasswordHash: "hash", Role: domain.RoleUser,
-		HomeNodeID: "node-01", CreatedAt: time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC),
+		CreatedAt: time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC),
 	}); err != nil || !created {
 		t.Fatalf("create second user = %t, %v", created, err)
 	}
@@ -1299,6 +1308,29 @@ func openDatabaseAtVersion005(t *testing.T) *sql.DB {
 	return database
 }
 
+func openDatabaseAtVersion006(t *testing.T) *sql.DB {
+	t.Helper()
+	database := openRawTestDatabase(t, "file:"+filepath.Join(t.TempDir(), "version-006.db"))
+	ctx := context.Background()
+	if _, err := database.ExecContext(ctx, `CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations[:6] {
+		for _, statement := range strings.Split(migration.sql, ";") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err := database.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("apply %s: %v", migration.version, err)
+			}
+		}
+		if _, err := database.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, migration.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return database
+}
+
 func seedVersion005Lifecycle(t *testing.T, database *sql.DB, codeKind domain.ActivationCodeKind) {
 	t.Helper()
 	ctx := context.Background()
@@ -1341,6 +1373,19 @@ func assertTableExists(t *testing.T, database *sql.DB, table string) {
 	}
 }
 
+func assertTableMissing(t *testing.T, database *sql.DB, table string) {
+	t.Helper()
+	var count int
+	if err := database.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?
+	`, table).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("table %s still exists", table)
+	}
+}
+
 func assertColumnExists(t *testing.T, database *sql.DB, table, column string) {
 	t.Helper()
 	rows, err := database.QueryContext(context.Background(), `SELECT name FROM pragma_table_info(?)`, table)
@@ -1361,6 +1406,29 @@ func assertColumnExists(t *testing.T, database *sql.DB, table, column string) {
 	}
 	if !found {
 		t.Fatalf("column %q.%q does not exist", table, column)
+	}
+}
+
+func assertColumnMissing(t *testing.T, database *sql.DB, table, column string) {
+	t.Helper()
+	rows, err := database.QueryContext(context.Background(), `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			t.Fatal(err)
+		}
+		if name == column {
+			t.Fatalf("column %s.%s still exists", table, column)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1405,22 +1473,13 @@ func assertActivationCodeUnredeemed(t *testing.T, database *sql.DB, codeID strin
 func insertUser(t *testing.T, db *Store, role domain.Role) domain.User {
 	t.Helper()
 	user := domain.User{
-		ID:         "user-1",
-		Username:   "user-1",
-		Role:       role,
-		HomeNodeID: "node-01",
-		CreatedAt:  time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC),
+		ID: "user-1", Username: "user-1", Role: role,
+		CreatedAt: time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC),
 	}
 	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, user.CreatedAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.exec(context.Background(), `
-		INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, user.ID, user.Username, "hash", user.Role, user.HomeNodeID, user.CreatedAt); err != nil {
+		INSERT INTO users (id, username, password_hash, role, created_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, user.ID, user.Username, "hash", user.Role, user.CreatedAt); err != nil {
 		t.Fatal(err)
 	}
 	return user
@@ -1428,45 +1487,33 @@ func insertUser(t *testing.T, db *Store, role domain.Role) domain.User {
 
 func insertActiveBatch(t *testing.T, db *Store, userID string, kind domain.BatchKind) {
 	t.Helper()
-	if err := insertBatch(db, "batch-1", userID, kind, 0); err != nil {
+	if err := insertBatch(db, "batch-1", userID, kind); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func insertSecondActiveBatch(db *Store, userID string, kind domain.BatchKind) error {
-	return insertBatch(db, "batch-2", userID, kind, 0)
-}
-
-func insertBatchWithExtensionCount(db *Store, extensions int) error {
-	if err := db.exec(context.Background(), `
-		INSERT INTO nodes (id, smtp_hostname, imap_hostname, user_capacity, accepting_assignments, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, "node-01", "smtp.mail.test", "imap.mail.test", 100, true, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)); err != nil {
-		return err
-	}
-	if err := db.exec(context.Background(), `
-		INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, "user-1", "user-1", "hash", domain.RoleUser, "node-01", time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)); err != nil {
-		return err
-	}
-	return insertBatch(db, "batch-1", "user-1", domain.BatchFormal, extensions)
+	return insertBatch(db, "batch-2", userID, kind)
 }
 
 func insertBatchWithLifetime(db *Store, lifetime time.Duration) error {
-	if err := insertBatchWithExtensionCount(db, 0); err != nil {
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	if err := db.exec(context.Background(), `
+		INSERT INTO users (id, username, password_hash, role, created_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, "user-1", "user-1", "hash", domain.RoleUser, createdAt); err != nil {
 		return err
 	}
-	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	return db.exec(context.Background(), `
-		UPDATE batches SET expires_at = ? WHERE id = ?
-	`, createdAt.Add(lifetime), "batch-1")
+		INSERT INTO batches (id, user_id, kind, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, "batch-1", "user-1", domain.BatchFormal, createdAt, createdAt.Add(lifetime))
 }
 
-func insertBatch(db *Store, id, userID string, kind domain.BatchKind, extensions int) error {
+func insertBatch(db *Store, id, userID string, kind domain.BatchKind) error {
 	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	return db.exec(context.Background(), `
-		INSERT INTO batches (id, user_id, node_id, kind, created_at, expires_at, extension_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, id, userID, "node-01", kind, createdAt, createdAt.Add(24*time.Hour), extensions)
+		INSERT INTO batches (id, user_id, kind, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, id, userID, kind, createdAt, createdAt.Add(24*time.Hour))
 }

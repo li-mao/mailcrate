@@ -136,7 +136,7 @@ func TestRouterKeepsAPIAndHealthPrecedenceOverSPA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
+	router := NewRouter(nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret:     "static-test-session-secret",
 		DatabaseReadiness: &readinessProbe{}, RedisReadiness: &readinessProbe{},

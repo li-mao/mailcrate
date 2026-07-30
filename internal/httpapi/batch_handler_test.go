@@ -32,13 +32,6 @@ func TestBatchAPIRequiresAuthenticationAndRejectsAdministrators(t *testing.T) {
 	if response.Code != http.StatusForbidden || decodeAPIError(t, response).Code != "forbidden" {
 		t.Fatalf("administrator batch response = %d %s", response.Code, response.Body.String())
 	}
-	admin, err := adminHarness.database.GetUserByID(context.Background(), "user-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if admin.HomeNodeID != "" {
-		t.Fatalf("batch API assigned administrator to %q", admin.HomeNodeID)
-	}
 }
 
 func TestBatchAPIGetWithoutBatchIsReadOnlyWithoutOriginOrCSRF(t *testing.T) {
@@ -50,13 +43,6 @@ func TestBatchAPIGetWithoutBatchIsReadOnlyWithoutOriginOrCSRF(t *testing.T) {
 	harness.router.ServeHTTP(response, request)
 	if response.Code != http.StatusNotFound || decodeAPIError(t, response).Code != "batch_not_found" {
 		t.Fatalf("missing batch GET = %d %s, want 404 batch_not_found", response.Code, response.Body.String())
-	}
-	user, err := harness.database.GetUserByID(context.Background(), "user-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.HomeNodeID != "" {
-		t.Fatalf("cross-site GET assigned home node %q", user.HomeNodeID)
 	}
 }
 
@@ -82,13 +68,6 @@ func TestBatchAPIPostRequiresOriginAndCSRFBeforeCreating(t *testing.T) {
 			harness.router.ServeHTTP(response, request)
 			if response.Code != http.StatusForbidden || decodeAPIError(t, response).Code != test.wantCode {
 				t.Fatalf("unprotected POST = %d %s, want 403 %s", response.Code, response.Body.String(), test.wantCode)
-			}
-			user, err := harness.database.GetUserByID(context.Background(), "user-1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if user.HomeNodeID != "" {
-				t.Fatalf("rejected POST assigned home node %q", user.HomeNodeID)
 			}
 		})
 	}
@@ -251,32 +230,20 @@ func newBatchAPIHarness(t *testing.T, role domain.Role) batchAPIHarness {
 		}
 	})
 	timeSource := clock.Fixed{Value: time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)}
-	nodes, err := service.NewNodeService(database, timeSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node, err := nodes.Register(context.Background(), service.RegisterNodeInput{
-		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
-		UserCapacity: 10, AcceptingAssignments: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := nodes.ReportHealth(context.Background(), node.ID, node.Secret, true); err != nil {
-		t.Fatal(err)
-	}
 	addBatchAPIUser(t, database, "user-1", role, "correct password")
 	sessions := &httpMemorySessions{values: make(map[string]string), counters: make(map[string]int64)}
 	auth, err := service.NewAuthService(database, sessions, timeSource, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	batches, err := service.NewBatchService(database, nodes, timeSource, "mail.test")
+	batches, err := service.NewBatchService(database, timeSource, "mail.test", service.ProtocolConfig{
+		SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return batchAPIHarness{
-		router: NewRouter(auth, nodes, batches, nil, nil, sessions, Config{
+		router: NewRouter(auth, batches, nil, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
 			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
 			SecureCookies: true,

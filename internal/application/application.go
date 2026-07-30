@@ -68,15 +68,12 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct authentication service"))
 	}
-	nodes, err := service.NewNodeService(database, timeSource)
-	if err != nil {
-		return fail(fmt.Errorf("construct node service"))
-	}
-	batches, err := service.NewBatchService(database, nodes, timeSource, configuration.MailDomain)
+	protocol := service.ProtocolConfig{SMTPHostname: configuration.SMTPHostname, IMAPHostname: configuration.IMAPHostname}
+	batches, err := service.NewBatchService(database, timeSource, configuration.MailDomain, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct batch service"))
 	}
-	codes, err := service.NewCodeService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper)
+	codes, err := service.NewCodeService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct activation service"))
 	}
@@ -85,7 +82,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(fmt.Errorf("construct administration service"))
 	}
 
-	handler := httpapi.NewRouter(auth, nodes, batches, codes, admins, sessionCache, httpapi.Config{
+	handler := httpapi.NewRouter(auth, batches, codes, admins, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 		DatabaseReadiness: database, RedisReadiness: sessionCache,

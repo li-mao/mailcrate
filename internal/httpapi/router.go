@@ -25,15 +25,14 @@ type Config struct {
 	Static            http.Handler
 }
 
-// NewRouter constructs the web and node-control routes with their security
-// middleware. Configuration validation happens before this boundary.
-func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *service.BatchService, codes *service.CodeService, admins *service.AdminService, limiter cache.Cache, configuration Config) http.Handler {
+// NewRouter constructs the web routes with their security middleware.
+// Configuration validation happens before this boundary.
+func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *service.CodeService, admins *service.AdminService, limiter cache.Cache, configuration Config) http.Handler {
 	if configuration.MaxBodyBytes <= 0 {
 		configuration.MaxBodyBytes = defaultMaxBodyBytes
 	}
 	secureCookies := configuration.SecureCookies || configuration.AppEnv == "production"
 	handler := &authHandler{auth: auth, limiter: limiter, secureCookies: secureCookies}
-	nodeHandler := &adminNodeHandler{auth: auth, nodes: nodes}
 	batchHandler := &batchHandler{auth: auth, batches: batches}
 	codeHandler := &codeHandler{auth: auth, codes: codes}
 	adminUsers := &adminUserHandler{auth: auth, admins: admins}
@@ -50,8 +49,6 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 			handler.me(response, request)
 		case "/api/v1/batch":
 			batchHandler.current(response, request)
-		case "/api/v1/admin/nodes":
-			nodeHandler.collection(response, request)
 		case "/api/v1/admin/activation-codes":
 			codeHandler.generate(response, request)
 		case "/api/v1/admin/users":
@@ -65,14 +62,6 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 			}
 			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/mailboxes/", "/password-reset"); ok {
 				batchHandler.passwordReset(response, request, id)
-				return
-			}
-			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/nodes/", "/secret-reset"); ok {
-				nodeHandler.secretReset(response, request, id)
-				return
-			}
-			if id, ok := pathIdentifier(request.URL.Path, "/api/v1/admin/nodes/", ""); ok {
-				nodeHandler.item(response, request, id)
 				return
 			}
 			writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
@@ -89,10 +78,6 @@ func NewRouter(auth *service.AuthService, nodes *service.NodeService, batches *s
 			return
 		case "/health/ready":
 			health.ready(response, request)
-			return
-		}
-		if id, ok := pathIdentifier(request.URL.Path, "/api/v1/nodes/", "/health"); ok {
-			nodeHandler.health(response, request, id)
 			return
 		}
 		web.ServeHTTP(response, request)

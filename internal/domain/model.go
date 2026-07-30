@@ -37,48 +37,28 @@ const (
 	UnitPurposeSending UnitPurpose = "sending"
 )
 
-// User is a control-plane account. HomeNodeID is empty until a normal user is
-// assigned their permanent node.
+// User is a control-plane account.
 type User struct {
 	ID           string
 	Username     string
 	PasswordHash string
 	Role         Role
-	HomeNodeID   string
 	CreatedAt    time.Time
-}
-
-// Node is a fixed mailbox-protocol server assignment target.
-type Node struct {
-	ID                   string
-	SMTPHostname         string
-	IMAPHostname         string
-	UserCapacity         int
-	AcceptingAssignments bool
-	Healthy              bool
-	AssignedUsers        int
-	// Secret is returned only when a node is registered. Persistence and list
-	// operations leave it empty so the raw credential cannot be recovered.
-	Secret    string `json:"-"`
-	CreatedAt time.Time
 }
 
 // Batch is the lifecycle container for a user's mailboxes.
 type Batch struct {
-	ID             string
-	UserID         string
-	NodeID         string
-	Kind           BatchKind
-	CreatedAt      time.Time
-	ExpiresAt      time.Time
-	ExtensionCount int
+	ID        string
+	UserID    string
+	Kind      BatchKind
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 // Mailbox stores the metadata and password hash for one protocol mailbox.
 type Mailbox struct {
 	ID           string
 	BatchID      string
-	NodeID       string
 	LocalPart    string
 	Address      string
 	PasswordHash string

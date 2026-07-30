@@ -111,6 +111,40 @@ func TestHealthUsesRealApplicationDependencies(t *testing.T) {
 	requireStatus(t, liveAfterDependencyClose, http.StatusOK)
 }
 
+func TestTwoApplicationsShareSessionAndTrialWithoutNodeAffinity(t *testing.T) {
+	redisServer := miniredis.RunT(t)
+	staticDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>MailSendBox</title><div id=app></div>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configuration := testApplicationConfig(
+		"file:"+filepath.Join(t.TempDir(), "shared-control-plane.db"),
+		"redis://"+redisServer.Addr(),
+		staticDir,
+	)
+	first, err := application.New(context.Background(), configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+	second, err := application.New(context.Background(), configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+
+	client := newBrowserClient(first.Handler())
+	client.login(t, "user-1", "integration-user-1-password")
+	client.handler = second.Handler()
+	me := client.request(t, http.MethodGet, "/api/v1/me", "", "")
+	requireStatus(t, me, http.StatusOK)
+	trial := client.request(t, http.MethodPost, "/api/v1/batch", "", "")
+	requireStatus(t, trial, http.StatusOK)
+	if batch := decodeBatchResponse(t, trial); batch.Batch.Kind != "trial" || len(batch.Batch.Mailboxes) != 2 {
+		t.Fatalf("cross-application trial = %#v", batch)
+	}
+}
+
 func startTestApplication(t *testing.T) *application.Application {
 	t.Helper()
 	redisServer := miniredis.RunT(t)
@@ -119,13 +153,28 @@ func startTestApplication(t *testing.T) *application.Application {
 		t.Fatal(err)
 	}
 	databaseURL := "file:" + filepath.Join(t.TempDir(), "control-plane.db")
-	app, err := application.New(context.Background(), config.Config{
+	app, err := application.New(context.Background(), testApplicationConfig(databaseURL, "redis://"+redisServer.Addr(), staticDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := app.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return app
+}
+
+func testApplicationConfig(databaseURL, redisURL, staticDir string) config.Config {
+	return config.Config{
 		AppEnv:               "development",
 		HTTPAddr:             "127.0.0.1:0",
 		PublicOrigin:         integrationOrigin,
 		MailDomain:           "mail.test",
+		SMTPHostname:         "smtp.mail.test",
+		IMAPHostname:         "imap.mail.test",
 		TursoURL:             databaseURL,
-		RedisURL:             "redis://" + redisServer.Addr(),
+		RedisURL:             redisURL,
 		SessionSecret:        "integration-session-secret",
 		ActivationCodePepper: "integration-activation-pepper",
 		WebDistDir:           staticDir,
@@ -137,30 +186,7 @@ func startTestApplication(t *testing.T) *application.Application {
 			{Username: "user-2", Password: "integration-user-2-password"},
 			{Username: "user-3", Password: "integration-user-3-password"},
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := app.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-
-	admin := newBrowserClient(app.Handler())
-	admin.login(t, "admin", "integration-admin-password")
-	registered := admin.request(t, http.MethodPost, "/api/v1/admin/nodes", `{"id":"node-01","smtp_hostname":"smtp.mail.test","imap_hostname":"imap.mail.test","user_capacity":10,"accepting_assignments":true}`, "application/json")
-	requireStatus(t, registered, http.StatusCreated)
-	var node struct {
-		Secret string `json:"secret"`
-	}
-	decodeJSON(t, registered, &node)
-	if node.Secret == "" {
-		t.Fatal("node registration did not return its one-time secret")
-	}
-	health := admin.requestWithHeader(t, http.MethodPost, "/api/v1/nodes/node-01/health", `{"healthy":true}`, "application/json", "Authorization", "Bearer "+node.Secret)
-	requireStatus(t, health, http.StatusNoContent)
-	return app
 }
 
 type browserClient struct {

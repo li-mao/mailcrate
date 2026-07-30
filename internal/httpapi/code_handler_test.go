@@ -276,24 +276,11 @@ func newCodeAPIHarness(t *testing.T) codeAPIHarness {
 	})
 	now := time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC)
 	timeSource := clock.Fixed{Value: now}
-	nodes, err := service.NewNodeService(database, timeSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node, err := nodes.Register(context.Background(), service.RegisterNodeInput{
-		ID: "node-01", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
-		UserCapacity: 10, AcceptingAssignments: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := nodes.ReportHealth(context.Background(), node.ID, node.Secret, true); err != nil {
-		t.Fatal(err)
-	}
 	addBatchAPIUser(t, database, "admin-1", domain.RoleAdmin, "admin-password")
 	addBatchAPIUser(t, database, "user-1", domain.RoleUser, "user-password")
 	addBatchAPIUser(t, database, "user-2", domain.RoleUser, "other-password")
-	batches, err := service.NewBatchService(database, nodes, timeSource, "mail.test")
+	protocol := service.ProtocolConfig{SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test"}
+	batches, err := service.NewBatchService(database, timeSource, "mail.test", protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +289,7 @@ func newCodeAPIHarness(t *testing.T) codeAPIHarness {
 			t.Fatal(err)
 		}
 	}
-	codes, err := service.NewCodeService(database, timeSource, "mail.test", "http-test-activation-code-pepper")
+	codes, err := service.NewCodeService(database, timeSource, "mail.test", "http-test-activation-code-pepper", protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +299,7 @@ func newCodeAPIHarness(t *testing.T) codeAPIHarness {
 		t.Fatal(err)
 	}
 	return codeAPIHarness{
-		router: NewRouter(auth, nodes, batches, codes, nil, sessions, Config{
+		router: NewRouter(auth, batches, codes, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
 			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
 			SecureCookies: true,

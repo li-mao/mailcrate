@@ -51,7 +51,7 @@ func (h *authHandler) me(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	writeJSON(response, http.StatusOK, map[string]any{
-		"id": user.ID, "username": user.Username, "role": user.Role, "home_node_id": user.HomeNodeID,
+		"id": user.ID, "username": user.Username, "role": user.Role,
 	})
 }
 
@@ -127,4 +127,27 @@ func ensureJSONEnd(decoder *json.Decoder) error {
 		return err
 	}
 	return nil
+}
+
+func requireJSON(response http.ResponseWriter, request *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeAPIError(response, request, http.StatusUnsupportedMediaType, "content_type_invalid", "Content-Type must be application/json")
+		return false
+	}
+	return true
+}
+
+func decodeStrictJSON(response http.ResponseWriter, request *http.Request, destination any) bool {
+	decoder := json.NewDecoder(request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(destination); err != nil {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "request body is invalid")
+		return false
+	}
+	if err := ensureJSONEnd(decoder); err != nil {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "request body is invalid")
+		return false
+	}
+	return true
 }
