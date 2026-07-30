@@ -20,6 +20,8 @@ const formalActivationMigrationVersion = "004_formal_activation"
 
 const repeatFormalActivationMigrationVersion = "005_allow_repeat_formal_activation"
 
+const capacityFoundationMigrationVersion = "006_capacity_foundation"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
@@ -35,6 +37,9 @@ var formalActivationMigration string
 //go:embed migrations/005_allow_repeat_formal_activation.sql
 var repeatFormalActivationMigration string
 
+//go:embed migrations/006_capacity_foundation.sql
+var capacityFoundationMigration string
+
 type migration struct {
 	version string
 	sql     string
@@ -46,6 +51,7 @@ var migrations = []migration{
 	{version: userCapacityMigrationVersion, sql: userCapacityMigration},
 	{version: formalActivationMigrationVersion, sql: formalActivationMigration},
 	{version: repeatFormalActivationMigrationVersion, sql: repeatFormalActivationMigration},
+	{version: capacityFoundationMigrationVersion, sql: capacityFoundationMigration},
 }
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an
@@ -100,6 +106,17 @@ func migrateOnce(ctx context.Context, db *sql.DB) error {
 		var exists int
 		err = conn.QueryRowContext(ctx, `SELECT 1 FROM schema_migrations WHERE version = ?`, migration.version).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
+			if migration.version == capacityFoundationMigrationVersion {
+				var incompatible int
+				if err := conn.QueryRowContext(ctx, `
+					SELECT EXISTS(SELECT 1 FROM activation_codes WHERE kind = 'extension')
+				`).Scan(&incompatible); err != nil {
+					return fmt.Errorf("validate %s: %w", migration.version, err)
+				}
+				if incompatible != 0 {
+					return fmt.Errorf("apply %s: incompatible legacy activation codes", migration.version)
+				}
+			}
 			for _, statement := range strings.Split(migration.sql, ";") {
 				if strings.TrimSpace(statement) == "" {
 					continue

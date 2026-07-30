@@ -20,12 +20,21 @@ const (
 )
 
 // ActivationCodeKind identifies the operation authorized by an activation
-// code. Extension codes are reserved for the later extension flow.
+// code. Extension remains only to identify incompatible legacy rows.
 type ActivationCodeKind string
 
 const (
 	ActivationCodeFormal    ActivationCodeKind = "formal"
 	ActivationCodeExtension ActivationCodeKind = "extension"
+	ActivationCodeUnit      ActivationCodeKind = "unit"
+)
+
+// UnitPurpose identifies the capacity granted by a consumed unit code.
+type UnitPurpose string
+
+const (
+	UnitPurposeMailbox UnitPurpose = "mailbox"
+	UnitPurposeSending UnitPurpose = "sending"
 )
 
 // User is a control-plane account. HomeNodeID is empty until a normal user is
@@ -73,10 +82,12 @@ type Mailbox struct {
 	LocalPart    string
 	Address      string
 	PasswordHash string
-	CreatedAt    time.Time
+	// PasswordPlaintext is nil for mailboxes migrated from hash-only storage.
+	PasswordPlaintext *string
+	CreatedAt         time.Time
 }
 
-// ActivationCode stores only the hash of a one-time formal or extension code.
+// ActivationCode stores only the hash of a one-time formal or unit code.
 type ActivationCode struct {
 	ID               string
 	CodeHash         []byte
@@ -86,4 +97,14 @@ type ActivationCode struct {
 	ExpiresAt        *time.Time
 	RedeemedByUserID *string
 	RedeemedAt       *time.Time
+}
+
+// UnitRedemption records the single capacity purpose assigned to one code.
+type UnitRedemption struct {
+	CodeID     string
+	UserID     string
+	BatchID    string
+	Purpose    UnitPurpose
+	TargetDate *string
+	RedeemedAt time.Time
 }

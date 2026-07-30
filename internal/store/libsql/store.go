@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/limao/mailsendbox/internal/domain"
@@ -502,9 +503,12 @@ func (t transaction) ExpireBatch(ctx context.Context, batchID string, expiredAt 
 
 func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) error {
 	_, err := t.tx.ExecContext(ctx, `
-		INSERT INTO mailboxes (id, batch_id, node_id, local_part, address, password_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, mailbox.ID, mailbox.BatchID, mailbox.NodeID, mailbox.LocalPart, mailbox.Address, mailbox.PasswordHash, unixNano(mailbox.CreatedAt))
+		INSERT INTO mailboxes (
+			id, batch_id, node_id, local_part, address, password_hash,
+			password_plaintext, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, mailbox.ID, mailbox.BatchID, mailbox.NodeID, mailbox.LocalPart, mailbox.Address,
+		mailbox.PasswordHash, optionalString(mailbox.PasswordPlaintext), unixNano(mailbox.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("insert mailbox: %w", err)
 	}
@@ -513,7 +517,7 @@ func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) 
 
 func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domain.Mailbox, error) {
 	rows, err := t.tx.QueryContext(ctx, `
-		SELECT id, batch_id, node_id, local_part, address, password_hash, created_at
+		SELECT id, batch_id, node_id, local_part, address, password_hash, password_plaintext, created_at
 		FROM mailboxes WHERE batch_id = ? ORDER BY address, id
 	`, batchID)
 	if err != nil {
@@ -536,15 +540,18 @@ func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domai
 
 func (t transaction) GetMailboxForUpdate(ctx context.Context, userID, mailboxID string, now time.Time) (domain.Mailbox, error) {
 	return scanMailbox(t.tx.QueryRowContext(ctx, `
-		SELECT m.id, m.batch_id, m.node_id, m.local_part, m.address, m.password_hash, m.created_at
+		SELECT m.id, m.batch_id, m.node_id, m.local_part, m.address, m.password_hash,
+		       m.password_plaintext, m.created_at
 		FROM mailboxes m
 		JOIN batches b ON b.id = m.batch_id
 		WHERE m.id = ? AND b.user_id = ? AND b.cleaned_at IS NULL AND b.expires_at > ?
 	`, mailboxID, userID, unixNano(now)))
 }
 
-func (t transaction) UpdateMailboxPassword(ctx context.Context, mailboxID, passwordHash string) error {
-	result, err := t.tx.ExecContext(ctx, `UPDATE mailboxes SET password_hash = ? WHERE id = ?`, passwordHash, mailboxID)
+func (t transaction) UpdateMailboxPassword(ctx context.Context, mailboxID, passwordHash, passwordPlaintext string) error {
+	result, err := t.tx.ExecContext(ctx, `
+		UPDATE mailboxes SET password_hash = ?, password_plaintext = ? WHERE id = ?
+	`, passwordHash, passwordPlaintext, mailboxID)
 	if err != nil {
 		return fmt.Errorf("update mailbox password: %w", err)
 	}
@@ -563,7 +570,7 @@ func scanMailbox(row rowScanner) (domain.Mailbox, error) {
 	var createdAt int64
 	err := row.Scan(
 		&mailbox.ID, &mailbox.BatchID, &mailbox.NodeID, &mailbox.LocalPart,
-		&mailbox.Address, &mailbox.PasswordHash, &createdAt,
+		&mailbox.Address, &mailbox.PasswordHash, &mailbox.PasswordPlaintext, &createdAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Mailbox{}, store.ErrNotFound
@@ -635,51 +642,143 @@ func (t transaction) DisableActivationCode(ctx context.Context, codeID string) e
 }
 
 func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte, userID string, now time.Time) (domain.ActivationCode, error) {
-	var code domain.ActivationCode
-	var createdAt int64
-	var expiresAt sql.NullInt64
-	err := t.tx.QueryRowContext(ctx, `
-		SELECT id, code_hash, kind, disabled, created_at, expires_at
-		FROM activation_codes
-		WHERE code_hash = ? AND kind = 'formal' AND disabled = 0 AND redeemed_at IS NULL
-		  AND (expires_at IS NULL OR expires_at > ?)
-	`, codeHash, unixNano(now)).Scan(
-		&code.ID, &code.CodeHash, &code.Kind, &code.Disabled, &createdAt,
-		&expiresAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ActivationCode{}, store.ErrNotFound
-	}
+	codes, err := t.ConsumeCodes(ctx, [][]byte{codeHash}, domain.ActivationCodeFormal, userID, now)
 	if err != nil {
-		return domain.ActivationCode{}, fmt.Errorf("get activation code: %w", err)
+		return domain.ActivationCode{}, err
+	}
+	return codes[0], nil
+}
+
+func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, userID string, now time.Time) ([]domain.ActivationCode, error) {
+	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, now)
+}
+
+// ConsumeCodes redeems every requested code and returns them in input order.
+// The surrounding transaction rolls back the update if its caller later
+// rejects or cannot persist the corresponding capacity records.
+func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind domain.ActivationCodeKind, userID string, now time.Time) ([]domain.ActivationCode, error) {
+	if len(hashes) == 0 {
+		return []domain.ActivationCode{}, nil
+	}
+	seen := make(map[string]struct{}, len(hashes))
+	for _, hash := range hashes {
+		key := string(hash)
+		if _, duplicate := seen[key]; duplicate {
+			return nil, store.ErrNotFound
+		}
+		seen[key] = struct{}{}
 	}
 
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(hashes)), ",")
+	args := make([]any, 0, len(hashes)+4)
+	args = append(args, userID, unixNano(now))
+	for _, hash := range hashes {
+		args = append(args, hash)
+	}
+	args = append(args, kind, unixNano(now))
 	result, err := t.tx.ExecContext(ctx, `
 		UPDATE activation_codes
 		SET redeemed_by_user_id = ?, redeemed_at = ?
-		WHERE id = ? AND kind = 'formal' AND disabled = 0 AND redeemed_at IS NULL
+		WHERE code_hash IN (`+placeholders+`) AND kind = ? AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
-	`, userID, unixNano(now), code.ID, unixNano(now))
+	`, args...)
 	if err != nil {
-		return domain.ActivationCode{}, fmt.Errorf("consume activation code: %w", err)
+		return nil, fmt.Errorf("consume activation codes: %w", err)
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return domain.ActivationCode{}, fmt.Errorf("read activation result: %w", err)
+		return nil, fmt.Errorf("read activation result: %w", err)
 	}
-	if changed == 0 {
-		return domain.ActivationCode{}, store.ErrNotFound
+	if changed != int64(len(hashes)) {
+		return nil, store.ErrNotFound
 	}
-	code.CreatedAt = fromUnixNano(createdAt)
-	redeemedBy := userID
-	code.RedeemedByUserID = &redeemedBy
-	redeemedAtValue := fromUnixNano(unixNano(now))
-	code.RedeemedAt = &redeemedAtValue
-	if expiresAt.Valid {
-		value := fromUnixNano(expiresAt.Int64)
-		code.ExpiresAt = &value
+
+	codes := make([]domain.ActivationCode, 0, len(hashes))
+	for _, hash := range hashes {
+		var code domain.ActivationCode
+		var createdAt int64
+		var expiresAt sql.NullInt64
+		var redeemedAt int64
+		if err := t.tx.QueryRowContext(ctx, `
+			SELECT id, code_hash, kind, disabled, created_at, expires_at, redeemed_at
+			FROM activation_codes
+			WHERE code_hash = ? AND kind = ? AND redeemed_by_user_id = ? AND redeemed_at = ?
+		`, hash, kind, userID, unixNano(now)).Scan(
+			&code.ID, &code.CodeHash, &code.Kind, &code.Disabled, &createdAt,
+			&expiresAt, &redeemedAt,
+		); err != nil {
+			return nil, fmt.Errorf("read consumed activation code: %w", err)
+		}
+		code.CreatedAt = fromUnixNano(createdAt)
+		if expiresAt.Valid {
+			value := fromUnixNano(expiresAt.Int64)
+			code.ExpiresAt = &value
+		}
+		redeemedBy := userID
+		code.RedeemedByUserID = &redeemedBy
+		redeemedAtValue := fromUnixNano(redeemedAt)
+		code.RedeemedAt = &redeemedAtValue
+		codes = append(codes, code)
 	}
-	return code, nil
+	return codes, nil
+}
+
+func (t transaction) CountMailboxUnits(ctx context.Context, batchID string) (int, error) {
+	var count int
+	if err := t.tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM unit_redemptions WHERE batch_id = ? AND purpose = 'mailbox'
+	`, batchID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count mailbox unit redemptions: %w", err)
+	}
+	return count, nil
+}
+
+func (t transaction) InsertMailboxUnitRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
+	if _, err := t.tx.ExecContext(ctx, `
+		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
+		optionalString(redemption.TargetDate), unixNano(redemption.RedeemedAt)); err != nil {
+		return fmt.Errorf("insert mailbox unit redemption: %w", err)
+	}
+	return nil
+}
+
+func (t transaction) SendingLayers(ctx context.Context, batchID string) (map[string]int, error) {
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT target_date, COUNT(*)
+		FROM unit_redemptions
+		WHERE batch_id = ? AND purpose = 'sending'
+		GROUP BY target_date
+	`, batchID)
+	if err != nil {
+		return nil, fmt.Errorf("query sending layers: %w", err)
+	}
+	defer rows.Close()
+	layers := make(map[string]int)
+	for rows.Next() {
+		var targetDate string
+		var count int
+		if err := rows.Scan(&targetDate, &count); err != nil {
+			return nil, fmt.Errorf("scan sending layers: %w", err)
+		}
+		layers[targetDate] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query sending layers: %w", err)
+	}
+	return layers, nil
+}
+
+func (t transaction) InsertSendingRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
+	if _, err := t.tx.ExecContext(ctx, `
+		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
+		optionalString(redemption.TargetDate), unixNano(redemption.RedeemedAt)); err != nil {
+		return fmt.Errorf("insert sending redemption: %w", err)
+	}
+	return nil
 }
 
 func optionalTime(value *time.Time) any {

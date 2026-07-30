@@ -78,9 +78,14 @@ type Tx interface {
 	InsertMailbox(context.Context, domain.Mailbox) error
 	ListMailboxes(context.Context, string) ([]domain.Mailbox, error)
 	GetMailboxForUpdate(context.Context, string, string, time.Time) (domain.Mailbox, error)
-	UpdateMailboxPassword(context.Context, string, string) error
+	UpdateMailboxPassword(context.Context, string, string, string) error
 	DeleteBatchData(context.Context, string) error
 	InsertActivationCode(context.Context, domain.ActivationCode) error
 	DisableActivationCode(context.Context, string) error
 	ConsumeActivationCode(context.Context, []byte, string, time.Time) (domain.ActivationCode, error)
+	ConsumeUnitCodes(context.Context, [][]byte, string, time.Time) ([]domain.ActivationCode, error)
+	CountMailboxUnits(context.Context, string) (int, error)
+	InsertMailboxUnitRedemption(context.Context, domain.UnitRedemption) error
+	SendingLayers(context.Context, string) (map[string]int, error)
+	InsertSendingRedemption(context.Context, domain.UnitRedemption) error
 }

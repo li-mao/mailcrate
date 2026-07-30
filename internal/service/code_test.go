@@ -221,7 +221,7 @@ func TestRejectedActivationNeverChangesOrConsumesTrial(t *testing.T) {
 		{name: "invalid"},
 		{name: "expired", code: domain.ActivationCode{ID: "expired-code", Kind: domain.ActivationCodeFormal, ExpiresAt: timePointer(time.Date(2026, time.July, 27, 23, 59, 59, 0, time.UTC))}},
 		{name: "disabled", code: domain.ActivationCode{ID: "disabled-code", Kind: domain.ActivationCodeFormal, Disabled: true}},
-		{name: "extension kind", code: domain.ActivationCode{ID: "extension-code", Kind: domain.ActivationCodeExtension}},
+		{name: "unit kind", code: domain.ActivationCode{ID: "unit-code", Kind: domain.ActivationCodeUnit}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))

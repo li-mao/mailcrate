@@ -233,7 +233,7 @@ func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailbox
 		if err != nil {
 			return err
 		}
-		if err := tx.UpdateMailboxPassword(ctx, mailbox.ID, passwordHash); err != nil {
+		if err := tx.UpdateMailboxPassword(ctx, mailbox.ID, passwordHash, password); err != nil {
 			return err
 		}
 		credential = OneTimeCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password}
