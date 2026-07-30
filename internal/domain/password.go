@@ -32,8 +32,8 @@ const (
 
 // Generate returns bytes of cryptographically secure randomness encoded as raw
 // URL-safe base64. It is suitable for passwords, session tokens, and other
-// caller-visible secrets; callers must store only a hash when persistence is
-// required.
+// caller-visible secrets. Callers must follow their entity-specific persistence
+// contract when storing the generated value.
 func Generate(bytes int) (string, error) {
 	if bytes <= 0 {
 		return "", errors.New("password: random byte count must be positive")

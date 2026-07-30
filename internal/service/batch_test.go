@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -193,6 +194,44 @@ func TestEnsureTrialDoesNotRegenerateLiveBatchOrLeakPasswords(t *testing.T) {
 	}
 }
 
+func TestEnsureTrialRollsBackMailboxWritesOnInsertFailure(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("mailbox %d", failAt), func(t *testing.T) {
+			now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+			harness := newBatchServiceHarness(t, now)
+			failingStore := &mailboxWriteFailingStore{Store: harness.database, failInsertAt: failAt}
+			failingService, err := NewBatchService(failingStore, harness.clock, "mail.test", testProtocolConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			view, credentials, err := failingService.EnsureTrial(context.Background(), "user-1")
+			if err == nil || view.ID != "" || len(view.Mailboxes) != 0 || len(credentials) != 0 {
+				t.Fatalf("failed trial = %#v, %#v, %v; want empty result and error", view, credentials, err)
+			}
+			if err := harness.database.WithTx(context.Background(), func(tx store.Tx) error {
+				batch, err := tx.GetUncleanedBatch(context.Background(), "user-1")
+				if err != nil {
+					return err
+				}
+				if batch != nil {
+					t.Fatalf("failed trial left batch %#v", batch)
+				}
+				mailboxes, err := tx.ListMailboxes(context.Background(), failingStore.failedBatchID)
+				if err != nil {
+					return err
+				}
+				if len(mailboxes) != 0 {
+					t.Fatalf("failed trial left mailboxes %#v", mailboxes)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestEnsureTrialRejectsAdministrator(t *testing.T) {
 	harness := newBatchServiceHarnessForRole(t, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC), domain.RoleAdmin)
 
@@ -372,6 +411,37 @@ func TestResetMailboxPasswordChangesOnlyOwnedLiveMailboxCredential(t *testing.T)
 	}
 }
 
+func TestResetMailboxPasswordRollsBackWhenPasswordUpdateFails(t *testing.T) {
+	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	harness := newBatchServiceHarness(t, now)
+	view, credentials, err := harness.service.EnsureTrial(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox := view.Mailboxes[0]
+	oldCredential := credentialForMailbox(t, credentials, mailbox.ID)
+	before := persistedMailbox(t, harness.database, "user-1", mailbox.ID, now)
+	if before.PasswordPlaintext == nil {
+		t.Fatal("created mailbox has nil plaintext")
+	}
+	oldPlaintext := *before.PasswordPlaintext
+
+	failingStore := &mailboxWriteFailingStore{Store: harness.database, failPasswordUpdate: true}
+	failingService, err := NewBatchService(failingStore, harness.clock, "mail.test", testProtocolConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential, err := failingService.ResetMailboxPassword(context.Background(), "user-1", mailbox.ID)
+	if err == nil || credential != (MailboxCredential{}) {
+		t.Fatalf("failed reset = %#v, %v; want empty credential and error", credential, err)
+	}
+	after := persistedMailbox(t, harness.database, "user-1", mailbox.ID, now)
+	if after.PasswordPlaintext == nil || after.PasswordHash != before.PasswordHash || *after.PasswordPlaintext != oldPlaintext ||
+		!domain.Verify(after.PasswordHash, oldCredential.Password) {
+		t.Fatalf("failed reset changed persisted password: before=%#v after=%#v", before, after)
+	}
+}
+
 type batchTestClock struct {
 	mu    sync.RWMutex
 	value time.Time
@@ -496,4 +566,39 @@ func seedLiveMailbox(t *testing.T, database *libsql.Store, now time.Time, mailbo
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type mailboxWriteFailingStore struct {
+	*libsql.Store
+	failInsertAt       int
+	failPasswordUpdate bool
+	failedBatchID      string
+}
+
+func (s *mailboxWriteFailingStore) WithTx(ctx context.Context, fn func(store.Tx) error) error {
+	return s.Store.WithTx(ctx, func(tx store.Tx) error {
+		return fn(&mailboxWriteFailingTx{Tx: tx, store: s})
+	})
+}
+
+type mailboxWriteFailingTx struct {
+	store.Tx
+	store       *mailboxWriteFailingStore
+	insertCount int
+}
+
+func (tx *mailboxWriteFailingTx) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) error {
+	tx.insertCount++
+	if tx.store.failInsertAt == tx.insertCount {
+		tx.store.failedBatchID = mailbox.BatchID
+		return errors.New("injected mailbox insert failure")
+	}
+	return tx.Tx.InsertMailbox(ctx, mailbox)
+}
+
+func (tx *mailboxWriteFailingTx) UpdateMailboxPassword(ctx context.Context, mailboxID, passwordHash, passwordPlaintext string) error {
+	if tx.store.failPasswordUpdate {
+		return errors.New("injected mailbox password update failure")
+	}
+	return tx.Tx.UpdateMailboxPassword(ctx, mailboxID, passwordHash, passwordPlaintext)
 }
