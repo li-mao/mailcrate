@@ -34,7 +34,8 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	if trial.Batch.Kind != "trial" || len(trial.Batch.Mailboxes) != 2 || len(trial.Credentials) != 2 {
 		t.Fatalf("trial response = %#v", trial)
 	}
-	trialPasswords := credentialPasswords(trial.Credentials)
+	assertBatchPasswordsMatchCredentials(t, trial)
+	assertNoPasswordHash(t, trialResponse)
 
 	refresh := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, refresh, http.StatusOK)
@@ -42,12 +43,25 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	if refreshed.Batch.ID != trial.Batch.ID || len(refreshed.Batch.Mailboxes) != 2 || len(refreshed.Credentials) != 0 {
 		t.Fatalf("refreshed batch = %#v, want same batch without credentials", refreshed)
 	}
-	for _, password := range trialPasswords {
-		if strings.Contains(refresh.Body.String(), password) {
-			t.Fatal("batch refresh disclosed a previously issued mailbox password")
-		}
-	}
+	assertCurrentMailboxPasswords(t, trial, refreshed)
+	assertNoPasswordHash(t, refresh)
 	assertNoMailContentFields(t, refresh.Body.Bytes())
+
+	oldPassword := *mailboxByID(t, trial.Batch.Mailboxes, trial.Batch.Mailboxes[0].ID).Password
+	resetResponse := user.request(t, http.MethodPost, "/api/v1/mailboxes/"+trial.Batch.Mailboxes[0].ID+"/password-reset", "", "")
+	requireStatus(t, resetResponse, http.StatusOK)
+	reset := decodeMailboxCredential(t, resetResponse)
+	if reset.MailboxID != trial.Batch.Mailboxes[0].ID || reset.Password == "" || reset.Password == oldPassword {
+		t.Fatalf("reset credential = %#v, old password = %q", reset, oldPassword)
+	}
+	postReset := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
+	requireStatus(t, postReset, http.StatusOK)
+	postResetBatch := decodeBatchResponse(t, postReset)
+	resetMailbox := mailboxByID(t, postResetBatch.Batch.Mailboxes, reset.MailboxID)
+	if resetMailbox.Password == nil || *resetMailbox.Password != reset.Password {
+		t.Fatalf("post-reset mailbox = %#v, want password %q", resetMailbox, reset.Password)
+	}
+	assertNoPasswordHash(t, postReset)
 
 	admin := newBrowserClient(app.Handler())
 	admin.login(t, "admin", "integration-admin-password")
@@ -66,14 +80,25 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	if formal.Batch.ID == trial.Batch.ID {
 		t.Fatal("formal activation retained the trial batch")
 	}
+	assertBatchPasswordsMatchCredentials(t, formal)
+	assertNoPasswordHash(t, formalResponse)
+
+	formalCurrentResponse := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
+	requireStatus(t, formalCurrentResponse, http.StatusOK)
+	formalCurrent := decodeBatchResponse(t, formalCurrentResponse)
+	assertCurrentMailboxPasswords(t, formal, formalCurrent)
+	assertNoPasswordHash(t, formalCurrentResponse)
 
 	repeated := user.request(t, http.MethodPost, "/api/v1/formal-activation", fmt.Sprintf(`{"code":%q}`, code), "application/json")
 	requireStatus(t, repeated, http.StatusConflict)
 	afterRepeated := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, afterRepeated, http.StatusOK)
-	if got := decodeBatchResponse(t, afterRepeated).Batch.ID; got != formal.Batch.ID {
+	afterRepeatedBatch := decodeBatchResponse(t, afterRepeated)
+	if got := afterRepeatedBatch.Batch.ID; got != formal.Batch.ID {
 		t.Fatalf("batch after repeated activation = %q, want %q", got, formal.Batch.ID)
 	}
+	assertCurrentMailboxPasswords(t, formal, afterRepeatedBatch)
+	assertNoPasswordHash(t, afterRepeated)
 
 	for _, path := range []string{
 		"/api/v1/messages",
@@ -248,13 +273,18 @@ type batchResponse struct {
 		ID        string `json:"id"`
 		Kind      string `json:"kind"`
 		Mailboxes []struct {
-			ID      string `json:"id"`
-			Address string `json:"address"`
+			ID       string  `json:"id"`
+			Address  string  `json:"address"`
+			Password *string `json:"password"`
 		} `json:"mailboxes"`
 	} `json:"batch"`
-	Credentials []struct {
-		Password string `json:"password"`
-	} `json:"credentials"`
+	Credentials []mailboxCredential `json:"credentials"`
+}
+
+type mailboxCredential struct {
+	MailboxID string `json:"mailbox_id"`
+	Address   string `json:"address"`
+	Password  string `json:"password"`
 }
 
 func decodeBatchResponse(t *testing.T, response *httptest.ResponseRecorder) batchResponse {
@@ -264,14 +294,77 @@ func decodeBatchResponse(t *testing.T, response *httptest.ResponseRecorder) batc
 	return body
 }
 
-func credentialPasswords(credentials []struct {
-	Password string `json:"password"`
-}) []string {
-	passwords := make([]string, len(credentials))
-	for index, credential := range credentials {
-		passwords[index] = credential.Password
+func decodeMailboxCredential(t *testing.T, response *httptest.ResponseRecorder) mailboxCredential {
+	t.Helper()
+	var body struct {
+		Credential mailboxCredential `json:"credential"`
 	}
-	return passwords
+	decodeJSON(t, response, &body)
+	return body.Credential
+}
+
+func assertBatchPasswordsMatchCredentials(t *testing.T, batch batchResponse) {
+	t.Helper()
+	for _, mailbox := range batch.Batch.Mailboxes {
+		credential := credentialByMailboxID(t, batch.Credentials, mailbox.ID)
+		if mailbox.Password == nil || *mailbox.Password == "" || *mailbox.Password != credential.Password {
+			t.Fatalf("mailbox %q password = %#v, credential = %#v", mailbox.ID, mailbox.Password, credential)
+		}
+	}
+}
+
+func assertCurrentMailboxPasswords(t *testing.T, expected, current batchResponse) {
+	t.Helper()
+	if len(current.Batch.Mailboxes) != len(expected.Batch.Mailboxes) {
+		t.Fatalf("current mailbox count = %d, want %d", len(current.Batch.Mailboxes), len(expected.Batch.Mailboxes))
+	}
+	for _, mailbox := range expected.Batch.Mailboxes {
+		currentMailbox := mailboxByID(t, current.Batch.Mailboxes, mailbox.ID)
+		if mailbox.Password == nil || currentMailbox.Password == nil || *currentMailbox.Password != *mailbox.Password {
+			t.Fatalf("current mailbox %q password = %#v, want %#v", mailbox.ID, currentMailbox.Password, mailbox.Password)
+		}
+	}
+}
+
+func mailboxByID(t *testing.T, mailboxes []struct {
+	ID       string  `json:"id"`
+	Address  string  `json:"address"`
+	Password *string `json:"password"`
+}, mailboxID string) struct {
+	ID       string  `json:"id"`
+	Address  string  `json:"address"`
+	Password *string `json:"password"`
+} {
+	t.Helper()
+	for _, mailbox := range mailboxes {
+		if mailbox.ID == mailboxID {
+			return mailbox
+		}
+	}
+	t.Fatalf("mailbox %q not found in %#v", mailboxID, mailboxes)
+	return struct {
+		ID       string  `json:"id"`
+		Address  string  `json:"address"`
+		Password *string `json:"password"`
+	}{}
+}
+
+func credentialByMailboxID(t *testing.T, credentials []mailboxCredential, mailboxID string) mailboxCredential {
+	t.Helper()
+	for _, credential := range credentials {
+		if credential.MailboxID == mailboxID {
+			return credential
+		}
+	}
+	t.Fatalf("credential for mailbox %q not found in %#v", mailboxID, credentials)
+	return mailboxCredential{}
+}
+
+func assertNoPasswordHash(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	if strings.Contains(strings.ToLower(response.Body.String()), "password_hash") {
+		t.Fatalf("response leaked password hash: %s", response.Body.String())
+	}
 }
 
 func decodeGeneratedCode(t *testing.T, response *httptest.ResponseRecorder) string {
