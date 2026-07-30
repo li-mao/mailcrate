@@ -229,16 +229,18 @@ func TestMigrateUpgradesInitialNodeForUserCapacityAndSecretReset(t *testing.T) {
 	path := "file:" + filepath.Join(t.TempDir(), "legacy-node.db")
 	database := openRawTestDatabase(t, path)
 	ctx := context.Background()
+	if _, err := database.ExecContext(ctx, `CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range strings.Split(initialMigration, ";") {
+		if strings.TrimSpace(statement) == "" {
+			continue
+		}
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, statement := range []string{
-		`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`,
-		`CREATE TABLE nodes (
-			id TEXT PRIMARY KEY,
-			smtp_hostname TEXT NOT NULL,
-			imap_hostname TEXT NOT NULL,
-			mailbox_capacity INTEGER NOT NULL CHECK (mailbox_capacity > 0),
-			accepting_assignments INTEGER NOT NULL DEFAULT 1 CHECK (accepting_assignments IN (0, 1)),
-			created_at INTEGER NOT NULL
-		)`,
 		`INSERT INTO nodes (id, smtp_hostname, imap_hostname, mailbox_capacity, accepting_assignments, created_at)
 		 VALUES ('node-01', 'smtp.mail.test', 'imap.mail.test', 10, 1, 0)`,
 		`INSERT INTO schema_migrations (version, applied_at) VALUES ('001_initial', 0)`,
@@ -271,12 +273,23 @@ func TestFormalActivationMigrationsRepairLegacyDatabaseWithoutLifetimeIndex(t *t
 	`); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{initialMigrationVersion, nodeHealthMigrationVersion, userCapacityMigrationVersion} {
+	for _, migration := range migrations[:3] {
+		for _, statement := range strings.Split(migration.sql, ";") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err := database.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("apply legacy migration %s: %v", migration.version, err)
+			}
+		}
 		if _, err := database.ExecContext(ctx, `
 			INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)
-		`, version); err != nil {
+		`, migration.version); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := database.ExecContext(ctx, `DROP TABLE activation_codes`); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := Migrate(ctx, database); err != nil {
@@ -544,19 +557,22 @@ func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, hashes := range [][][]byte{
-		{validHash, missingHash},
-		{validHash, formalHash},
-		{validHash, expiredHash},
-		{validHash, redeemedHash},
-		{validHash, validHash},
+	for _, test := range []struct {
+		hashes [][]byte
+		want   error
+	}{
+		{hashes: [][]byte{validHash, missingHash}, want: store.ErrNotFound},
+		{hashes: [][]byte{validHash, formalHash}, want: store.ErrNotFound},
+		{hashes: [][]byte{validHash, expiredHash}, want: store.ErrNotFound},
+		{hashes: [][]byte{validHash, redeemedHash}, want: store.ErrNotFound},
+		{hashes: [][]byte{validHash, validHash}, want: store.ErrConflict},
 	} {
 		err := db.WithTx(context.Background(), func(tx store.Tx) error {
-			_, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", now)
+			_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", now)
 			return err
 		})
-		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("ConsumeUnitCodes(%d hashes) error = %v, want store.ErrNotFound", len(hashes), err)
+		if !errors.Is(err, test.want) {
+			t.Fatalf("ConsumeUnitCodes(%d hashes) error = %v, want %v", len(test.hashes), err, test.want)
 		}
 		var redeemed bool
 		if err := db.db.QueryRowContext(context.Background(), `
@@ -581,6 +597,141 @@ func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
 		*consumed[0].RedeemedByUserID != "user-1" {
 		t.Fatalf("consumed unit codes = %#v", consumed)
 	}
+}
+
+func TestConsumeUnitCodesRejectsInvalidInputBeforeBuildingSQL(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	now := time.Date(2026, time.July, 30, 2, 10, 0, 0, time.UTC)
+
+	for _, test := range []struct {
+		name   string
+		hashes [][]byte
+	}{
+		{name: "empty"},
+		{name: "too many", hashes: make([][]byte, 101)},
+		{name: "duplicate", hashes: [][]byte{bytes.Repeat([]byte{1}, sha256.Size), bytes.Repeat([]byte{1}, sha256.Size)}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for index := range test.hashes {
+				if test.hashes[index] == nil {
+					test.hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
+				}
+			}
+			err := db.WithTx(context.Background(), func(tx store.Tx) error {
+				_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", now)
+				return err
+			})
+			if !errors.Is(err, store.ErrConflict) {
+				t.Fatalf("ConsumeUnitCodes error = %v, want store.ErrConflict", err)
+			}
+		})
+	}
+}
+
+func TestConsumeUnitCodesAcceptsOneHundredCodes(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	now := time.Date(2026, time.July, 30, 2, 15, 0, 0, time.UTC)
+	hashes := make([][]byte, 100)
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		for index := range hashes {
+			hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
+			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+				ID: fmt.Sprintf("bounded-unit-%03d", index), CodeHash: hashes[index],
+				Kind: domain.ActivationCodeUnit, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		codes, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", now)
+		if err != nil {
+			return err
+		}
+		if len(codes) != 100 {
+			t.Fatalf("consumed codes = %d, want 100", len(codes))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConsumeUnitCodesRollsBackMismatchWhenCallerCommits(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	now := time.Date(2026, time.July, 30, 2, 20, 0, 0, time.UTC)
+	validHash := bytes.Repeat([]byte{1}, sha256.Size)
+	missingHash := bytes.Repeat([]byte{2}, sha256.Size)
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+			ID: "savepoint-valid-unit", CodeHash: validHash,
+			Kind: domain.ActivationCodeUnit, CreatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{validHash, missingHash}, "user-1", now)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("ConsumeUnitCodes error = %v, want store.ErrNotFound", err)
+		}
+		return tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+			ID: "after-mismatch", CodeHash: bytes.Repeat([]byte{3}, sha256.Size),
+			Kind: domain.ActivationCodeUnit, CreatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertActivationCodeUnredeemed(t, db.db, "savepoint-valid-unit")
+	assertActivationCodeUnredeemed(t, db.db, "after-mismatch")
+}
+
+func TestConsumeUnitCodesRollsBackReadbackFailureWhenCallerCommits(t *testing.T) {
+	db := openTestStore(t)
+	insertUser(t, db, domain.RoleUser)
+	now := time.Date(2026, time.July, 30, 2, 25, 0, 0, time.UTC)
+	hash := bytes.Repeat([]byte{1}, sha256.Size)
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+			ID: "readback-unit", CodeHash: hash, Kind: domain.ActivationCodeUnit, CreatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.exec(context.Background(), `
+		CREATE TRIGGER delete_consumed_code
+		AFTER UPDATE OF redeemed_at ON activation_codes
+		WHEN NEW.id = 'readback-unit'
+		BEGIN
+			DELETE FROM activation_codes WHERE id = NEW.id;
+		END
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", now); err == nil {
+			t.Fatal("expected readback failure")
+		}
+		return tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+			ID: "after-readback", CodeHash: bytes.Repeat([]byte{2}, sha256.Size),
+			Kind: domain.ActivationCodeUnit, CreatedAt: now,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertActivationCodeUnredeemed(t, db.db, "readback-unit")
+	assertActivationCodeUnredeemed(t, db.db, "after-readback")
 }
 
 func TestUnitRedemptionConcurrentConsumptionHasOneWinner(t *testing.T) {
@@ -651,13 +802,18 @@ func TestUnitRedemptionEnforcesPurposeAndAggregatesSendingLayers(t *testing.T) {
 	now := time.Date(2026, time.July, 30, 3, 0, 0, 0, time.UTC)
 	codeIDs := []string{"mailbox-code", "sending-code-1", "sending-code-2", "sending-code-3"}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		hashes := make([][]byte, len(codeIDs))
 		for index, codeID := range codeIDs {
+			hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
 			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
-				ID: codeID, CodeHash: bytes.Repeat([]byte{byte(index + 1)}, sha256.Size),
+				ID: codeID, CodeHash: hashes[index],
 				Kind: domain.ActivationCodeUnit, CreatedAt: now,
 			}); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.ConsumeUnitCodes(context.Background(), hashes, user.ID, now); err != nil {
+			return err
 		}
 		mailboxRedemption := domain.UnitRedemption{
 			CodeID: codeIDs[0], UserID: user.ID, BatchID: "batch-1",
@@ -731,6 +887,132 @@ func TestUnitRedemptionEnforcesPurposeAndAggregatesSendingLayers(t *testing.T) {
 				VALUES (?, ?, ?, ?, ?, ?)
 			`, test.codeID, user.ID, "batch-1", test.purpose, test.targetDate, now); err == nil {
 				t.Fatalf("expected %s constraint rejection", test.name)
+			}
+		})
+	}
+}
+
+func TestUnitRedemptionRejectsCodesWithoutMatchingUnitConsumption(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	now := time.Date(2026, time.July, 30, 3, 30, 0, 0, time.UTC)
+	if err := db.exec(context.Background(), `
+		INSERT INTO users (id, username, password_hash, role, home_node_id, created_at)
+		VALUES ('user-2', 'user-2', 'hash', 'user', 'node-01', ?)
+	`, now); err != nil {
+		t.Fatal(err)
+	}
+
+	formalHash := bytes.Repeat([]byte{1}, sha256.Size)
+	unusedHash := bytes.Repeat([]byte{2}, sha256.Size)
+	otherUserHash := bytes.Repeat([]byte{3}, sha256.Size)
+	eligibleHash := bytes.Repeat([]byte{4}, sha256.Size)
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		for _, code := range []domain.ActivationCode{
+			{ID: "formal-redemption-code", CodeHash: formalHash, Kind: domain.ActivationCodeFormal, CreatedAt: now},
+			{ID: "unused-unit-redemption-code", CodeHash: unusedHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
+			{ID: "other-user-redemption-code", CodeHash: otherUserHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
+			{ID: "eligible-redemption-code", CodeHash: eligibleHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
+		} {
+			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ConsumeActivationCode(context.Background(), formalHash, user.ID, now); err != nil {
+			return err
+		}
+		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{otherUserHash}, "user-2", now); err != nil {
+			return err
+		}
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{eligibleHash}, user.ID, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name   string
+		codeID string
+	}{
+		{name: "formal", codeID: "formal-redemption-code"},
+		{name: "unused unit", codeID: "unused-unit-redemption-code"},
+		{name: "other user", codeID: "other-user-redemption-code"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			targetDate := "2026-08-01"
+			for _, redemption := range []domain.UnitRedemption{
+				{
+					CodeID: test.codeID, UserID: user.ID, BatchID: "batch-1",
+					Purpose: domain.UnitPurposeMailbox, RedeemedAt: now,
+				},
+				{
+					CodeID: test.codeID, UserID: user.ID, BatchID: "batch-1",
+					Purpose: domain.UnitPurposeSending, TargetDate: &targetDate, RedeemedAt: now,
+				},
+			} {
+				err := db.WithTx(context.Background(), func(tx store.Tx) error {
+					if redemption.Purpose == domain.UnitPurposeMailbox {
+						return tx.InsertMailboxUnitRedemption(context.Background(), redemption)
+					}
+					return tx.InsertSendingRedemption(context.Background(), redemption)
+				})
+				if err == nil {
+					t.Fatalf("recorded ineligible %q code %q", redemption.Purpose, test.codeID)
+				}
+			}
+		})
+	}
+
+	redemption := domain.UnitRedemption{
+		CodeID: "eligible-redemption-code", UserID: user.ID, BatchID: "batch-1",
+		Purpose: domain.UnitPurposeMailbox, RedeemedAt: now,
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertMailboxUnitRedemption(context.Background(), redemption)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertMailboxUnitRedemption(context.Background(), redemption)
+	}); err == nil {
+		t.Fatal("recorded duplicate unit redemption")
+	}
+}
+
+func TestSendingRedemptionRejectsNonCanonicalTargetDates(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	now := time.Date(2026, time.July, 30, 3, 45, 0, 0, time.UTC)
+	dates := []string{"2026-8-1", "2026-02-30", ""}
+	hashes := make([][]byte, len(dates))
+	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		for index := range hashes {
+			hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
+			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+				ID: fmt.Sprintf("invalid-date-code-%d", index), CodeHash: hashes[index],
+				Kind: domain.ActivationCodeUnit, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ConsumeUnitCodes(context.Background(), hashes, user.ID, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for index, targetDate := range dates {
+		t.Run(fmt.Sprintf("date_%d", index), func(t *testing.T) {
+			err := db.WithTx(context.Background(), func(tx store.Tx) error {
+				return tx.InsertSendingRedemption(context.Background(), domain.UnitRedemption{
+					CodeID: fmt.Sprintf("invalid-date-code-%d", index), UserID: user.ID, BatchID: "batch-1",
+					Purpose: domain.UnitPurposeSending, TargetDate: &targetDate, RedeemedAt: now,
+				})
+			})
+			if !errors.Is(err, store.ErrConflict) {
+				t.Fatalf("InsertSendingRedemption(%q) error = %v, want store.ErrConflict", targetDate, err)
 			}
 		})
 	}
@@ -1104,6 +1386,19 @@ func assertActivationKinds(t *testing.T, database *sql.DB) {
 		VALUES ('new-extension-code', x'04', 'extension', 0, 0)
 	`); err == nil {
 		t.Fatal("expected extension activation code rejection")
+	}
+}
+
+func assertActivationCodeUnredeemed(t *testing.T, database *sql.DB, codeID string) {
+	t.Helper()
+	var unredeemed bool
+	if err := database.QueryRowContext(context.Background(), `
+		SELECT redeemed_at IS NULL FROM activation_codes WHERE id = ?
+	`, codeID).Scan(&unredeemed); err != nil {
+		t.Fatal(err)
+	}
+	if !unredeemed {
+		t.Fatalf("activation code %q was redeemed", codeID)
 	}
 }
 

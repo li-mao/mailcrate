@@ -653,20 +653,25 @@ func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, user
 	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, now)
 }
 
+const maxCodesPerConsumption = 100
+
 // ConsumeCodes redeems every requested code and returns them in input order.
-// The surrounding transaction rolls back the update if its caller later
-// rejects or cannot persist the corresponding capacity records.
+// A savepoint keeps the operation atomic even when its caller handles a
+// rejection and continues the surrounding transaction.
 func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind domain.ActivationCodeKind, userID string, now time.Time) ([]domain.ActivationCode, error) {
-	if len(hashes) == 0 {
-		return []domain.ActivationCode{}, nil
+	if len(hashes) == 0 || len(hashes) > maxCodesPerConsumption {
+		return nil, store.ErrConflict
 	}
 	seen := make(map[string]struct{}, len(hashes))
 	for _, hash := range hashes {
 		key := string(hash)
 		if _, duplicate := seen[key]; duplicate {
-			return nil, store.ErrNotFound
+			return nil, store.ErrConflict
 		}
 		seen[key] = struct{}{}
+	}
+	if _, err := t.tx.ExecContext(ctx, `SAVEPOINT consume_codes`); err != nil {
+		return nil, fmt.Errorf("begin consume activation codes savepoint: %w", err)
 	}
 
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(hashes)), ",")
@@ -683,14 +688,14 @@ func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind dom
 		  AND (expires_at IS NULL OR expires_at > ?)
 	`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("consume activation codes: %w", err)
+		return nil, t.rollbackConsumeCodes(ctx, fmt.Errorf("consume activation codes: %w", err))
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return nil, fmt.Errorf("read activation result: %w", err)
+		return nil, t.rollbackConsumeCodes(ctx, fmt.Errorf("read activation result: %w", err))
 	}
 	if changed != int64(len(hashes)) {
-		return nil, store.ErrNotFound
+		return nil, t.rollbackConsumeCodes(ctx, store.ErrNotFound)
 	}
 
 	codes := make([]domain.ActivationCode, 0, len(hashes))
@@ -707,7 +712,7 @@ func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind dom
 			&code.ID, &code.CodeHash, &code.Kind, &code.Disabled, &createdAt,
 			&expiresAt, &redeemedAt,
 		); err != nil {
-			return nil, fmt.Errorf("read consumed activation code: %w", err)
+			return nil, t.rollbackConsumeCodes(ctx, fmt.Errorf("read consumed activation code: %w", err))
 		}
 		code.CreatedAt = fromUnixNano(createdAt)
 		if expiresAt.Valid {
@@ -720,7 +725,22 @@ func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind dom
 		code.RedeemedAt = &redeemedAtValue
 		codes = append(codes, code)
 	}
+	if _, err := t.tx.ExecContext(ctx, `RELEASE SAVEPOINT consume_codes`); err != nil {
+		return nil, t.rollbackConsumeCodes(ctx, fmt.Errorf("release consume activation codes savepoint: %w", err))
+	}
 	return codes, nil
+}
+
+func (t transaction) rollbackConsumeCodes(ctx context.Context, cause error) error {
+	var rollbackErr error
+	if _, err := t.tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT consume_codes`); err != nil {
+		rollbackErr = fmt.Errorf("rollback consume activation codes savepoint: %w", err)
+	}
+	var releaseErr error
+	if _, err := t.tx.ExecContext(ctx, `RELEASE SAVEPOINT consume_codes`); err != nil {
+		releaseErr = fmt.Errorf("release consume activation codes savepoint after rollback: %w", err)
+	}
+	return errors.Join(cause, rollbackErr, releaseErr)
 }
 
 func (t transaction) CountMailboxUnits(ctx context.Context, batchID string) (int, error) {
@@ -734,14 +754,10 @@ func (t transaction) CountMailboxUnits(ctx context.Context, batchID string) (int
 }
 
 func (t transaction) InsertMailboxUnitRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
-	if _, err := t.tx.ExecContext(ctx, `
-		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
-		optionalString(redemption.TargetDate), unixNano(redemption.RedeemedAt)); err != nil {
-		return fmt.Errorf("insert mailbox unit redemption: %w", err)
+	if redemption.Purpose != domain.UnitPurposeMailbox || redemption.TargetDate != nil {
+		return store.ErrConflict
 	}
-	return nil
+	return t.insertUnitRedemption(ctx, redemption, "insert mailbox unit redemption")
 }
 
 func (t transaction) SendingLayers(ctx context.Context, batchID string) (map[string]int, error) {
@@ -771,14 +787,40 @@ func (t transaction) SendingLayers(ctx context.Context, batchID string) (map[str
 }
 
 func (t transaction) InsertSendingRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
-	if _, err := t.tx.ExecContext(ctx, `
+	if redemption.Purpose != domain.UnitPurposeSending || !canonicalTargetDate(redemption.TargetDate) {
+		return store.ErrConflict
+	}
+	return t.insertUnitRedemption(ctx, redemption, "insert sending redemption")
+}
+
+func (t transaction) insertUnitRedemption(ctx context.Context, redemption domain.UnitRedemption, operation string) error {
+	result, err := t.tx.ExecContext(ctx, `
 		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		SELECT ?, ?, ?, ?, ?, ?
+		FROM activation_codes
+		WHERE id = ? AND kind = 'unit' AND redeemed_by_user_id = ? AND redeemed_at IS NOT NULL
 	`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
-		optionalString(redemption.TargetDate), unixNano(redemption.RedeemedAt)); err != nil {
-		return fmt.Errorf("insert sending redemption: %w", err)
+		optionalString(redemption.TargetDate), unixNano(redemption.RedeemedAt),
+		redemption.CodeID, redemption.UserID)
+	if err != nil {
+		return fmt.Errorf("%s: %w", operation, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read %s result: %w", operation, err)
+	}
+	if changed != 1 {
+		return store.ErrNotFound
 	}
 	return nil
+}
+
+func canonicalTargetDate(value *string) bool {
+	if value == nil {
+		return false
+	}
+	parsed, err := time.Parse("2006-01-02", *value)
+	return err == nil && parsed.Format("2006-01-02") == *value
 }
 
 func optionalTime(value *time.Time) any {
