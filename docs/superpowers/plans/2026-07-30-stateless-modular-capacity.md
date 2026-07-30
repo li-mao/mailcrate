@@ -27,10 +27,10 @@
 
 ---
 
-### Task 1: Rebuild Persistence Without Nodes
+### Task 1: Add Capacity and Password Storage Foundation
 
 **Files:**
-- Create: `internal/store/libsql/migrations/006_stateless_capacity.sql`
+- Create: `internal/store/libsql/migrations/006_capacity_foundation.sql`
 - Modify: `internal/store/libsql/migrate.go`
 - Modify: `internal/domain/model.go`
 - Modify: `internal/store/store.go`
@@ -38,23 +38,24 @@
 - Test: `internal/store/libsql/store_test.go`
 
 **Interfaces:**
-- Produces `domain.User` without `HomeNodeID`, `domain.Batch` without `NodeID`/`ExtensionCount`, and `domain.Mailbox` without `NodeID` plus `PasswordPlaintext *string`.
+- Keeps node fields and methods temporarily so the repository remains compilable until Task 2 removes schema and consumers together.
+- Produces `domain.Mailbox.PasswordPlaintext *string` alongside the existing Task-2-to-be-removed `NodeID`.
 - Produces `domain.ActivationCodeUnit = "unit"`, `domain.UnitPurposeMailbox = "mailbox"`, and `domain.UnitPurposeSending = "sending"`.
 - Produces transaction methods used later: `ConsumeUnitCodes`, `CountMailboxUnits`, `InsertMailboxUnitRedemption`, `SendingLayers`, and `InsertSendingRedemption`.
 
-- [ ] **Step 1: Write migration and store RED tests**
+- [ ] **Step 1: Write additive migration and store RED tests**
 
-Add tests that migrate a version-005 database containing a node, assigned user, live batch, mailbox, and formal code, then assert preserved data and the absence of node columns/tables. Add a fresh-schema test for nullable plaintext and unit-redemption constraints:
+Add tests that migrate a version-005 database containing a node, assigned user, live batch, mailbox, and formal code, then assert all existing data remains readable, node compatibility remains intact for one task, and the new password/code/redemption schema exists. Add a fresh-schema test for nullable plaintext and unit-redemption constraints:
 
 ```go
-func TestMigration006RemovesNodesAndPreservesMailboxLifecycle(t *testing.T) {
+func TestMigration006AddsCapacityWithoutLosingLifecycle(t *testing.T) {
     db := openDatabaseAtVersion005(t)
     seedVersion005Lifecycle(t, db)
     require.NoError(t, Migrate(context.Background(), db))
-    assertTableMissing(t, db, "nodes")
-    assertColumns(t, db, "users", "id", "username", "password_hash", "role", "created_at")
-    assertColumns(t, db, "batches", "id", "user_id", "kind", "created_at", "expires_at", "cleaned_at")
-    assertColumns(t, db, "mailboxes", "id", "batch_id", "local_part", "address", "password_hash", "password_plaintext", "created_at")
+    assertTableExists(t, db, "nodes")
+    assertColumnExists(t, db, "mailboxes", "password_plaintext")
+    assertActivationKinds(t, db, "formal", "unit")
+    assertTableExists(t, db, "unit_redemptions")
     assertPreservedLifecycle(t, db, "user-1", "batch-1", "mailbox-1")
 }
 ```
@@ -71,9 +72,9 @@ GOCACHE=.cache/go-build go test ./internal/store/libsql -run 'TestMigration006|T
 
 Expected: FAIL because migration 006, stateless models, and unit persistence do not exist.
 
-- [ ] **Step 3: Add the schema rebuild and exact domain/store contracts**
+- [ ] **Step 3: Add the compatible schema upgrade and exact domain/store contracts**
 
-Migration 006 must disable no connection-level safety. Rebuild referenced tables within the migration transaction by creating new tables, copying rows, dropping old tables in foreign-key-safe order, and renaming replacements. Create:
+Migration 006 must not disable connection-level safety. Add nullable `mailboxes.password_plaintext`, rebuild only `activation_codes` so its kind check permits `formal` and `unit` and rejects `extension`, preserving existing formal rows. Existing unused extension rows may be copied as disabled audit rows only after converting their kind to `unit` is forbidden; migration must fail with a sanitized error if such rows exist, because silently changing monetary meaning is unsafe. Create:
 
 ```sql
 CREATE TABLE unit_redemptions (
@@ -107,11 +108,11 @@ type UnitRedemption struct {
 }
 ```
 
-Change password update to `UpdateMailboxPassword(ctx, mailboxID, passwordHash, passwordPlaintext string) error`.
+Change password update to `UpdateMailboxPassword(ctx, mailboxID, passwordHash, passwordPlaintext string) error`. Leave node store methods untouched in this task.
 
 - [ ] **Step 4: Register migration 006 and implement libSQL methods**
 
-Embed `006_stateless_capacity.sql`, append it after migration 005, update scans/inserts, remove all node store methods, and implement atomic code selection by kind:
+Embed `006_capacity_foundation.sql`, append it after migration 005, update mailbox scans/inserts, and implement atomic code selection by kind:
 
 ```go
 ConsumeCodes(ctx context.Context, hashes [][]byte, kind domain.ActivationCodeKind, userID string, now time.Time) ([]domain.ActivationCode, error)
@@ -131,7 +132,7 @@ Expected: PASS.
 
 ```bash
 git add internal/domain internal/store
-git commit -m "feat: migrate to stateless capacity storage"
+git commit -m "feat: add modular capacity storage"
 ```
 
 ---
@@ -139,6 +140,12 @@ git commit -m "feat: migrate to stateless capacity storage"
 ### Task 2: Remove Node Services and Make Application Assembly Stateless
 
 **Files:**
+- Create: `internal/store/libsql/migrations/007_remove_nodes.sql`
+- Modify: `internal/store/libsql/migrate.go`
+- Modify: `internal/store/libsql/store.go`
+- Modify: `internal/store/libsql/store_test.go`
+- Modify: `internal/store/store.go`
+- Modify: `internal/domain/model.go`
 - Delete: `internal/service/node.go`
 - Delete: `internal/service/node_test.go`
 - Delete: `internal/httpapi/admin_node_handler.go`
@@ -154,12 +161,13 @@ git commit -m "feat: migrate to stateless capacity storage"
 - Test: `tests/integration/control_plane_test.go`
 
 **Interfaces:**
-- Consumes Task 1 stateless `Store`, `User`, `Batch`, and `Mailbox`.
+- Consumes Task 1 capacity/password storage while its compatibility node fields still exist.
+- Produces final stateless `domain.User` without `HomeNodeID`, `domain.Batch` without `NodeID`/`ExtensionCount`, `domain.Mailbox` without `NodeID`, and store interfaces with no node operations.
 - Produces `service.ProtocolConfig{SMTPHostname, IMAPHostname string}` injected into batch/code services; no request path references a node.
 
 - [ ] **Step 1: Write RED assembly and routing tests**
 
-Assert development and production configuration no longer accept or require `NODE_ID`; global `SMTP_HOSTNAME` and `IMAP_HOSTNAME` remain required by server validation. Add tests that `/api/v1/admin/nodes` and `/api/v1/nodes/x/health` return 404, bootstrap users have no node state, and two `application.New` instances over the same database/cache can read the same user.
+Assert migration 007 preserves a version-006 assigned user, live batch, mailbox plaintext/hash, formal code, and unit redemption while removing the `nodes` table and every `home_node_id`/`node_id`/`extension_count` column. Assert development and production configuration no longer accept or require `NODE_ID`; global `SMTP_HOSTNAME` and `IMAP_HOSTNAME` remain required by server validation. Add tests that `/api/v1/admin/nodes` and `/api/v1/nodes/x/health` return 404, bootstrap users have no node state, and two `application.New` instances over the same database/cache can read the same user.
 
 ```go
 func TestTwoApplicationsShareEveryUserWithoutNodeAffinity(t *testing.T) {
@@ -179,7 +187,7 @@ Expected: FAIL because node configuration, services, and routes still exist.
 
 - [ ] **Step 3: Remove node code and update contracts**
 
-Delete node handlers/services and route branches. Remove `NodeID` from `config.Config`; retain:
+Implement migration 007 by rebuilding users, batches, and mailboxes in foreign-key-safe order within the existing immediate transaction, copying every non-node field and preserving nullable plaintext and unit-redemption cascades. Then delete node handlers/services and route branches, remove node store methods and domain fields, and remove `NodeID` from `config.Config`; retain:
 
 ```go
 type ProtocolConfig struct {
