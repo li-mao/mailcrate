@@ -57,7 +57,7 @@ func TestFormalActivationHTTPReturnsFiveCredentialsOnceAndForbidsAdmin(t *testin
 	}
 	var body struct {
 		Batch       service.BatchView           `json:"batch"`
-		Credentials []service.OneTimeCredential `json:"credentials"`
+		Credentials []service.MailboxCredential `json:"credentials"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -71,6 +71,12 @@ func TestFormalActivationHTTPReturnsFiveCredentialsOnceAndForbidsAdmin(t *testin
 	for _, credential := range body.Credentials {
 		if credential.Password == "" {
 			t.Fatalf("empty one-time credential in %#v", body.Credentials)
+		}
+	}
+	for _, mailbox := range body.Batch.Mailboxes {
+		credential := credentialForMailbox(t, body.Credentials, mailbox.ID)
+		if mailboxPassword(t, mailbox) == nil || *mailboxPassword(t, mailbox) != credential.Password {
+			t.Fatalf("formal mailbox %q password = %#v, want activation credential", mailbox.ID, mailboxPassword(t, mailbox))
 		}
 	}
 

@@ -83,7 +83,7 @@ func TestBatchAPIPostCreatesOnceAndGetOnlyReadsCurrentBatch(t *testing.T) {
 	}
 	var first struct {
 		Batch       service.BatchView           `json:"batch"`
-		Credentials []service.OneTimeCredential `json:"credentials"`
+		Credentials []service.MailboxCredential `json:"credentials"`
 	}
 	if err := json.Unmarshal(firstResponse.Body.Bytes(), &first); err != nil {
 		t.Fatal(err)
@@ -94,6 +94,12 @@ func TestBatchAPIPostCreatesOnceAndGetOnlyReadsCurrentBatch(t *testing.T) {
 	if strings.Contains(strings.ToLower(firstResponse.Body.String()), "password_hash") {
 		t.Fatalf("initial response leaked a password hash: %s", firstResponse.Body.String())
 	}
+	for _, mailbox := range first.Batch.Mailboxes {
+		credential := credentialForMailbox(t, first.Credentials, mailbox.ID)
+		if mailboxPassword(t, mailbox) == nil || *mailboxPassword(t, mailbox) != credential.Password {
+			t.Fatalf("initial mailbox %q password = %#v, want creation credential", mailbox.ID, mailboxPassword(t, mailbox))
+		}
+	}
 
 	repeatResponse := batchAPIRequest(t, harness.router, session, http.MethodPost, "/api/v1/batch", "")
 	if repeatResponse.Code != http.StatusOK {
@@ -101,13 +107,19 @@ func TestBatchAPIPostCreatesOnceAndGetOnlyReadsCurrentBatch(t *testing.T) {
 	}
 	var repeat struct {
 		Batch       service.BatchView           `json:"batch"`
-		Credentials []service.OneTimeCredential `json:"credentials"`
+		Credentials []service.MailboxCredential `json:"credentials"`
 	}
 	if err := json.Unmarshal(repeatResponse.Body.Bytes(), &repeat); err != nil {
 		t.Fatal(err)
 	}
 	if repeat.Batch.ID != first.Batch.ID || len(repeat.Credentials) != 0 {
 		t.Fatalf("repeat POST = %#v, want unchanged batch and no credentials", repeat)
+	}
+	for _, mailbox := range first.Batch.Mailboxes {
+		repeatedMailbox := mailboxViewForID(t, repeat.Batch.Mailboxes, mailbox.ID)
+		if mailboxPassword(t, mailbox) == nil || mailboxPassword(t, repeatedMailbox) == nil || *mailboxPassword(t, repeatedMailbox) != *mailboxPassword(t, mailbox) {
+			t.Fatalf("repeat mailbox %q password = %#v, want %#v", mailbox.ID, mailboxPassword(t, repeatedMailbox), mailboxPassword(t, mailbox))
+		}
 	}
 
 	refreshResponse := httptest.NewRecorder()
@@ -126,7 +138,13 @@ func TestBatchAPIPostCreatesOnceAndGetOnlyReadsCurrentBatch(t *testing.T) {
 	if refresh.Batch.ID != first.Batch.ID {
 		t.Fatalf("current GET = %#v, want batch %q", refresh, first.Batch.ID)
 	}
-	for _, forbidden := range []string{"password", "credentials"} {
+	for _, mailbox := range first.Batch.Mailboxes {
+		refreshedMailbox := mailboxViewForID(t, refresh.Batch.Mailboxes, mailbox.ID)
+		if mailboxPassword(t, mailbox) == nil || mailboxPassword(t, refreshedMailbox) == nil || *mailboxPassword(t, refreshedMailbox) != *mailboxPassword(t, mailbox) {
+			t.Fatalf("GET mailbox %q password = %#v, want %#v", mailbox.ID, mailboxPassword(t, refreshedMailbox), mailboxPassword(t, mailbox))
+		}
+	}
+	for _, forbidden := range []string{"password_hash", "credentials"} {
 		if strings.Contains(strings.ToLower(refreshResponse.Body.String()), forbidden) {
 			t.Fatalf("current GET exposed %q: %s", forbidden, refreshResponse.Body.String())
 		}
@@ -156,7 +174,7 @@ func TestMailboxPasswordResetAPIOnlyRotatesOwnedLiveMailbox(t *testing.T) {
 		t.Fatalf("reset status = %d; body = %s", resetResponse.Code, resetResponse.Body.String())
 	}
 	var reset struct {
-		Credential service.OneTimeCredential `json:"credential"`
+		Credential service.MailboxCredential `json:"credential"`
 	}
 	if err := json.Unmarshal(resetResponse.Body.Bytes(), &reset); err != nil {
 		t.Fatal(err)
@@ -164,9 +182,30 @@ func TestMailboxPasswordResetAPIOnlyRotatesOwnedLiveMailbox(t *testing.T) {
 	if reset.Credential.MailboxID != mailbox.ID || reset.Credential.Address != mailbox.Address || reset.Credential.Password == "" {
 		t.Fatalf("reset credential = %#v, mailbox = %#v", reset.Credential, mailbox)
 	}
+	if mailboxPassword(t, mailbox) == nil || reset.Credential.Password == *mailboxPassword(t, mailbox) {
+		t.Fatalf("reset credential did not rotate initial password: mailbox=%#v reset=%#v", mailbox, reset.Credential)
+	}
+	refresh := batchAPIRequest(t, harness.router, ownerSession, http.MethodGet, "/api/v1/batch", "")
+	if refresh.Code != http.StatusOK {
+		t.Fatalf("post-reset GET status = %d; body = %s", refresh.Code, refresh.Body.String())
+	}
+	var refreshed struct {
+		Batch service.BatchView `json:"batch"`
+	}
+	if err := json.Unmarshal(refresh.Body.Bytes(), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	refreshedMailbox := mailboxViewForID(t, refreshed.Batch.Mailboxes, mailbox.ID)
+	if mailboxPassword(t, refreshedMailbox) == nil || *mailboxPassword(t, refreshedMailbox) != reset.Credential.Password {
+		t.Fatalf("post-reset mailbox password = %#v, want %q", mailboxPassword(t, refreshedMailbox), reset.Credential.Password)
+	}
 
 	addBatchAPIUser(t, harness.database, "user-2", domain.RoleUser, "other password")
 	otherSession := batchAPILogin(t, harness.router, "user-2", "other password")
+	otherCurrent := batchAPIRequest(t, harness.router, otherSession, http.MethodGet, "/api/v1/batch", "")
+	if otherCurrent.Code != http.StatusNotFound || strings.Contains(otherCurrent.Body.String(), reset.Credential.Password) {
+		t.Fatalf("cross-user current response = %d %s", otherCurrent.Code, otherCurrent.Body.String())
+	}
 	denied := batchAPIRequest(t, harness.router, otherSession, http.MethodPost, "/api/v1/mailboxes/"+mailbox.ID+"/password-reset", "")
 	if denied.Code != http.StatusNotFound || decodeAPIError(t, denied).Code != "mailbox_not_found" {
 		t.Fatalf("cross-user reset response = %d %s", denied.Code, denied.Body.String())
@@ -211,6 +250,43 @@ func TestBatchRoutesEnforceMethodAndEmptyResetBody(t *testing.T) {
 	if nonempty.Code != http.StatusBadRequest || decodeAPIError(t, nonempty).Code != "request_invalid" {
 		t.Fatalf("nonempty reset response = %d %s", nonempty.Code, nonempty.Body.String())
 	}
+}
+
+func mailboxViewForID(t *testing.T, mailboxes []service.MailboxView, mailboxID string) service.MailboxView {
+	t.Helper()
+	for _, mailbox := range mailboxes {
+		if mailbox.ID == mailboxID {
+			return mailbox
+		}
+	}
+	t.Fatalf("mailbox view %q not found in %#v", mailboxID, mailboxes)
+	return service.MailboxView{}
+}
+
+func mailboxPassword(t *testing.T, mailbox service.MailboxView) *string {
+	t.Helper()
+	encoded, err := json.Marshal(mailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Password *string `json:"password"`
+	}
+	if err := json.Unmarshal(encoded, &view); err != nil {
+		t.Fatal(err)
+	}
+	return view.Password
+}
+
+func credentialForMailbox(t *testing.T, credentials []service.MailboxCredential, mailboxID string) service.MailboxCredential {
+	t.Helper()
+	for _, credential := range credentials {
+		if credential.MailboxID == mailboxID {
+			return credential
+		}
+	}
+	t.Fatalf("credential for mailbox %q not found in %#v", mailboxID, credentials)
+	return service.MailboxCredential{}
 }
 
 type batchAPIHarness struct {

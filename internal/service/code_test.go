@@ -97,13 +97,21 @@ func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) 
 	for _, mailbox := range view.Mailboxes {
 		credential := credentialForMailbox(t, credentials, mailbox.ID)
 		persisted := persistedMailbox(t, harness.database, "user-1", mailbox.ID, harness.now)
-		if persisted.PasswordHash == credential.Password || !strings.HasPrefix(persisted.PasswordHash, "$argon2id$") || !domain.Verify(persisted.PasswordHash, credential.Password) {
-			t.Fatalf("mailbox %q did not persist only a matching Argon2id hash", mailbox.ID)
+		if mailboxPassword(t, mailbox) == nil || *mailboxPassword(t, mailbox) != credential.Password ||
+			persisted.PasswordPlaintext == nil || *persisted.PasswordPlaintext != credential.Password ||
+			persisted.PasswordHash == credential.Password || !strings.HasPrefix(persisted.PasswordHash, "$argon2id$") || !domain.Verify(persisted.PasswordHash, credential.Password) {
+			t.Fatalf("mailbox %q did not persist a matching Argon2id password", mailbox.ID)
 		}
 	}
 	current, err := harness.batches.Current(context.Background(), "user-1")
 	if err != nil || current.ID != view.ID {
 		t.Fatalf("current batch = %#v, %v; want formal %q", current, err, view.ID)
+	}
+	for _, mailbox := range view.Mailboxes {
+		currentMailbox := mailboxViewForID(t, current.Mailboxes, mailbox.ID)
+		if mailboxPassword(t, currentMailbox) == nil || mailboxPassword(t, mailbox) == nil || *mailboxPassword(t, currentMailbox) != *mailboxPassword(t, mailbox) {
+			t.Fatalf("current formal mailbox %q password = %#v, want %#v", mailbox.ID, mailboxPassword(t, currentMailbox), mailboxPassword(t, mailbox))
+		}
 	}
 }
 

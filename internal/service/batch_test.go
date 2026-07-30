@@ -87,9 +87,91 @@ func TestEnsureTrialCreatesExactlyTwoMailboxes(t *testing.T) {
 			t.Fatalf("credential = %#v, mailbox = %#v", credential, mailbox)
 		}
 		persisted := persistedMailbox(t, harness.database, "user-1", mailbox.ID, wantCreatedAt)
-		if persisted.PasswordHash == credential.Password || !domain.Verify(persisted.PasswordHash, credential.Password) {
-			t.Fatal("mailbox password was not persisted only as a matching Argon2id hash")
+		if persisted.PasswordHash == credential.Password || !strings.HasPrefix(persisted.PasswordHash, "$argon2id$") || !domain.Verify(persisted.PasswordHash, credential.Password) {
+			t.Fatal("mailbox password was not persisted as a matching Argon2id hash")
 		}
+		if persisted.PasswordPlaintext == nil || *persisted.PasswordPlaintext != credential.Password {
+			t.Fatalf("mailbox plaintext = %#v, want creation credential", persisted.PasswordPlaintext)
+		}
+	}
+}
+
+func TestCurrentReturnsPersistedMailboxPasswordsToOwner(t *testing.T) {
+	harness := newBatchServiceHarness(t, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC))
+
+	created, credentials, err := harness.service.EnsureTrial(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := harness.service.Current(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Mailboxes) != len(current.Mailboxes) || len(credentials) != len(created.Mailboxes) {
+		t.Fatalf("created/current mailboxes = %d/%d, credentials = %d", len(created.Mailboxes), len(current.Mailboxes), len(credentials))
+	}
+	for _, mailbox := range created.Mailboxes {
+		createdPassword := mailboxPassword(t, mailbox)
+		if createdPassword == nil || *createdPassword == "" {
+			t.Fatalf("created mailbox password = %#v, want current password", createdPassword)
+		}
+		currentMailbox := mailboxViewForID(t, current.Mailboxes, mailbox.ID)
+		currentPassword := mailboxPassword(t, currentMailbox)
+		if currentPassword == nil || *currentPassword != *createdPassword {
+			t.Fatalf("current password = %#v, want %q", currentPassword, *createdPassword)
+		}
+		credential := credentialForMailbox(t, credentials, mailbox.ID)
+		persisted := persistedMailbox(t, harness.database, "user-1", mailbox.ID, harness.clock.Now())
+		if credential.Password != *createdPassword || !domain.Verify(persisted.PasswordHash, *currentPassword) {
+			t.Fatalf("persisted credential mismatch for mailbox %q", mailbox.ID)
+		}
+	}
+}
+
+func TestCurrentOmitsPasswordForMigratedHashOnlyMailbox(t *testing.T) {
+	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	harness := newBatchServiceHarness(t, now)
+	passwordHash, err := domain.Hash("migrated-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedLiveMailbox(t, harness.database, now, domain.Mailbox{
+		ID: "migrated-mailbox", BatchID: "migrated-batch", LocalPart: "migrated",
+		Address: "migrated@mail.test", PasswordHash: passwordHash, CreatedAt: now,
+	})
+
+	current, err := harness.service.Current(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Mailboxes) != 1 || mailboxPassword(t, current.Mailboxes[0]) != nil {
+		t.Fatalf("migrated current view = %#v, want password omitted", current)
+	}
+	encoded, err := json.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "password") {
+		t.Fatalf("migrated current JSON leaked password field: %s", encoded)
+	}
+}
+
+func TestCurrentRejectsBlankPersistedMailboxPassword(t *testing.T) {
+	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	harness := newBatchServiceHarness(t, now)
+	passwordHash, err := domain.Hash("valid-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank := " \t "
+	seedLiveMailbox(t, harness.database, now, domain.Mailbox{
+		ID: "corrupt-mailbox", BatchID: "corrupt-batch", LocalPart: "corrupt",
+		Address: "corrupt@mail.test", PasswordHash: passwordHash, PasswordPlaintext: &blank, CreatedAt: now,
+	})
+
+	current, err := harness.service.Current(context.Background(), "user-1")
+	if err == nil || current.ID != "" || len(current.Mailboxes) != 0 {
+		t.Fatalf("corrupt current = %#v, %v; want no view and an error", current, err)
 	}
 }
 
@@ -156,7 +238,7 @@ func TestConcurrentEnsureTrialCreatesOneBatchAndReturnsPasswordsOnce(t *testing.
 	start := make(chan struct{})
 	results := make(chan struct {
 		view        BatchView
-		credentials []OneTimeCredential
+		credentials []MailboxCredential
 		err         error
 	}, workers)
 	var group sync.WaitGroup
@@ -168,7 +250,7 @@ func TestConcurrentEnsureTrialCreatesOneBatchAndReturnsPasswordsOnce(t *testing.
 			view, credentials, err := harness.service.EnsureTrial(context.Background(), "user-1")
 			results <- struct {
 				view        BatchView
-				credentials []OneTimeCredential
+				credentials []MailboxCredential
 				err         error
 			}{view: view, credentials: credentials, err: err}
 		}()
@@ -196,7 +278,7 @@ func TestConcurrentEnsureTrialCreatesOneBatchAndReturnsPasswordsOnce(t *testing.
 	}
 }
 
-func TestCurrentReturnsOnlyLiveBatchManagementDataAndDoesNotCreate(t *testing.T) {
+func TestCurrentReturnsLiveBatchAndDoesNotCreate(t *testing.T) {
 	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	harness := newBatchServiceHarness(t, now)
 	if _, err := harness.service.Current(context.Background(), "user-1"); !errors.Is(err, ErrBatchNotFound) {
@@ -217,7 +299,7 @@ func TestCurrentReturnsOnlyLiveBatchManagementDataAndDoesNotCreate(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{"password", "hash", "subject", "body", "sender", "recipient"} {
+	for _, forbidden := range []string{"hash", "subject", "body", "sender", "recipient"} {
 		if strings.Contains(strings.ToLower(string(encoded)), forbidden) {
 			t.Fatalf("Current JSON exposes forbidden field %q: %s", forbidden, encoded)
 		}
@@ -265,7 +347,10 @@ func TestResetMailboxPasswordChangesOnlyOwnedLiveMailboxCredential(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.ID != view.ID || current.CreatedAt != view.CreatedAt || current.ExpiresAt != view.ExpiresAt || current.Mailboxes[0] != mailbox {
+	currentMailbox := mailboxViewForID(t, current.Mailboxes, mailbox.ID)
+	if current.ID != view.ID || current.CreatedAt != view.CreatedAt || current.ExpiresAt != view.ExpiresAt ||
+		currentMailbox.ID != mailbox.ID || currentMailbox.Address != mailbox.Address ||
+		mailboxPassword(t, currentMailbox) == nil || *mailboxPassword(t, currentMailbox) != reset.Password {
 		t.Fatalf("password reset changed batch or mailbox metadata: before=%#v after=%#v", view, current)
 	}
 
@@ -348,7 +433,7 @@ func createBatchUser(t *testing.T, database *libsql.Store, id string, role domai
 	}
 }
 
-func credentialForMailbox(t *testing.T, credentials []OneTimeCredential, mailboxID string) OneTimeCredential {
+func credentialForMailbox(t *testing.T, credentials []MailboxCredential, mailboxID string) MailboxCredential {
 	t.Helper()
 	for _, credential := range credentials {
 		if credential.MailboxID == mailboxID {
@@ -356,7 +441,7 @@ func credentialForMailbox(t *testing.T, credentials []OneTimeCredential, mailbox
 		}
 	}
 	t.Fatalf("credential for mailbox %q not found in %#v", mailboxID, credentials)
-	return OneTimeCredential{}
+	return MailboxCredential{}
 }
 
 func persistedMailbox(t *testing.T, database *libsql.Store, userID, mailboxID string, now time.Time) domain.Mailbox {
@@ -370,4 +455,45 @@ func persistedMailbox(t *testing.T, database *libsql.Store, userID, mailboxID st
 		t.Fatal(err)
 	}
 	return mailbox
+}
+
+func mailboxViewForID(t *testing.T, mailboxes []MailboxView, mailboxID string) MailboxView {
+	t.Helper()
+	for _, mailbox := range mailboxes {
+		if mailbox.ID == mailboxID {
+			return mailbox
+		}
+	}
+	t.Fatalf("mailbox view %q not found in %#v", mailboxID, mailboxes)
+	return MailboxView{}
+}
+
+func mailboxPassword(t *testing.T, mailbox MailboxView) *string {
+	t.Helper()
+	encoded, err := json.Marshal(mailbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Password *string `json:"password"`
+	}
+	if err := json.Unmarshal(encoded, &view); err != nil {
+		t.Fatal(err)
+	}
+	return view.Password
+}
+
+func seedLiveMailbox(t *testing.T, database *libsql.Store, now time.Time, mailbox domain.Mailbox) {
+	t.Helper()
+	if err := database.WithTx(context.Background(), func(tx store.Tx) error {
+		if err := tx.InsertBatch(context.Background(), domain.Batch{
+			ID: mailbox.BatchID, UserID: "user-1", Kind: domain.BatchTrial,
+			CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		}); err != nil {
+			return err
+		}
+		return tx.InsertMailbox(context.Background(), mailbox)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

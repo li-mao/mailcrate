@@ -67,7 +67,7 @@ func (h *batchHandler) ensureTrial(response http.ResponseWriter, request *http.R
 		return
 	}
 	if credentials == nil {
-		credentials = []service.OneTimeCredential{}
+		credentials = []service.MailboxCredential{}
 	}
 	writeJSON(response, http.StatusOK, map[string]any{"batch": batch, "credentials": credentials})
 }

@@ -149,7 +149,7 @@ func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID
 
 // ActivateFormal atomically consumes a formal code and replaces the current
 // live trial with a seven-day, five-mailbox formal batch.
-func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, []OneTimeCredential, error) {
+func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, []MailboxCredential, error) {
 	canonicalCode, ok := canonicalActivationCode(plainCode)
 	if !ok {
 		return BatchView{}, nil, ErrActivationRejected
@@ -157,7 +157,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 	now := s.clock.Now().UTC()
 	codeHash := s.digest(canonicalCode)
 	var pendingView BatchView
-	var pendingCredentials []OneTimeCredential
+	var pendingCredentials []MailboxCredential
 	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
 		user, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -205,7 +205,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 	return pendingView, pendingCredentials, nil
 }
 
-func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []OneTimeCredential, []domain.Mailbox, error) {
+func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []MailboxCredential, []domain.Mailbox, error) {
 	batchID, err := randomUUID()
 	if err != nil {
 		return domain.Batch{}, nil, nil, err
@@ -218,7 +218,7 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 		return domain.Batch{}, nil, nil, err
 	}
 	mailboxes := make([]domain.Mailbox, 0, formalMailboxCount)
-	credentials := make([]OneTimeCredential, 0, formalMailboxCount)
+	credentials := make([]MailboxCredential, 0, formalMailboxCount)
 	for range formalMailboxCount {
 		localPart, err := randomUUID()
 		if err != nil {
@@ -238,13 +238,13 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 		}
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
-			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, CreatedAt: now,
+			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, nil, err
 		}
 		mailboxes = append(mailboxes, mailbox)
-		credentials = append(credentials, OneTimeCredential{
+		credentials = append(credentials, MailboxCredential{
 			MailboxID: mailbox.ID, Address: mailbox.Address, Password: password,
 		})
 	}

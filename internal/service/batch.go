@@ -32,10 +32,11 @@ type BatchStore interface {
 	WithTx(context.Context, func(store.Tx) error) error
 }
 
-// MailboxView intentionally contains no protocol secret or message data.
+// MailboxView is the owner-scoped mailbox management representation.
 type MailboxView struct {
-	ID      string `json:"id"`
-	Address string `json:"address"`
+	ID       string  `json:"id"`
+	Address  string  `json:"address"`
+	Password *string `json:"password,omitempty"`
 }
 
 // QuotaSummary describes the limits associated with a batch kind. A zero
@@ -67,8 +68,8 @@ type BatchView struct {
 	Thunderbird ThunderbirdConfig `json:"thunderbird"`
 }
 
-// OneTimeCredential is returned only from a successful creation or reset.
-type OneTimeCredential struct {
+// MailboxCredential is included in creation and reset responses for API compatibility.
+type MailboxCredential struct {
 	MailboxID string `json:"mailbox_id"`
 	Address   string `json:"address"`
 	Password  string `json:"password"`
@@ -99,10 +100,8 @@ func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain stri
 	return &BatchService{batches: batches, clock: timeSource, mailDomain: mailDomain, protocol: protocol}, nil
 }
 
-// EnsureTrial returns the current live batch, creating a trial only when none
-// exists. Plaintext mailbox credentials are returned only by the transaction
-// that creates the batch.
-func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchView, []OneTimeCredential, error) {
+// EnsureTrial returns the current live batch, creating a trial only when none exists.
+func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchView, []MailboxCredential, error) {
 	user, err := s.batches.GetUserByID(ctx, userID)
 	if err != nil {
 		return BatchView{}, nil, fmt.Errorf("find batch user: %w", err)
@@ -112,7 +111,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 	}
 	now := s.clock.Now().UTC()
 	var view BatchView
-	var credentials []OneTimeCredential
+	var credentials []MailboxCredential
 	err = s.batches.WithTx(ctx, func(tx store.Tx) error {
 		lockedUser, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -194,9 +193,9 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 
 // ResetMailboxPassword rotates one mailbox credential without changing any
 // mailbox or batch metadata.
-func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailboxID string) (OneTimeCredential, error) {
+func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailboxID string) (MailboxCredential, error) {
 	now := s.clock.Now().UTC()
-	var credential OneTimeCredential
+	var credential MailboxCredential
 	err := s.batches.WithTx(ctx, func(tx store.Tx) error {
 		user, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -223,19 +222,19 @@ func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailbox
 		if err := tx.UpdateMailboxPassword(ctx, mailbox.ID, passwordHash, password); err != nil {
 			return err
 		}
-		credential = OneTimeCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password}
+		credential = MailboxCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password}
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, ErrBatchForbidden) || errors.Is(err, ErrMailboxNotFound) {
-			return OneTimeCredential{}, err
+			return MailboxCredential{}, err
 		}
-		return OneTimeCredential{}, fmt.Errorf("reset mailbox password: %w", err)
+		return MailboxCredential{}, fmt.Errorf("reset mailbox password: %w", err)
 	}
 	return credential, nil
 }
 
-func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []OneTimeCredential, []domain.Mailbox, error) {
+func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []MailboxCredential, []domain.Mailbox, error) {
 	batchID, err := randomUUID()
 	if err != nil {
 		return domain.Batch{}, nil, nil, err
@@ -248,7 +247,7 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 		return domain.Batch{}, nil, nil, err
 	}
 	mailboxes := make([]domain.Mailbox, 0, trialMailboxCount)
-	credentials := make([]OneTimeCredential, 0, trialMailboxCount)
+	credentials := make([]MailboxCredential, 0, trialMailboxCount)
 	for range trialMailboxCount {
 		localPart, err := randomUUID()
 		if err != nil {
@@ -268,13 +267,13 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 		}
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
-			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, CreatedAt: now,
+			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, nil, err
 		}
 		mailboxes = append(mailboxes, mailbox)
-		credentials = append(credentials, OneTimeCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password})
+		credentials = append(credentials, MailboxCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password})
 	}
 	return batch, credentials, mailboxes, nil
 }
@@ -296,7 +295,15 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		if mailbox.BatchID != batch.ID {
 			return BatchView{}, fmt.Errorf("mailbox ownership metadata is inconsistent")
 		}
-		mailboxViews[index] = MailboxView{ID: mailbox.ID, Address: mailbox.Address}
+		view := MailboxView{ID: mailbox.ID, Address: mailbox.Address}
+		if mailbox.PasswordPlaintext != nil {
+			if strings.TrimSpace(*mailbox.PasswordPlaintext) == "" {
+				return BatchView{}, fmt.Errorf("mailbox password plaintext is invalid")
+			}
+			password := *mailbox.PasswordPlaintext
+			view.Password = &password
+		}
+		mailboxViews[index] = view
 	}
 	sort.Slice(mailboxViews, func(i, j int) bool { return mailboxViews[i].Address < mailboxViews[j].Address })
 	return BatchView{
