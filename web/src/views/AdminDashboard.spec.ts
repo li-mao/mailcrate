@@ -1,5 +1,5 @@
 import { createPinia } from 'pinia'
-import { render, screen } from '@testing-library/vue'
+import { render, screen, waitFor } from '@testing-library/vue'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AdminDashboard from './AdminDashboard.vue'
@@ -61,6 +61,36 @@ describe('AdminDashboard', () => {
     expect(screen.getByRole('dialog', { name: kindLabel })).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/activation-codes', expect.objectContaining({
       body: JSON.stringify({ kind, count }),
+    }))
+  })
+
+  it('labels delayed results with the submitted kind when controls change during the request', async () => {
+    const code = { id: 'code-formal', code: 'FORMAL-DELAYED-CODE', created_at: '2026-07-28T00:00:00Z' }
+    let resolveGeneration!: (response: Response) => void
+    const generationResponse = new Promise<Response>((resolve) => { resolveGeneration = resolve })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockReturnValueOnce(generationResponse)
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'formal')
+    await user.clear(screen.getByLabelText('生成数量'))
+    await user.type(screen.getByLabelText('生成数量'), '2')
+    await user.click(screen.getByRole('button', { name: '生成兑换码' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
+    await user.clear(screen.getByLabelText('生成数量'))
+    await user.type(screen.getByLabelText('生成数量'), '3')
+    resolveGeneration(jsonResponse({ codes: [code] }, 201))
+
+    expect(await screen.findByText('FORMAL-DELAYED-CODE')).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '正式兑换码' })).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/activation-codes', expect.objectContaining({
+      body: JSON.stringify({ kind: 'formal', count: 2 }),
     }))
   })
 

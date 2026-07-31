@@ -46,14 +46,16 @@ async function refresh() {
   refreshing.value = false
 }
 async function generateCodes() {
+  const submittedKind = codeKind.value
+  const submittedCount = codeCount.value
   generating.value = true
   error.value = ''
   try {
     const response = await apiRequest<{ codes: PlainCode[] }>('/api/v1/admin/activation-codes', {
-      method: 'POST', body: JSON.stringify({ kind: codeKind.value, count: codeCount.value }),
+      method: 'POST', body: JSON.stringify({ kind: submittedKind, count: submittedCount }),
     })
     codes.value = response.codes
-    generatedCodeKind.value = codeKind.value
+    generatedCodeKind.value = submittedKind
   } catch (caught) {
     error.value = errorText(caught)
   } finally {
