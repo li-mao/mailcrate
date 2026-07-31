@@ -19,6 +19,13 @@ describe('capacity form helpers', () => {
     })
   })
 
+  it('disables sending for a trial batch even when it contains daily data', () => {
+    const trialWithDaily = { ...formalBatch, kind: 'trial' as const }
+    expect(sendingQuote(trialWithDaily, '2026-07-31', 1, 1)).toMatchObject({
+      enabled: false, reason: '当前批次不支持容量兑换',
+    })
+  })
+
   it('disables malformed dates, ranges outside daily coverage, and 99-unit overflow', () => {
     expect(sendingQuote(formalBatch, '2026-02-30', 1, 1)).toMatchObject({ enabled: false, reason: '开始日期无效' })
     expect(sendingQuote(formalBatch, '2026-08-06', 2, 1)).toMatchObject({ enabled: false, reason: '日期范围不在当前批次内' })
