@@ -7,7 +7,6 @@ export interface SessionUser {
   id: string
   username: string
   role: UserRole
-  home_node_id: string
 }
 
 export const useSessionStore = defineStore('session', {

@@ -25,7 +25,9 @@ const copiedCode = ref('')
 const error = ref('')
 
 function localTime(value: string) {
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
+  return new Intl.DateTimeFormat('zh-CN', {
+    dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai',
+  }).format(new Date(value))
 }
 function errorText(caught: unknown) {
   if (caught instanceof ApiError && caught.status === 403) return '当前账户没有管理员权限。'

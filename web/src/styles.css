@@ -92,13 +92,6 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th { padding: 8px 9px; border-bottom: 1px solid #bfc9c4; color: var(--muted); text-align: left; font-size: 10px; text-transform: uppercase; }
 td { max-width: 230px; padding: 11px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
 td small { margin-top: 4px; }
-.switch { display: inline-flex; position: relative; }
-.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.switch span { display: block; position: relative; width: 38px; height: 22px; border-radius: 11px; background: #9ea9a3; cursor: pointer; }
-.switch span::after { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: white; content: ""; transition: transform .15s; }
-.switch input:checked + span { background: var(--green); }
-.switch input:checked + span::after { transform: translateX(16px); }
-.switch input:focus-visible + span { outline: 3px solid rgba(11,117,201,.22); }
 .modal-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; padding: 20px; place-items: center; background: rgba(17, 26, 22, .55); }
 .modal { width: min(620px, 100%); max-height: calc(100vh - 40px); overflow: auto; padding: 20px; border-radius: 7px; background: var(--surface); box-shadow: 0 16px 40px rgba(9, 18, 14, .24); }
 .modal-header { align-items: center; margin-bottom: 14px; }

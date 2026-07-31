@@ -9,9 +9,12 @@ quota execution, protocol TLS, and cleanup workers remain future work.
 
 Build with `make build`. Deploy `build/mailsendbox` together with the complete
 `web/dist` directory and set `WEB_DIST_DIR` to that directory. Startup must
-fail when the bundle, database, Redis, bootstrap accounts, or security
-configuration cannot be initialized. Static assets are an explicit deployable
-artifact; `/api` and `/health` must never fall through to the SPA.
+fail when the bundle, database, bootstrap accounts, or security configuration
+cannot be initialized. Redis client construction is lazy: an unreachable
+Redis endpoint may not prevent process startup, but readiness must remain
+unavailable and session/rate-limited operations must fail closed until Redis
+is reachable. Static assets are an explicit deployable artifact; `/api` and
+`/health` must never fall through to the SPA.
 
 All application instances are interchangeable. Configure every instance with:
 

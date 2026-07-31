@@ -33,10 +33,10 @@ func TestHealthLiveDoesNotProbeDependencies(t *testing.T) {
 	assertHealthSecurityHeaders(t, response)
 }
 
-func TestRemovedNodeRoutesUseGenericAPINotFound(t *testing.T) {
+func TestRemovedLegacyRoutesUseGenericAPINotFound(t *testing.T) {
 	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
-		SessionSecret: "removed-node-route-test-secret",
+		SessionSecret: "removed-legacy-route-test-secret",
 	})
 	for _, test := range []struct {
 		method string

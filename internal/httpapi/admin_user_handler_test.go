@@ -53,9 +53,6 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 			t.Fatalf("response exposes forbidden field %q: %s", forbidden, adminResponse.Body.String())
 		}
 	}
-	if strings.Contains(adminResponse.Body.String(), "home_node_id") {
-		t.Fatalf("response exposes removed node state: %s", adminResponse.Body.String())
-	}
 	for _, required := range []string{`"id":"admin-1"`, `"username":"user-1"`, `"batch"`} {
 		if !strings.Contains(adminResponse.Body.String(), required) {
 			t.Fatalf("response missing %s: %s", required, adminResponse.Body.String())

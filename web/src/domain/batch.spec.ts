@@ -3,7 +3,7 @@ import type { BatchView, CapacitySummary, DailyQuotaView, MailboxView, Thunderbi
 import { formalBatch, trialBatch } from '../test/fixtures'
 
 describe('current batch view contracts', () => {
-  it('accepts current trial and formal JSON without legacy node or extension fields', () => {
+  it('accepts the current trial and formal JSON contracts', () => {
     const trial: BatchView = trialBatch
     const formal: BatchView = formalBatch
     const mailbox: MailboxView = formal.mailboxes[0]

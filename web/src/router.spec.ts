@@ -17,12 +17,12 @@ describe('role route guards', () => {
 
   it('keeps administrators out of the mailbox batch page and users out of admin', async () => {
     const session = useSessionStore()
-    session.user = { id: 'admin-1', username: 'admin', role: 'admin', home_node_id: '' }
+    session.user = { id: 'admin-1', username: 'admin', role: 'admin' }
     vi.spyOn(session, 'initialize').mockResolvedValue()
     const router = createAppRouter()
     await router.push('/dashboard')
     expect(router.currentRoute.value.name).toBe('admin')
-    session.user = { id: 'user-1', username: 'user', role: 'user', home_node_id: 'node-01' }
+    session.user = { id: 'user-1', username: 'user', role: 'user' }
     await router.push('/dashboard')
     await router.push('/admin')
     expect(router.currentRoute.value.name).toBe('dashboard')

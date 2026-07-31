@@ -138,7 +138,7 @@ func TestActivationCodeRoutesEnforceJSONMethodAndEmptyBodyBoundaries(t *testing.
 		{name: "generation empty body", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", contentType: true, wantStatus: http.StatusBadRequest},
 		{name: "generation missing content type", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"formal","count":1}`, wantStatus: http.StatusUnsupportedMediaType},
 		{name: "generation invalid count", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"formal","count":0}`, contentType: true, wantStatus: http.StatusBadRequest},
-		{name: "generation invalid kind", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"extension","count":1}`, contentType: true, wantStatus: http.StatusBadRequest},
+		{name: "generation invalid kind", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"invalid","count":1}`, contentType: true, wantStatus: http.StatusBadRequest},
 		{name: "generation unknown field", session: adminSession, method: http.MethodPost, path: "/api/v1/admin/activation-codes", body: `{"kind":"formal","count":1,"extra":true}`, contentType: true, wantStatus: http.StatusBadRequest},
 		{name: "generation method", session: adminSession, method: http.MethodGet, path: "/api/v1/admin/activation-codes", contentType: true, wantStatus: http.StatusMethodNotAllowed},
 		{name: "activation empty body", session: userSession, method: http.MethodPost, path: "/api/v1/formal-activation", contentType: true, wantStatus: http.StatusBadRequest},

@@ -950,7 +950,7 @@ func TestUnitRedemptionEnforcesPurposeAndAggregatesSendingLayers(t *testing.T) {
 		purpose    string
 		targetDate any
 	}{
-		{name: "unknown purpose", codeID: "invalid-purpose-code", purpose: "extension", targetDate: nil},
+		{name: "unknown purpose", codeID: "invalid-purpose-code", purpose: "invalid", targetDate: nil},
 		{name: "mailbox target date", codeID: "invalid-mailbox-date-code", purpose: "mailbox", targetDate: "2026-08-01"},
 		{name: "sending without date", codeID: "invalid-sending-date-code", purpose: "sending", targetDate: nil},
 	} {
@@ -1521,9 +1521,9 @@ func assertActivationKinds(t *testing.T, database *sql.DB) {
 	}
 	if _, err := database.ExecContext(ctx, `
 		INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
-		VALUES ('new-extension-code', x'04', 'extension', 0, 0)
+		VALUES ('invalid-kind-code', x'04', 'invalid', 0, 0)
 	`); err == nil {
-		t.Fatal("expected extension activation code rejection")
+		t.Fatal("expected invalid activation code kind rejection")
 	}
 }
 

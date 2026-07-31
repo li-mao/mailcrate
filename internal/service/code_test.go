@@ -92,7 +92,7 @@ func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) 
 		t.Fatalf("formal lifetime = created %v, expires %v", view.CreatedAt, view.ExpiresAt)
 	}
 	if view.Thunderbird.SMTPHostname != "smtp.mail.test" || view.Thunderbird.IMAPHostname != "imap.mail.test" {
-		t.Fatalf("formal batch moved off the user's node: %#v", view.Thunderbird)
+		t.Fatalf("formal batch protocol configuration = %#v", view.Thunderbird)
 	}
 	for _, oldMailbox := range trial.Mailboxes {
 		if _, err := harness.batches.ResetMailboxPassword(context.Background(), "user-1", oldMailbox.ID); !errors.Is(err, ErrMailboxNotFound) {

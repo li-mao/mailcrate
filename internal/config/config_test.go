@@ -24,14 +24,6 @@ func TestLoadRejectsMissingActivationCodePepper(t *testing.T) {
 	}
 }
 
-func TestLoadDoesNotRequireNodeIdentity(t *testing.T) {
-	setValidEnv(t)
-	t.Setenv("NODE_ID", "")
-	if _, err := Load(); err != nil {
-		t.Fatalf("Load required removed NODE_ID: %v", err)
-	}
-}
-
 func TestLoadRejectsIncompleteBootstrapAccounts(t *testing.T) {
 	setValidEnv(t)
 	t.Setenv("BOOTSTRAP_USER_3_PASSWORD", "")

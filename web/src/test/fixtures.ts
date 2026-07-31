@@ -10,14 +10,10 @@ export const trialBatch = {
   ],
   quota: { mailbox_hourly_limit: 5, batch_lifetime_limit: 20, batch_daily_limit: 0 },
   thunderbird: {
-    smtp_hostname: 'smtp.node-01.mail.test', smtp_port: 587, smtp_encryption: 'starttls',
-    imap_hostname: 'imap.node-01.mail.test', imap_port: 993, imap_encryption: 'tls',
+    smtp_hostname: 'smtp.mail.test', smtp_port: 587, smtp_encryption: 'starttls',
+    imap_hostname: 'imap.mail.test', imap_port: 993, imap_encryption: 'tls',
   },
 }
-
-export const trialCredentials = trialBatch.mailboxes.map((mailbox, index) => ({
-  mailbox_id: mailbox.id, address: mailbox.address, password: `one-time-${index + 1}`,
-}))
 
 export const formalBatch = {
   id: 'batch-formal', kind: 'formal' as const,

@@ -20,7 +20,7 @@ const (
 )
 
 // ActivationCodeKind identifies the operation authorized by an activation
-// code. Extension remains only to identify incompatible legacy rows.
+// code.
 type ActivationCodeKind string
 
 const (

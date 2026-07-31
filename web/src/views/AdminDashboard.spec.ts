@@ -5,8 +5,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AdminDashboard from './AdminDashboard.vue'
 import { jsonResponse } from '../test/fixtures'
 
+const sensitiveValues = {
+  passwordHash: 'SENSITIVE_PASSWORD_HASH_SENTINEL',
+  mailboxAddress: 'sensitive-mailbox@mail.test',
+  subject: 'SENSITIVE_SUBJECT_SENTINEL',
+}
+
 const users = [{
   id: 'user-1', username: 'operator', role: 'user', created_at: '2026-07-28T00:00:00Z',
+  password_hash: sensitiveValues.passwordHash,
+  mailbox_address: sensitiveValues.mailboxAddress,
+  subject: sensitiveValues.subject,
   batch: {
     kind: 'trial',
     created_at: '2026-07-28T00:00:00Z',
@@ -21,7 +30,7 @@ describe('AdminDashboard', () => {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
   }))
 
-  it('loads only users and renders current batch metadata without legacy columns', async () => {
+  it('renders only current user and batch metadata', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -34,9 +43,12 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('生命周期 20')).toBeVisible()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users', expect.anything())
-    expect(screen.queryByRole('columnheader', { name: /节点|node/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole('columnheader', { name: /续期|extension/i })).not.toBeInTheDocument()
-    expect(screen.queryByText(/password|hash|邮件地址|subject|正文|raw mime/i)).toBeNull()
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      '用户', '角色', '批次', '时间', '额度上限',
+    ])
+    expect(screen.queryByText(sensitiveValues.passwordHash)).not.toBeInTheDocument()
+    expect(screen.queryByText(sensitiveValues.mailboxAddress)).not.toBeInTheDocument()
+    expect(screen.queryByText(sensitiveValues.subject)).not.toBeInTheDocument()
   })
 
   it.each([
@@ -62,6 +74,21 @@ describe('AdminDashboard', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/activation-codes', expect.objectContaining({
       body: JSON.stringify({ kind, count }),
     }))
+  })
+
+  it.each([0, 101])('does not submit code count %i outside the 1..100 boundary', async (count) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users }))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await user.clear(screen.getByLabelText('生成数量'))
+    await user.type(screen.getByLabelText('生成数量'), String(count))
+
+    expect(screen.getByLabelText('生成数量')).toBeInvalid()
+    await user.click(screen.getByRole('button', { name: '生成兑换码' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('labels delayed results with the submitted kind when controls change during the request', async () => {
@@ -95,7 +122,7 @@ describe('AdminDashboard', () => {
   })
 
   it('clears generated activation codes from memory when the dialog closes', async () => {
-    const code = { id: 'code-1', code: 'ONE-TIME-CODE', created_at: '2026-07-28T00:00:00Z' }
+    const code = { id: 'code-1', code: 'DISPLAY-ONCE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
@@ -104,11 +131,28 @@ describe('AdminDashboard', () => {
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
     await screen.findByText('operator')
     await userEvent.click(screen.getByRole('button', { name: '生成兑换码' }))
-    expect(await screen.findByText('ONE-TIME-CODE')).toBeVisible()
+    expect(await screen.findByText('DISPLAY-ONCE-CODE')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '禁用兑换码 code-1' }))
     expect(await screen.findByText('已禁用')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '关闭兑换码' }))
-    expect(screen.queryByText('ONE-TIME-CODE')).not.toBeInTheDocument()
+    expect(screen.queryByText('DISPLAY-ONCE-CODE')).not.toBeInTheDocument()
     expect(screen.queryByText('code-1')).not.toBeInTheDocument()
+  })
+
+  it('copies the selected generated activation code', async () => {
+    const code = { id: 'code-copy', code: 'COPY-SENTINEL-CODE', created_at: '2026-07-28T00:00:00Z' }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await userEvent.click(screen.getByRole('button', { name: '生成兑换码' }))
+    await userEvent.click(await screen.findByRole('button', { name: '复制兑换码 code-copy' }))
+
+    expect(writeText).toHaveBeenCalledWith('COPY-SENTINEL-CODE')
   })
 })

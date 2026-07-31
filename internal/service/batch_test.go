@@ -18,7 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestTrialUsesGlobalProtocolConfigurationWithoutNode(t *testing.T) {
+func TestTrialUsesGlobalProtocolConfiguration(t *testing.T) {
 	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "stateless-trial.db"), "")
 	if err != nil {
 		t.Fatal(err)

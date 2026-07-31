@@ -20,13 +20,14 @@ describe('UserDashboard', () => {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
   }))
 
-  it('uses the current batch UI without legacy extension or one-time-password copy', async () => {
+  it('renders current mailbox passwords masked by default', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: currentTrial })))
     renderDashboard()
 
     await screen.findByText(currentTrial.mailboxes[0].address)
-    expect(screen.queryByText(/延期次数|一次性凭据|密码只显示一次/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/one-time-/)).not.toBeInTheDocument()
+    expect(screen.getAllByLabelText('密码已隐藏')).toHaveLength(2)
+    expect(screen.queryByText('trial-password-1')).not.toBeInTheDocument()
+    expect(screen.queryByText('trial-password-2')).not.toBeInTheDocument()
   })
 
   it('replaces only the reset mailbox password in the current batch', async () => {

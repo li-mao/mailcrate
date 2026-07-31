@@ -20,7 +20,7 @@ func TestSPAHandlerServesIndexRoutesAndAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, path := range []string{"/", "/dashboard", "/admin/nodes"} {
+	for _, path := range []string{"/", "/dashboard", "/admin"} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "control plane") || response.Header().Get("Content-Type") != "text/html; charset=utf-8" {
