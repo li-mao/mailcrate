@@ -1,0 +1,53 @@
+import { render, screen } from '@testing-library/vue'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import MailboxList from './MailboxList.vue'
+import type { MailboxView } from '../domain/batch'
+
+const mailboxes: MailboxView[] = [
+  { id: 'mailbox-1', address: 'first@mail.test', password: 'mailbox-secret' },
+  { id: 'mailbox-2', address: 'second@mail.test', password: 'other-secret' },
+]
+const quota = { mailbox_hourly_limit: 5, batch_lifetime_limit: 20, batch_daily_limit: 0 }
+
+describe('MailboxList', () => {
+  beforeEach(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  }))
+
+  it('keeps each current password masked until its own reveal button is pressed', async () => {
+    const user = userEvent.setup()
+    render(MailboxList, { props: { mailboxes, quota } })
+
+    expect(screen.queryByText('mailbox-secret')).not.toBeInTheDocument()
+    expect(screen.queryByText('other-secret')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /显示 first@mail\.test 的密码/ }))
+    expect(screen.getByText('mailbox-secret')).toBeVisible()
+    expect(screen.queryByText('other-secret')).not.toBeInTheDocument()
+  })
+
+  it('copies a revealed current password', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(MailboxList, { props: { mailboxes, quota } })
+
+    await user.click(screen.getByRole('button', { name: /显示 first@mail\.test 的密码/ }))
+    await user.click(screen.getByRole('button', { name: /复制 first@mail\.test 的密码/ }))
+
+    expect(writeText).toHaveBeenCalledWith('mailbox-secret')
+  })
+
+  it('asks the user to reset a mailbox without a current password and emits that mailbox', async () => {
+    const user = userEvent.setup()
+    const onReset = vi.fn()
+    const missingPassword = { id: 'mailbox-3', address: 'missing@mail.test' }
+    render(MailboxList, { props: { mailboxes: [missingPassword], quota, onReset } })
+
+    expect(screen.getByText('当前密码不可用，请重置密码。')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '重置 missing@mail.test 的密码' }))
+
+    expect(onReset).toHaveBeenCalledWith(missingPassword)
+  })
+})

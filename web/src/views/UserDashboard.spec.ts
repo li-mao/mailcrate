@@ -1,76 +1,87 @@
 import { createPinia } from 'pinia'
-import { render, screen, waitFor } from '@testing-library/vue'
+import { render, screen } from '@testing-library/vue'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UserDashboard from './UserDashboard.vue'
-import { jsonResponse, trialBatch, trialCredentials } from '../test/fixtures'
+import { formalBatch, jsonResponse, trialBatch } from '../test/fixtures'
+
+const currentTrial = {
+  ...trialBatch,
+  mailboxes: trialBatch.mailboxes.map((mailbox, index) => ({ ...mailbox, password: `trial-password-${index + 1}` })),
+}
+
+function renderDashboard() {
+  return render(UserDashboard, { global: { plugins: [createPinia()] } })
+}
 
 describe('UserDashboard', () => {
-  beforeEach(() => Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } }))
+  beforeEach(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+  }))
 
-  it('creates the first trial after GET returns 404 and warns that passwords display once', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ error: { code: 'batch_not_found', message: 'not found' } }, 404))
-      .mockResolvedValueOnce(jsonResponse({ batch: trialBatch, credentials: trialCredentials }))
-    vi.stubGlobal('fetch', fetchMock)
-    render(UserDashboard, { global: { plugins: [createPinia()] } })
+  it('uses the current batch UI without legacy extension or one-time-password copy', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: currentTrial })))
+    renderDashboard()
 
-    expect(await screen.findByText('密码只显示一次')).toBeVisible()
-    expect(screen.getByText('one-time-1')).toBeVisible()
-    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/api/v1/batch', '/api/v1/batch'])
-    expect(fetchMock.mock.calls[1][1]).toEqual(expect.objectContaining({ method: 'POST' }))
-  })
-
-  it.each([
-    [403, '当前账户没有执行此操作的权限。'],
-    [503, 'service unavailable'],
-  ])('ends initial loading and shows the trial creation failure for POST %i', async (status, message) => {
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ error: { code: 'batch_not_found', message: 'not found' } }, 404))
-      .mockResolvedValueOnce(jsonResponse({ error: { code: 'request_failed', message } }, status)))
-
-    render(UserDashboard, { global: { plugins: [createPinia()] } })
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(message)
-    await waitFor(() => expect(screen.queryByText('正在读取批次...')).not.toBeInTheDocument())
-  })
-
-  it('refreshes with GET only and never reveals an old password', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ batch: trialBatch }))
-    vi.stubGlobal('fetch', fetchMock)
-    render(UserDashboard, { global: { plugins: [createPinia()] } })
-    await screen.findByText(trialBatch.mailboxes[0].address)
-    await userEvent.click(screen.getByRole('button', { name: '刷新批次' }))
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true)
+    await screen.findByText(currentTrial.mailboxes[0].address)
+    expect(screen.queryByText(/延期次数|一次性凭据|密码只显示一次/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/one-time-/)).not.toBeInTheDocument()
   })
 
-  it('shows reset and formal activation credentials once, then clears them on close', async () => {
-    const reset = { mailbox_id: 'mailbox-1', address: trialBatch.mailboxes[0].address, password: 'reset-once' }
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ batch: trialBatch }))
-      .mockResolvedValueOnce(jsonResponse({ credential: reset }))
-      .mockResolvedValueOnce(jsonResponse({ batch: { ...trialBatch, kind: 'formal' }, credentials: [{ ...reset, password: 'formal-once' }] }))
-    vi.stubGlobal('fetch', fetchMock)
-    render(UserDashboard, { global: { plugins: [createPinia()] } })
-    await screen.findByText(trialBatch.mailboxes[0].address)
-    await userEvent.click(screen.getAllByRole('button', { name: '重置密码' })[0])
-    expect(await screen.findByText('reset-once')).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: '关闭一次性凭据' }))
-    expect(screen.queryByText('reset-once')).not.toBeInTheDocument()
+  it('replaces only the reset mailbox password in the current batch', async () => {
+    const user = userEvent.setup()
+    const reset = { mailbox_id: 'mailbox-1', address: currentTrial.mailboxes[0].address, password: 'replacement-password' }
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ batch: currentTrial }))
+      .mockResolvedValueOnce(jsonResponse({ credential: reset })))
+    renderDashboard()
 
-    await userEvent.type(screen.getByLabelText('正式版开通码'), 'FORMAL-CODE')
-    await userEvent.click(screen.getByRole('button', { name: '开通正式版' }))
-    expect(await screen.findByText('formal-once')).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: '关闭一次性凭据' }))
-    expect(screen.queryByText('formal-once')).not.toBeInTheDocument()
+    await screen.findByText(currentTrial.mailboxes[0].address)
+    await user.click(screen.getByRole('button', { name: `重置 ${currentTrial.mailboxes[0].address} 的密码` }))
+    await user.click(screen.getByRole('button', { name: `显示 ${currentTrial.mailboxes[0].address} 的密码` }))
+
+    expect(screen.getByText('replacement-password')).toBeVisible()
+    expect(screen.queryByText(currentTrial.mailboxes[1].password)).not.toBeInTheDocument()
   })
 
-  it('never renders mail content fields or navigation', async () => {
+  it('shows a recoverable error instead of exporting a batch with missing passwords', async () => {
+    const user = userEvent.setup()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: trialBatch })))
-    render(UserDashboard, { global: { plugins: [createPinia()] } })
+    renderDashboard()
+
     await screen.findByText(trialBatch.mailboxes[0].address)
-    expect(screen.queryByText(/邮件正文|message body|subject|邮件主题|原始邮件/i)).toBeNull()
+    await user.click(screen.getByRole('button', { name: '导出邮箱配置' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('有 2 个邮箱缺少当前密码，无法导出')
+  })
+
+  it('downloads the valid current batch configuration', async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => 'blob:mailbox-export')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: formalBatch })))
+    renderDashboard()
+
+    await screen.findByText(formalBatch.mailboxes[0].address)
+    await user.click(screen.getByRole('button', { name: '导出邮箱配置' }))
+
+    expect(createObjectURL).toHaveBeenCalledOnce()
+    expect(click).toHaveBeenCalledOnce()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mailbox-export')
+  })
+
+  it('renders capacity controls only for formal batches', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: currentTrial })))
+    const { unmount } = renderDashboard()
+    await screen.findByText(currentTrial.mailboxes[0].address)
+    expect(screen.queryByRole('heading', { name: '容量管理' })).not.toBeInTheDocument()
+    unmount()
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: formalBatch })))
+    renderDashboard()
+    expect(await screen.findByRole('heading', { name: '容量管理' })).toBeVisible()
   })
 })
