@@ -121,7 +121,7 @@ func (h *codeHandler) activate(response http.ResponseWriter, request *http.Reque
 	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
-	batch, credentials, err := h.codes.ActivateFormal(request.Context(), user.ID, input.Code)
+	batch, err := h.codes.ActivateFormal(request.Context(), user.ID, input.Code)
 	if errors.Is(err, service.ErrActivationRejected) {
 		writeAPIError(response, request, http.StatusConflict, "activation_rejected", "formal activation could not be completed")
 		return
@@ -134,7 +134,7 @@ func (h *codeHandler) activate(response http.ResponseWriter, request *http.Reque
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"batch": batch, "credentials": credentials})
+	writeJSON(response, http.StatusOK, map[string]any{"batch": batch})
 }
 
 func (h *codeHandler) authenticate(response http.ResponseWriter, request *http.Request) (domain.User, bool) {

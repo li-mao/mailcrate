@@ -265,7 +265,7 @@ func newMaximumCapacityHTTPHarness(t *testing.T) maximumCapacityHTTPHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+	if _, err := batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	codes, err := service.NewCodeService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", protocol)

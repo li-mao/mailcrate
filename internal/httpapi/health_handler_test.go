@@ -33,7 +33,7 @@ func TestHealthLiveDoesNotProbeDependencies(t *testing.T) {
 	assertHealthSecurityHeaders(t, response)
 }
 
-func TestRemovedNodeRoutesReturnNotFound(t *testing.T) {
+func TestRemovedNodeRoutesUseGenericAPINotFound(t *testing.T) {
 	router := NewRouter(nil, nil, nil, nil, nil, nil, Config{
 		AppEnv: "development", PublicOrigin: testOrigin,
 		SessionSecret: "removed-node-route-test-secret",
@@ -43,10 +43,7 @@ func TestRemovedNodeRoutesReturnNotFound(t *testing.T) {
 		path   string
 	}{
 		{method: http.MethodGet, path: "/api/v1/admin/nodes"},
-		{method: http.MethodPost, path: "/api/v1/admin/nodes"},
-		{method: http.MethodPatch, path: "/api/v1/admin/nodes/node-1"},
-		{method: http.MethodPost, path: "/api/v1/admin/nodes/node-1/secret-reset"},
-		{method: http.MethodPost, path: "/api/v1/nodes/node-1/health"},
+		{method: http.MethodGet, path: "/api/v1/nodes/old/health"},
 	} {
 		t.Run(test.method+" "+test.path, func(t *testing.T) {
 			request := httptest.NewRequest(test.method, test.path, nil)

@@ -153,15 +153,14 @@ func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID
 
 // ActivateFormal atomically consumes a formal code and replaces the current
 // live trial with a seven-day, five-mailbox formal batch.
-func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, []MailboxCredential, error) {
+func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, error) {
 	canonicalCode, ok := canonicalActivationCode(plainCode)
 	if !ok {
-		return BatchView{}, nil, ErrActivationRejected
+		return BatchView{}, ErrActivationRejected
 	}
 	now := s.clock.Now().UTC()
 	codeHash := s.digest(canonicalCode)
 	var pendingView BatchView
-	var pendingCredentials []MailboxCredential
 	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
 		user, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -188,7 +187,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if err := tx.DeleteBatchData(ctx, trial.ID); err != nil {
 			return err
 		}
-		batch, credentials, mailboxes, err := s.createFormal(ctx, tx, user, now)
+		batch, mailboxes, err := s.createFormal(ctx, tx, user, now)
 		if err != nil {
 			return err
 		}
@@ -197,22 +196,21 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 			return err
 		}
 		pendingView = view
-		pendingCredentials = credentials
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, ErrActivationForbidden) || errors.Is(err, ErrActivationRejected) {
-			return BatchView{}, nil, err
+			return BatchView{}, err
 		}
-		return BatchView{}, nil, fmt.Errorf("activate formal batch: %w", err)
+		return BatchView{}, fmt.Errorf("activate formal batch: %w", err)
 	}
-	return pendingView, pendingCredentials, nil
+	return pendingView, nil
 }
 
-func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []MailboxCredential, []domain.Mailbox, error) {
+func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []domain.Mailbox, error) {
 	batchID, err := randomUUID()
 	if err != nil {
-		return domain.Batch{}, nil, nil, err
+		return domain.Batch{}, nil, err
 	}
 	createdAt, expiresAt, _ := formalWindow(now)
 	batch := domain.Batch{
@@ -220,40 +218,36 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 		CreatedAt: createdAt, ExpiresAt: expiresAt,
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
-		return domain.Batch{}, nil, nil, err
+		return domain.Batch{}, nil, err
 	}
 	mailboxes := make([]domain.Mailbox, 0, formalMailboxCount)
-	credentials := make([]MailboxCredential, 0, formalMailboxCount)
 	for range formalMailboxCount {
 		localPart, err := randomUUID()
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		mailboxID, err := randomUUID()
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		password, err := domain.Generate(mailboxPasswordBytes)
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		passwordHash, err := domain.Hash(password)
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
 			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: createdAt,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		mailboxes = append(mailboxes, mailbox)
-		credentials = append(credentials, MailboxCredential{
-			MailboxID: mailbox.ID, Address: mailbox.Address, Password: password,
-		})
 	}
-	return batch, credentials, mailboxes, nil
+	return batch, mailboxes, nil
 }
 
 func generateActivationCode() (string, error) {

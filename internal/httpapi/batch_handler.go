@@ -57,7 +57,7 @@ func (h *batchHandler) ensureTrial(response http.ResponseWriter, request *http.R
 		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "request body must be empty")
 		return
 	}
-	batch, credentials, err := h.batches.EnsureTrial(request.Context(), userID)
+	batch, err := h.batches.EnsureTrial(request.Context(), userID)
 	if errors.Is(err, service.ErrBatchForbidden) {
 		writeAPIError(response, request, http.StatusForbidden, "forbidden", "mailbox batches are unavailable to administrators")
 		return
@@ -66,10 +66,7 @@ func (h *batchHandler) ensureTrial(response http.ResponseWriter, request *http.R
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
-	if credentials == nil {
-		credentials = []service.MailboxCredential{}
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"batch": batch, "credentials": credentials})
+	writeJSON(response, http.StatusOK, map[string]any{"batch": batch})
 }
 
 func (h *batchHandler) passwordReset(response http.ResponseWriter, request *http.Request, mailboxID string) {

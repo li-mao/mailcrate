@@ -83,8 +83,8 @@ type BatchView struct {
 	Thunderbird ThunderbirdConfig `json:"thunderbird"`
 }
 
-// MailboxCredential is included in creation and reset responses for API compatibility.
-type MailboxCredential struct {
+// CurrentMailboxCredential is returned when rotating a mailbox password.
+type CurrentMailboxCredential struct {
 	MailboxID string `json:"mailbox_id"`
 	Address   string `json:"address"`
 	Password  string `json:"password"`
@@ -116,17 +116,16 @@ func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain stri
 }
 
 // EnsureTrial returns the current live batch, creating a trial only when none exists.
-func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchView, []MailboxCredential, error) {
+func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchView, error) {
 	user, err := s.batches.GetUserByID(ctx, userID)
 	if err != nil {
-		return BatchView{}, nil, fmt.Errorf("find batch user: %w", err)
+		return BatchView{}, fmt.Errorf("find batch user: %w", err)
 	}
 	if user.Role != domain.RoleUser {
-		return BatchView{}, nil, ErrBatchForbidden
+		return BatchView{}, ErrBatchForbidden
 	}
 	now := s.clock.Now().UTC()
 	var view BatchView
-	var credentials []MailboxCredential
 	err = s.batches.WithTx(ctx, func(tx store.Tx) error {
 		lockedUser, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -158,7 +157,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 			return err
 		}
 
-		created, createdCredentials, mailboxes, err := s.createTrial(ctx, tx, lockedUser, now)
+		created, mailboxes, err := s.createTrial(ctx, tx, lockedUser, now)
 		if err != nil {
 			return err
 		}
@@ -166,13 +165,12 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		if err != nil {
 			return err
 		}
-		credentials = createdCredentials
 		return nil
 	})
 	if err != nil {
-		return BatchView{}, nil, fmt.Errorf("ensure trial batch: %w", err)
+		return BatchView{}, fmt.Errorf("ensure trial batch: %w", err)
 	}
-	return view, credentials, nil
+	return view, nil
 }
 
 // Current returns the current live batch without creating one.
@@ -216,9 +214,9 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 
 // ResetMailboxPassword rotates one mailbox credential without changing any
 // mailbox or batch metadata.
-func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailboxID string) (MailboxCredential, error) {
+func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailboxID string) (CurrentMailboxCredential, error) {
 	now := s.clock.Now().UTC()
-	var credential MailboxCredential
+	var credential CurrentMailboxCredential
 	err := s.batches.WithTx(ctx, func(tx store.Tx) error {
 		user, err := tx.GetUserForUpdate(ctx, userID)
 		if err != nil {
@@ -245,60 +243,58 @@ func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailbox
 		if err := tx.UpdateMailboxPassword(ctx, mailbox.ID, passwordHash, password); err != nil {
 			return err
 		}
-		credential = MailboxCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password}
+		credential = CurrentMailboxCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password}
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, ErrBatchForbidden) || errors.Is(err, ErrMailboxNotFound) {
-			return MailboxCredential{}, err
+			return CurrentMailboxCredential{}, err
 		}
-		return MailboxCredential{}, fmt.Errorf("reset mailbox password: %w", err)
+		return CurrentMailboxCredential{}, fmt.Errorf("reset mailbox password: %w", err)
 	}
 	return credential, nil
 }
 
-func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []MailboxCredential, []domain.Mailbox, error) {
+func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []domain.Mailbox, error) {
 	batchID, err := randomUUID()
 	if err != nil {
-		return domain.Batch{}, nil, nil, err
+		return domain.Batch{}, nil, err
 	}
 	batch := domain.Batch{
 		ID: batchID, UserID: user.ID, Kind: domain.BatchTrial,
 		CreatedAt: now, ExpiresAt: now.Add(trialLifetime),
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
-		return domain.Batch{}, nil, nil, err
+		return domain.Batch{}, nil, err
 	}
 	mailboxes := make([]domain.Mailbox, 0, trialMailboxCount)
-	credentials := make([]MailboxCredential, 0, trialMailboxCount)
 	for range trialMailboxCount {
 		localPart, err := randomUUID()
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		mailboxID, err := randomUUID()
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		password, err := domain.Generate(mailboxPasswordBytes)
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		passwordHash, err := domain.Hash(password)
 		if err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
 			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
-			return domain.Batch{}, nil, nil, err
+			return domain.Batch{}, nil, err
 		}
 		mailboxes = append(mailboxes, mailbox)
-		credentials = append(credentials, MailboxCredential{MailboxID: mailbox.ID, Address: mailbox.Address, Password: password})
 	}
-	return batch, credentials, mailboxes, nil
+	return batch, mailboxes, nil
 }
 
 func randomUUID() (string, error) {

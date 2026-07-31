@@ -22,6 +22,8 @@ const repeatFormalActivationMigrationVersion = "005_allow_repeat_formal_activati
 
 const capacityFoundationMigrationVersion = "006_capacity_foundation"
 
+const legacyExtensionCodeKind = "extension"
+
 const removeNodesMigrationVersion = "007_remove_nodes"
 
 //go:embed migrations/001_initial.sql
@@ -115,8 +117,8 @@ func migrateOnce(ctx context.Context, db *sql.DB) error {
 			if migration.version == capacityFoundationMigrationVersion {
 				var incompatible int
 				if err := conn.QueryRowContext(ctx, `
-					SELECT EXISTS(SELECT 1 FROM activation_codes WHERE kind = 'extension')
-				`).Scan(&incompatible); err != nil {
+					SELECT EXISTS(SELECT 1 FROM activation_codes WHERE kind = ?)
+				`, legacyExtensionCodeKind).Scan(&incompatible); err != nil {
 					return fmt.Errorf("validate %s: %w", migration.version, err)
 				}
 				if incompatible != 0 {

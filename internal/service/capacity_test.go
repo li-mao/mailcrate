@@ -17,7 +17,7 @@ import (
 
 func TestBatchViewJSONOmitsFormalCapacityFromTrial(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
-	trial, _, err := harness.batches.EnsureTrial(context.Background(), "user-1")
+	trial, err := harness.batches.EnsureTrial(context.Background(), "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestBatchViewJSONOmitsFormalCapacityFromTrial(t *testing.T) {
 
 func TestCapacityPreflightRejectsTrialBeforePreparingMailboxes(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
-	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	preparer := &countingMailboxPreparer{}
@@ -298,21 +298,21 @@ func (p *countingMailboxPreparer) Prepare(ctx context.Context, mailDomain string
 
 func TestGenerateActivationCodesUsesExplicitKind(t *testing.T) {
 	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 0, 0, time.UTC))
-	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	unitCodes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeUnit, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", unitCodes[0].Code); !errors.Is(err, ErrActivationRejected) {
+	if _, err := harness.codes.ActivateFormal(context.Background(), "user-1", unitCodes[0].Code); !errors.Is(err, ErrActivationRejected) {
 		t.Fatalf("unit code formal activation error = %v, want ErrActivationRejected", err)
 	}
 	formalCodes, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", formalCodes[0].Code); err != nil {
+	if _, err := harness.codes.ActivateFormal(context.Background(), "user-1", formalCodes[0].Code); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -638,7 +638,7 @@ func TestCapacityMapsSendingCodesAcrossDatesThenLayers(t *testing.T) {
 
 func TestCapacityRejectsTrialAdministratorAndExpiredFormalBatch(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
-	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	code := generateCapacityCodes(t, harness, 1)[0]
@@ -799,14 +799,14 @@ func newCapacityServiceHarness(t *testing.T, now time.Time) capacityServiceHarne
 
 func activateCapacityFormal(t *testing.T, harness capacityServiceHarness) {
 	t.Helper()
-	if _, _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	formal, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeFormal, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := harness.codes.ActivateFormal(context.Background(), "user-1", formal[0].Code); err != nil {
+	if _, err := harness.codes.ActivateFormal(context.Background(), "user-1", formal[0].Code); err != nil {
 		t.Fatal(err)
 	}
 }

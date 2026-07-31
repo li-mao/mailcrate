@@ -329,7 +329,7 @@ func TestStoreEnforcesForeignKeysAfterConnectionReplacement(t *testing.T) {
 
 func TestMigration006RejectsLegacyExtensionWithoutChangingMeaning(t *testing.T) {
 	database := openDatabaseAtVersion005(t)
-	seedVersion005Lifecycle(t, database, domain.ActivationCodeExtension)
+	seedVersion005Lifecycle(t, database, "extension")
 
 	err := Migrate(context.Background(), database)
 	if err == nil {
@@ -338,13 +338,13 @@ func TestMigration006RejectsLegacyExtensionWithoutChangingMeaning(t *testing.T) 
 	if strings.Contains(err.Error(), "extension-code-1") || strings.Contains(err.Error(), "010203") {
 		t.Fatalf("migration error leaks activation-code data: %v", err)
 	}
-	var kind domain.ActivationCodeKind
+	var kind string
 	if queryErr := database.QueryRowContext(context.Background(), `
 		SELECT kind FROM activation_codes WHERE id = 'extension-code-1'
 	`).Scan(&kind); queryErr != nil {
 		t.Fatal(queryErr)
 	}
-	if kind != domain.ActivationCodeExtension {
+	if kind != "extension" {
 		t.Fatalf("legacy code kind = %q, want extension", kind)
 	}
 	var applied int
@@ -1401,12 +1401,12 @@ func openDatabaseAtVersion006(t *testing.T) *sql.DB {
 	return database
 }
 
-func seedVersion005Lifecycle(t *testing.T, database *sql.DB, codeKind domain.ActivationCodeKind) {
+func seedVersion005Lifecycle(t *testing.T, database *sql.DB, codeKind string) {
 	t.Helper()
 	ctx := context.Background()
 	createdAt := time.Date(2026, time.July, 29, 0, 0, 0, 0, time.UTC)
 	codeID := "formal-code-1"
-	if codeKind == domain.ActivationCodeExtension {
+	if codeKind == "extension" {
 		codeID = "extension-code-1"
 	}
 	for _, statement := range []struct {

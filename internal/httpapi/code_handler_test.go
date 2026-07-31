@@ -45,7 +45,7 @@ func TestAdminActivationCodeGenerationReturnsOneTimePlaintextAndEnforcesRole(t *
 	}
 }
 
-func TestFormalActivationHTTPReturnsFiveCredentialsOnceAndForbidsAdmin(t *testing.T) {
+func TestFormalActivationHTTPReturnsBatchWithoutLegacyCredentialsAndForbidsAdmin(t *testing.T) {
 	harness := newCodeAPIHarness(t)
 	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
 	code := generateCodeThroughAPI(t, harness.router, adminSession)
@@ -55,29 +55,32 @@ func TestFormalActivationHTTPReturnsFiveCredentialsOnceAndForbidsAdmin(t *testin
 	if response.Code != http.StatusOK {
 		t.Fatalf("activation status = %d, want 200; body = %s", response.Code, response.Body.String())
 	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := raw["credentials"]; exists {
+		t.Fatalf("legacy credentials field present: %s", response.Body.String())
+	}
+	if string(raw["batch"]) == "null" {
+		t.Fatal("batch missing")
+	}
 	var body struct {
-		Batch       service.BatchView           `json:"batch"`
-		Credentials []service.MailboxCredential `json:"credentials"`
+		Batch service.BatchView `json:"batch"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Batch.Kind != domain.BatchFormal || len(body.Batch.Mailboxes) != 5 || len(body.Credentials) != 5 {
+	if body.Batch.Kind != domain.BatchFormal || len(body.Batch.Mailboxes) != 5 || body.Batch.Mailboxes[0].Password == nil {
 		t.Fatalf("activation response = %#v", body)
 	}
 	wantExpiresAt := time.Date(2026, time.August, 3, 16, 0, 0, 0, time.UTC)
 	if !body.Batch.CreatedAt.Equal(time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC)) || !body.Batch.ExpiresAt.Equal(wantExpiresAt) {
 		t.Fatalf("formal window = %v to %v, want real activation time and expiry %v", body.Batch.CreatedAt, body.Batch.ExpiresAt, wantExpiresAt)
 	}
-	for _, credential := range body.Credentials {
-		if credential.Password == "" {
-			t.Fatalf("empty one-time credential in %#v", body.Credentials)
-		}
-	}
 	for _, mailbox := range body.Batch.Mailboxes {
-		credential := credentialForMailbox(t, body.Credentials, mailbox.ID)
-		if mailboxPassword(t, mailbox) == nil || *mailboxPassword(t, mailbox) != credential.Password {
-			t.Fatalf("formal mailbox %q password = %#v, want activation credential", mailbox.ID, mailboxPassword(t, mailbox))
+		if mailboxPassword(t, mailbox) == nil || *mailboxPassword(t, mailbox) == "" {
+			t.Fatalf("formal mailbox %q password = %#v", mailbox.ID, mailboxPassword(t, mailbox))
 		}
 	}
 
@@ -293,7 +296,7 @@ func newCodeAPIHarness(t *testing.T, preparers ...service.MailboxPreparer) codeA
 		t.Fatal(err)
 	}
 	for _, userID := range []string{"user-1", "user-2"} {
-		if _, _, err := batches.EnsureTrial(context.Background(), userID); err != nil {
+		if _, err := batches.EnsureTrial(context.Background(), userID); err != nil {
 			t.Fatal(err)
 		}
 	}

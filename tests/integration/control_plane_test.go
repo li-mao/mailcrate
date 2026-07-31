@@ -31,17 +31,17 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	trialResponse := user.request(t, http.MethodPost, "/api/v1/batch", "", "")
 	requireStatus(t, trialResponse, http.StatusOK)
 	trial := decodeBatchResponse(t, trialResponse)
-	if trial.Batch.Kind != "trial" || len(trial.Batch.Mailboxes) != 2 || len(trial.Credentials) != 2 {
+	if trial.Batch.Kind != "trial" || len(trial.Batch.Mailboxes) != 2 || trial.Batch.Mailboxes[0].Password == nil {
 		t.Fatalf("trial response = %#v", trial)
 	}
-	assertBatchPasswordsMatchCredentials(t, trial)
+	assertNoLegacyCredentials(t, trialResponse)
 	assertNoPasswordHash(t, trialResponse)
 
 	refresh := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, refresh, http.StatusOK)
 	refreshed := decodeBatchResponse(t, refresh)
-	if refreshed.Batch.ID != trial.Batch.ID || len(refreshed.Batch.Mailboxes) != 2 || len(refreshed.Credentials) != 0 {
-		t.Fatalf("refreshed batch = %#v, want same batch without credentials", refreshed)
+	if refreshed.Batch.ID != trial.Batch.ID || len(refreshed.Batch.Mailboxes) != 2 {
+		t.Fatalf("refreshed batch = %#v, want same batch", refreshed)
 	}
 	assertCurrentMailboxPasswords(t, trial, refreshed)
 	assertNoPasswordHash(t, refresh)
@@ -74,13 +74,13 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	formalResponse := user.request(t, http.MethodPost, "/api/v1/formal-activation", fmt.Sprintf(`{"code":%q}`, code), "application/json")
 	requireStatus(t, formalResponse, http.StatusOK)
 	formal := decodeBatchResponse(t, formalResponse)
-	if formal.Batch.Kind != "formal" || len(formal.Batch.Mailboxes) != 5 || len(formal.Credentials) != 5 {
+	if formal.Batch.Kind != "formal" || len(formal.Batch.Mailboxes) != 5 || formal.Batch.Mailboxes[0].Password == nil {
 		t.Fatalf("formal response = %#v", formal)
 	}
 	if formal.Batch.ID == trial.Batch.ID {
 		t.Fatal("formal activation retained the trial batch")
 	}
-	assertBatchPasswordsMatchCredentials(t, formal)
+	assertNoLegacyCredentials(t, formalResponse)
 	assertNoPasswordHash(t, formalResponse)
 
 	formalCurrentResponse := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
@@ -299,7 +299,6 @@ type batchResponse struct {
 			MailboxUnits int `json:"mailbox_units"`
 		} `json:"capacity"`
 	} `json:"batch"`
-	Credentials []mailboxCredential `json:"credentials"`
 }
 
 type mailboxCredential struct {
@@ -324,13 +323,14 @@ func decodeMailboxCredential(t *testing.T, response *httptest.ResponseRecorder) 
 	return body.Credential
 }
 
-func assertBatchPasswordsMatchCredentials(t *testing.T, batch batchResponse) {
+func assertNoLegacyCredentials(t *testing.T, response *httptest.ResponseRecorder) {
 	t.Helper()
-	for _, mailbox := range batch.Batch.Mailboxes {
-		credential := credentialByMailboxID(t, batch.Credentials, mailbox.ID)
-		if mailbox.Password == nil || *mailbox.Password == "" || *mailbox.Password != credential.Password {
-			t.Fatalf("mailbox %q password = %#v, credential = %#v", mailbox.ID, mailbox.Password, credential)
-		}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := body["credentials"]; exists {
+		t.Fatalf("legacy credentials field present: %s", response.Body.String())
 	}
 }
 
@@ -368,17 +368,6 @@ func mailboxByID(t *testing.T, mailboxes []struct {
 		Address  string  `json:"address"`
 		Password *string `json:"password"`
 	}{}
-}
-
-func credentialByMailboxID(t *testing.T, credentials []mailboxCredential, mailboxID string) mailboxCredential {
-	t.Helper()
-	for _, credential := range credentials {
-		if credential.MailboxID == mailboxID {
-			return credential
-		}
-	}
-	t.Fatalf("credential for mailbox %q not found in %#v", mailboxID, credentials)
-	return mailboxCredential{}
 }
 
 func assertNoPasswordHash(t *testing.T, response *httptest.ResponseRecorder) {
