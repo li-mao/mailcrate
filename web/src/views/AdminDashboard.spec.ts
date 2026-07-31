@@ -20,7 +20,18 @@ const users = [{
     kind: 'trial',
     created_at: '2026-07-28T00:00:00Z',
     expires_at: '2026-07-29T00:00:00Z',
+    mailbox_count: 2,
     quota: { mailbox_hourly_limit: 5, batch_lifetime_limit: 20, batch_daily_limit: 0 },
+  },
+}, {
+  id: 'user-2', username: 'formal-operator', role: 'user', created_at: '2026-07-30T00:00:00Z',
+  batch: {
+    kind: 'formal',
+    created_at: '2026-07-30T00:00:00Z',
+    expires_at: '2026-08-06T00:00:00Z',
+    mailbox_count: 12,
+    quota: { mailbox_hourly_limit: 15, batch_lifetime_limit: 0, batch_daily_limit: 100 },
+    capacity: { mailbox_units: 2, max_mailbox_units: 99, sending_days: 2, sending_layers: 3 },
   },
 }]
 
@@ -41,10 +52,13 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('至 2026/7/29 08:00')).toBeVisible()
     expect(screen.getByText('邮箱/小时 5')).toBeVisible()
     expect(screen.getByText('生命周期 20')).toBeVisible()
+    expect(screen.getByText('邮箱 12 个')).toBeVisible()
+    expect(screen.getByText('邮箱单元 2 / 99')).toBeVisible()
+    expect(screen.getByText('发信加量 3 层 / 2 天')).toBeVisible()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users', expect.anything())
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
-      '用户', '角色', '批次', '时间', '额度上限',
+      '用户', '角色', '批次', '时间', '容量状态', '额度上限',
     ])
     expect(screen.queryByText(sensitiveValues.passwordHash)).not.toBeInTheDocument()
     expect(screen.queryByText(sensitiveValues.mailboxAddress)).not.toBeInTheDocument()
@@ -154,5 +168,24 @@ describe('AdminDashboard', () => {
     await userEvent.click(await screen.findByRole('button', { name: '复制兑换码 code-copy' }))
 
     expect(writeText).toHaveBeenCalledWith('COPY-SENTINEL-CODE')
+  })
+
+  it('surfaces clipboard failures in the recoverable error area', async () => {
+    const code = { id: 'code-copy-failure', code: 'COPY-FAILURE-CODE', created_at: '2026-07-28T00:00:00Z' }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('clipboard denied')) },
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await userEvent.click(screen.getByRole('button', { name: '生成兑换码' }))
+    await userEvent.click(await screen.findByRole('button', { name: '复制兑换码 code-copy-failure' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('复制兑换码失败，请检查浏览器权限。')
   })
 })

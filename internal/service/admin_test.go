@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/limao/mailsendbox/internal/domain"
@@ -17,7 +19,10 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 		},
 		metadata: []store.AdminUserMetadata{{
 			ID: "user-1", Username: "user", Role: domain.RoleUser,
-			Batch: &store.AdminBatchMetadata{Kind: domain.BatchFormal},
+			Batch: &store.AdminBatchMetadata{
+				Kind: domain.BatchFormal, MailboxCount: 12, MailboxUnits: 2,
+				SendingDays: 2, SendingLayers: 3,
+			},
 		}},
 	}
 	service, err := NewAdminService(repository)
@@ -36,6 +41,20 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 	}
 	if quota := users[0].Batch.Quota; quota.MailboxHourlyLimit != 15 || quota.BatchLifetimeLimit != 0 || quota.BatchDailyLimit != 100 {
 		t.Fatalf("formal quota = %#v", quota)
+	}
+	if users[0].Batch.MailboxCount != 12 || users[0].Batch.Capacity == nil ||
+		users[0].Batch.Capacity.MailboxUnits != 2 || users[0].Batch.Capacity.MaxMailboxUnits != 99 ||
+		users[0].Batch.Capacity.SendingDays != 2 || users[0].Batch.Capacity.SendingLayers != 3 {
+		t.Fatalf("formal aggregate view = %#v", users[0].Batch)
+	}
+	encoded, err := json.Marshal(users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"password", "address", "mailboxes", "code_hash", "subject", "body", "raw"} {
+		if strings.Contains(strings.ToLower(string(encoded)), forbidden) {
+			t.Fatalf("admin service JSON exposes forbidden field %q: %s", forbidden, encoded)
+		}
 	}
 }
 

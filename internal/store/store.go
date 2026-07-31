@@ -22,9 +22,13 @@ var ErrConflict = errors.New("store: conflict")
 
 // AdminBatchMetadata is the non-secret lifecycle state exposed to operators.
 type AdminBatchMetadata struct {
-	Kind      domain.BatchKind
-	CreatedAt time.Time
-	ExpiresAt time.Time
+	Kind          domain.BatchKind
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	MailboxCount  int
+	MailboxUnits  int
+	SendingDays   int
+	SendingLayers int
 }
 
 // AdminUserMetadata intentionally excludes credentials, mailbox addresses,

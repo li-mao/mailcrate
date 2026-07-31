@@ -15,6 +15,7 @@ describe('current batch view contracts', () => {
     expect(formal.kind).toBe('formal')
     expect(mailbox.password).toBe('password-z')
     expect(capacity.max_mailbox_units).toBe(99)
+    expect(capacity.earliest_redeemable_date).toBe('2026-07-31')
     expect(daily.mail_multiplier).toBe(1)
     expect(thunderbird.imap_encryption).toBe('tls')
   })

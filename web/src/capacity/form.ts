@@ -21,6 +21,10 @@ export interface CapacityQuote {
   dates?: DailyQuotaView[]
 }
 
+export type CapacityRedemptionRequest =
+  | { purpose: 'mailbox'; codes: string[] }
+  | { purpose: 'sending'; codes: string[]; start_date: string; day_count: number; layer_count: number }
+
 export function parseCodes(text: string): string[] {
   return text.trim().split(/[\s,]+/).filter(Boolean)
 }
@@ -57,7 +61,10 @@ export function sendingQuote(batch: BatchView, startDate: string, dayCount: numb
   if (!isCalendarDate(startDate)) return { ...base, enabled: false, reason: '开始日期无效' }
   if (!validDayCount) return { ...base, enabled: false, reason: '连续天数必须为 1 到 7' }
   if (!validLayerCount) return { ...base, enabled: false, reason: '增加层数必须为 1 到 3' }
-  if (batch.kind !== 'formal' || !batch.daily) return { ...base, enabled: false, reason: '当前批次不支持容量兑换' }
+  if (batch.kind !== 'formal' || !batch.capacity || !batch.daily) return { ...base, enabled: false, reason: '当前批次不支持容量兑换' }
+  if (startDate < batch.capacity.earliest_redeemable_date) {
+    return { ...base, enabled: false, reason: '日期早于当前可兑换日期' }
+  }
 
   const requestedDates = continuousDates(startDate, dayCount)
   const datesByValue = new Map(batch.daily.map(daily => [daily.date, daily]))

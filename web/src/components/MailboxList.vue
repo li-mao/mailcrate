@@ -1,13 +1,39 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Check, Copy, Eye, EyeOff, KeyRound, Mail } from 'lucide-vue-next'
 import type { MailboxView, QuotaSummary } from '../domain/batch'
 
-defineProps<{ mailboxes: MailboxView[]; quota: QuotaSummary }>()
+const props = withDefaults(defineProps<{
+  mailboxes: MailboxView[]
+  quota: QuotaSummary
+  disabled?: boolean
+  resettingMailboxId?: string
+}>(), {
+  disabled: false,
+  resettingMailboxId: '',
+})
 const emit = defineEmits<{ reset: [mailbox: MailboxView]; error: [message: string] }>()
 
 const revealed = ref(new Set<string>())
 const copied = ref('')
+
+watch(
+  () => props.mailboxes.map(mailbox => [mailbox.id, mailbox.password] as const),
+  (current, previous) => {
+    const currentPasswords = new Map(current)
+    const previousPasswords = new Map(previous)
+    const nextRevealed = new Set(revealed.value)
+    for (const mailboxID of nextRevealed) {
+      if (!currentPasswords.has(mailboxID) || currentPasswords.get(mailboxID) !== previousPasswords.get(mailboxID)) {
+        nextRevealed.delete(mailboxID)
+      }
+    }
+    revealed.value = nextRevealed
+    if (copied.value && (!currentPasswords.has(copied.value) || currentPasswords.get(copied.value) !== previousPasswords.get(copied.value))) {
+      copied.value = ''
+    }
+  },
+)
 
 function togglePassword(mailboxID: string) {
   const next = new Set(revealed.value)
@@ -56,17 +82,25 @@ async function copyPassword(mailbox: MailboxView) {
               type="button"
               :aria-label="`${revealed.has(mailbox.id) ? '隐藏' : '显示'} ${mailbox.address} 的密码`"
               :title="revealed.has(mailbox.id) ? '隐藏密码' : '显示密码'"
+              :disabled="disabled"
               @click="togglePassword(mailbox.id)"
             >
               <EyeOff v-if="revealed.has(mailbox.id)" :size="17" />
               <Eye v-else :size="17" />
             </button>
-            <button class="icon-button" type="button" :aria-label="`复制 ${mailbox.address} 的密码`" title="复制密码" @click="copyPassword(mailbox)">
+            <button class="icon-button" type="button" :aria-label="`复制 ${mailbox.address} 的密码`" title="复制密码" :disabled="disabled" @click="copyPassword(mailbox)">
               <Check v-if="copied === mailbox.id" :size="17" />
               <Copy v-else :size="17" />
             </button>
           </template>
-          <button class="button secondary" type="button" :aria-label="`重置 ${mailbox.address} 的密码`" @click="emit('reset', mailbox)">
+          <button
+            class="button secondary"
+            type="button"
+            :aria-label="`重置 ${mailbox.address} 的密码`"
+            :aria-busy="resettingMailboxId === mailbox.id"
+            :disabled="disabled"
+            @click="emit('reset', mailbox)"
+          >
             <KeyRound :size="16" />重置密码
           </button>
         </div>

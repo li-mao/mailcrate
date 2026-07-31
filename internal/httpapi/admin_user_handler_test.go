@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/limao/mailsendbox/internal/clock"
 	"github.com/limao/mailsendbox/internal/domain"
 	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailsendbox/internal/store"
 	"github.com/limao/mailsendbox/internal/store/libsql"
 )
 
@@ -23,6 +25,57 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 	t.Cleanup(func() { _ = database.Close() })
 	addBatchAPIUser(t, database, "admin-1", domain.RoleAdmin, "admin-password")
 	addBatchAPIUser(t, database, "user-1", domain.RoleUser, "user-password")
+	now := time.Date(2026, time.July, 30, 0, 0, 0, 0, time.UTC)
+	secretPassword := "SENSITIVE_MAILBOX_PASSWORD"
+	if err := database.WithTx(context.Background(), func(tx store.Tx) error {
+		if err := tx.InsertBatch(context.Background(), domain.Batch{
+			ID: "batch-1", UserID: "user-1", Kind: domain.BatchFormal,
+			CreatedAt: now, ExpiresAt: now.Add(7 * 24 * time.Hour),
+		}); err != nil {
+			return err
+		}
+		for index, address := range []string{"sensitive-one@mail.test", "sensitive-two@mail.test"} {
+			if err := tx.InsertMailbox(context.Background(), domain.Mailbox{
+				ID: fmt.Sprintf("mailbox-%d", index+1), BatchID: "batch-1", LocalPart: fmt.Sprintf("sensitive-%d", index+1),
+				Address: address, PasswordHash: "SENSITIVE_MAILBOX_HASH", PasswordPlaintext: &secretPassword, CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		for index := 0; index < 4; index++ {
+			codeID := fmt.Sprintf("unit-code-%d", index+1)
+			redeemedBy := "user-1"
+			redeemedAt := now
+			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
+				ID: codeID, CodeHash: []byte{byte(index + 1)}, Kind: domain.ActivationCodeUnit, CreatedAt: now,
+				RedeemedByUserID: &redeemedBy, RedeemedAt: &redeemedAt,
+			}); err != nil {
+				return err
+			}
+			redemption := domain.UnitRedemption{
+				CodeID: codeID, UserID: "user-1", BatchID: "batch-1", RedeemedAt: now,
+			}
+			if index == 0 {
+				redemption.Purpose = domain.UnitPurposeMailbox
+				if err := tx.InsertMailboxUnitRedemption(context.Background(), redemption); err != nil {
+					return err
+				}
+				continue
+			}
+			redemption.Purpose = domain.UnitPurposeSending
+			targetDate := "2026-07-30"
+			if index == 3 {
+				targetDate = "2026-07-31"
+			}
+			redemption.TargetDate = &targetDate
+			if err := tx.InsertSendingRedemption(context.Background(), redemption); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	sessions := &httpMemorySessions{values: make(map[string]string), counters: make(map[string]int64)}
 	auth, err := service.NewAuthService(database, sessions, clock.System{}, time.Hour)
 	if err != nil {
@@ -48,12 +101,18 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 	if adminResponse.Code != http.StatusOK {
 		t.Fatalf("admin status = %d, want 200; body = %s", adminResponse.Code, adminResponse.Body.String())
 	}
-	for _, forbidden := range []string{"password", "hash", "mailboxes", "address", "code_hash", "subject", "body", "raw"} {
-		if strings.Contains(strings.ToLower(adminResponse.Body.String()), forbidden) {
+	for _, forbidden := range []string{
+		"password", "hash", "mailboxes", "address", "code_hash", "subject", "body", "raw",
+		secretPassword, "SENSITIVE_MAILBOX_HASH", "sensitive-one@mail.test", "sensitive-two@mail.test",
+	} {
+		if strings.Contains(strings.ToLower(adminResponse.Body.String()), strings.ToLower(forbidden)) {
 			t.Fatalf("response exposes forbidden field %q: %s", forbidden, adminResponse.Body.String())
 		}
 	}
-	for _, required := range []string{`"id":"admin-1"`, `"username":"user-1"`, `"batch"`} {
+	for _, required := range []string{
+		`"id":"admin-1"`, `"username":"user-1"`, `"mailbox_count":2`,
+		`"mailbox_units":1`, `"max_mailbox_units":99`, `"sending_days":2`, `"sending_layers":3`,
+	} {
 		if !strings.Contains(adminResponse.Body.String(), required) {
 			t.Fatalf("response missing %s: %s", required, adminResponse.Body.String())
 		}

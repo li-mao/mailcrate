@@ -61,6 +61,40 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
 	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	createdAt := time.Date(2026, time.July, 26, 1, 0, 0, 0, time.UTC)
+	for index, address := range []string{"secret-one@mail.test", "secret-two@mail.test"} {
+		if err := db.exec(context.Background(), `
+			INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at)
+			VALUES (?, 'batch-1', ?, ?, ?, ?, ?)
+		`, fmt.Sprintf("mailbox-%d", index+1), fmt.Sprintf("secret-%d", index+1), address,
+			fmt.Sprintf("secret-hash-%d", index+1), fmt.Sprintf("secret-password-%d", index+1), createdAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	redemptions := []struct {
+		id         string
+		purpose    domain.UnitPurpose
+		targetDate any
+	}{
+		{id: "mailbox-unit", purpose: domain.UnitPurposeMailbox},
+		{id: "sending-1", purpose: domain.UnitPurposeSending, targetDate: "2026-07-26"},
+		{id: "sending-2", purpose: domain.UnitPurposeSending, targetDate: "2026-07-26"},
+		{id: "sending-3", purpose: domain.UnitPurposeSending, targetDate: "2026-07-27"},
+	}
+	for index, redemption := range redemptions {
+		if err := db.exec(context.Background(), `
+			INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
+			VALUES (?, ?, 'unit', 0, ?)
+		`, redemption.id, []byte{byte(index + 1)}, createdAt); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.exec(context.Background(), `
+			INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
+			VALUES (?, ?, 'batch-1', ?, ?, ?)
+		`, redemption.id, user.ID, redemption.purpose, redemption.targetDate, createdAt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
 		ID: "admin-1", Username: "admin", PasswordHash: "admin-secret-hash", Role: domain.RoleAdmin,
 		CreatedAt: time.Date(2026, time.July, 25, 0, 0, 0, 0, time.UTC),
@@ -81,6 +115,9 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 	batch := users[1].Batch
 	if batch == nil || batch.Kind != domain.BatchFormal {
 		t.Fatalf("user batch = %#v", batch)
+	}
+	if batch.MailboxCount != 2 || batch.MailboxUnits != 1 || batch.SendingDays != 2 || batch.SendingLayers != 3 {
+		t.Fatalf("user aggregate metadata = %#v, want 2 mailboxes, 1 mailbox unit, 2 sending days, 3 sending layers", batch)
 	}
 	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser {
 		t.Fatalf("user runtime metadata = %#v", users[1])

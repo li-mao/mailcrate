@@ -48,8 +48,9 @@ type QuotaSummary struct {
 }
 
 type CapacitySummary struct {
-	MailboxUnits    int `json:"mailbox_units"`
-	MaxMailboxUnits int `json:"max_mailbox_units"`
+	MailboxUnits           int          `json:"mailbox_units"`
+	MaxMailboxUnits        int          `json:"max_mailbox_units"`
+	EarliestRedeemableDate ShanghaiDate `json:"earliest_redeemable_date"`
 }
 
 type DailyQuotaView struct {
@@ -153,7 +154,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 			if err != nil {
 				return err
 			}
-			view, err = batchView(*batch, lockedUser, mailboxes, mailboxUnits, layers, s.protocol)
+			view, err = batchView(*batch, lockedUser, mailboxes, mailboxUnits, layers, now, s.protocol)
 			return err
 		}
 
@@ -161,7 +162,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		if err != nil {
 			return err
 		}
-		view, err = batchView(created, lockedUser, mailboxes, 0, nil, s.protocol)
+		view, err = batchView(created, lockedUser, mailboxes, 0, nil, now, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -200,7 +201,7 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 		if err != nil {
 			return err
 		}
-		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, s.protocol)
+		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, now, s.protocol)
 		return err
 	})
 	if err != nil {
@@ -305,7 +306,7 @@ func randomUUID() (string, error) {
 	return id.String(), nil
 }
 
-func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, mailboxUnits int, layers map[string]int, protocol ProtocolConfig) (BatchView, error) {
+func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, mailboxUnits int, layers map[string]int, now time.Time, protocol ProtocolConfig) (BatchView, error) {
 	if batch.UserID != user.ID {
 		return BatchView{}, fmt.Errorf("batch ownership metadata is inconsistent")
 	}
@@ -334,7 +335,15 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		},
 	}
 	if batch.Kind == domain.BatchFormal {
-		view.Capacity = &CapacitySummary{MailboxUnits: mailboxUnits, MaxMailboxUnits: maxMailboxUnits}
+		earliestRedeemableDate := shanghaiDate(now)
+		batchStartDate := shanghaiDate(batch.CreatedAt)
+		if earliestRedeemableDate < batchStartDate {
+			earliestRedeemableDate = batchStartDate
+		}
+		view.Capacity = &CapacitySummary{
+			MailboxUnits: mailboxUnits, MaxMailboxUnits: maxMailboxUnits,
+			EarliestRedeemableDate: earliestRedeemableDate,
+		}
 		view.Daily = formalDailyQuotas(batch, len(mailboxes), layers)
 	}
 	return view, nil

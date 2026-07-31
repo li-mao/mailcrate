@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, Download, Mail, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
+import type { CapacityRedemptionRequest } from '../capacity/form'
 import CapacityManager from '../components/CapacityManager.vue'
 import MailboxList from '../components/MailboxList.vue'
 import ThunderbirdConfig from '../components/ThunderbirdConfig.vue'
@@ -13,13 +14,43 @@ interface CurrentMailboxCredential { mailbox_id: string; password: string }
 const batch = ref<BatchView | null>(null)
 const loading = ref(true)
 const refreshing = ref(false)
-const activating = ref(false)
 const activationCode = ref('')
 const error = ref('')
 const success = ref('')
+type MutationKind = 'activation' | 'capacity' | 'password'
+interface ActiveMutation { version: number; kind: MutationKind; mailboxID?: string }
+
+let stateRequestVersion = 0
+const activeMutation = ref<ActiveMutation | null>(null)
+const mutationBusy = computed(() => activeMutation.value !== null)
+const resettingMailboxID = computed(() => activeMutation.value?.kind === 'password' ? activeMutation.value.mailboxID ?? '' : '')
+
+function nextStateRequestVersion() {
+  stateRequestVersion += 1
+  return stateRequestVersion
+}
+
+function isCurrent(version: number) {
+  return version === stateRequestVersion
+}
+
+function beginMutation(kind: MutationKind, mailboxID?: string): ActiveMutation | null {
+  if (activeMutation.value) return null
+  const mutation = { version: nextStateRequestVersion(), kind, mailboxID }
+  activeMutation.value = mutation
+  return mutation
+}
+
+function finishMutation(mutation: ActiveMutation) {
+  if (activeMutation.value?.version === mutation.version) activeMutation.value = null
+}
 
 function localTime(value: string) {
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+  const formatted = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).format(new Date(value))
+  return `${formatted}（Asia/Shanghai）`
 }
 
 function errorText(caught: unknown) {
@@ -32,14 +63,15 @@ function showError(message: string) {
   error.value = message
 }
 
-async function load(createWhenMissing: boolean) {
-  error.value = ''
+async function load(createWhenMissing: boolean, version = nextStateRequestVersion()) {
+  if (isCurrent(version)) error.value = ''
   try {
     const response = await apiRequest<{ batch: BatchView }>('/api/v1/batch')
-    batch.value = response.batch
+    if (isCurrent(version)) batch.value = response.batch
   } catch (caught) {
+    if (!isCurrent(version)) return
     if (createWhenMissing && caught instanceof ApiError && caught.status === 404) {
-      await createTrialBatch()
+      await createTrialBatch(version)
       return
     }
     if (caught instanceof ApiError && caught.status === 404) batch.value = null
@@ -47,27 +79,34 @@ async function load(createWhenMissing: boolean) {
   }
 }
 
-async function createTrialBatch() {
+async function createTrialBatch(version: number) {
   try {
     const response = await apiRequest<{ batch: BatchView }>('/api/v1/batch', { method: 'POST' })
-    batch.value = response.batch
+    if (isCurrent(version)) batch.value = response.batch
   } catch (caught) {
-    showError(errorText(caught))
+    if (isCurrent(version)) showError(errorText(caught))
   }
 }
 
 async function refresh() {
+  if (mutationBusy.value) return
+  const version = nextStateRequestVersion()
   refreshing.value = true
   success.value = ''
-  await load(false)
-  refreshing.value = false
+  try {
+    await load(false, version)
+  } finally {
+    refreshing.value = false
+  }
 }
 
 async function resetPassword(mailbox: MailboxView) {
+  const mutation = beginMutation('password', mailbox.id)
+  if (!mutation) return
   error.value = ''
   try {
     const response = await apiRequest<{ credential: CurrentMailboxCredential }>(`/api/v1/mailboxes/${encodeURIComponent(mailbox.id)}/password-reset`, { method: 'POST' })
-    if (batch.value) {
+    if (isCurrent(mutation.version) && batch.value) {
       batch.value = {
         ...batch.value,
         mailboxes: batch.value.mailboxes.map(item =>
@@ -76,25 +115,51 @@ async function resetPassword(mailbox: MailboxView) {
       }
     }
   } catch (caught) {
-    showError(errorText(caught))
+    if (isCurrent(mutation.version)) showError(errorText(caught))
+  } finally {
+    finishMutation(mutation)
   }
 }
 
 async function activate() {
-  activating.value = true
+  const mutation = beginMutation('activation')
+  if (!mutation) return
   error.value = ''
   success.value = ''
   try {
     const response = await apiRequest<{ batch: BatchView }>('/api/v1/formal-activation', {
       method: 'POST', body: JSON.stringify({ code: activationCode.value }),
     })
-    batch.value = response.batch
-    activationCode.value = ''
-    success.value = '正式版批次已开通。'
+    if (isCurrent(mutation.version)) {
+      batch.value = response.batch
+      activationCode.value = ''
+      success.value = '正式版批次已开通。'
+    }
   } catch (caught) {
-    showError(errorText(caught))
+    if (isCurrent(mutation.version)) showError(errorText(caught))
   } finally {
-    activating.value = false
+    finishMutation(mutation)
+  }
+}
+
+async function redeemCapacity(request: CapacityRedemptionRequest): Promise<boolean> {
+  const mutation = beginMutation('capacity')
+  if (!mutation) return false
+  error.value = ''
+  success.value = ''
+  try {
+    const response = await apiRequest<{ batch: BatchView }>('/api/v1/capacity-redemptions', {
+      method: 'POST', body: JSON.stringify(request),
+    })
+    if (!isCurrent(mutation.version)) return false
+    batch.value = response.batch
+    success.value = request.purpose === 'mailbox' ? '邮箱容量已更新。' : '发信容量已更新。'
+    return true
+  } catch (caught) {
+    if (isCurrent(mutation.version)) showError(errorText(caught))
+    return false
+  } finally {
+    finishMutation(mutation)
   }
 }
 
@@ -110,8 +175,9 @@ function exportConfiguration() {
 }
 
 onMounted(async () => {
+  const version = nextStateRequestVersion()
   try {
-    await load(true)
+    await load(true, version)
   } finally {
     loading.value = false
   }
@@ -124,7 +190,7 @@ onMounted(async () => {
       <div><p class="eyebrow">邮箱批次</p><h1>用户控制台</h1><p class="subtitle">管理当前邮箱密码、容量与客户端配置</p></div>
       <div class="header-actions">
         <button class="button secondary" type="button" :disabled="!batch" aria-label="导出邮箱配置" @click="exportConfiguration"><Download :size="17" />导出配置</button>
-        <button class="button secondary" type="button" :disabled="loading || refreshing" aria-label="刷新批次" @click="refresh">
+        <button class="button secondary" type="button" :disabled="loading || refreshing || mutationBusy" aria-label="刷新批次" @click="refresh">
           <RefreshCw :size="17" :class="{ spinning: refreshing }" />刷新
         </button>
       </div>
@@ -147,18 +213,25 @@ onMounted(async () => {
       </section>
 
       <div class="content-grid">
-        <MailboxList :mailboxes="batch.mailboxes" :quota="batch.quota" @reset="resetPassword" @error="showError" />
+        <MailboxList
+          :mailboxes="batch.mailboxes"
+          :quota="batch.quota"
+          :disabled="mutationBusy"
+          :resetting-mailbox-id="resettingMailboxID"
+          @reset="resetPassword"
+          @error="showError"
+        />
         <ThunderbirdConfig :config="batch.thunderbird" />
       </div>
 
-      <CapacityManager v-if="batch.kind === 'formal'" :batch="batch" @updated="batch = $event" @error="showError" />
+      <CapacityManager v-if="batch.kind === 'formal'" :batch="batch" :busy="mutationBusy" :redeem="redeemCapacity" />
 
       <section v-if="batch.kind === 'trial'" class="panel activation" aria-labelledby="activation-title">
         <div><p class="eyebrow">批次升级</p><h2 id="activation-title">开通正式版</h2><p class="muted">兑换后当前试用批次将被正式版批次替换。</p></div>
         <form @submit.prevent="activate">
           <label for="activation-code">正式版开通码</label>
           <input id="activation-code" v-model="activationCode" required autocomplete="off" spellcheck="false">
-          <button class="button primary" type="submit" :disabled="activating"><ShieldCheck :size="17" />开通正式版</button>
+          <button class="button primary" type="submit" :disabled="mutationBusy"><ShieldCheck :size="17" />开通正式版</button>
         </form>
       </section>
     </template>

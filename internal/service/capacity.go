@@ -167,7 +167,7 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 		if err != nil {
 			return err
 		}
-		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, s.protocol)
+		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, now, s.protocol)
 		return err
 	})
 	if err != nil {

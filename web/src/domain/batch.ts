@@ -13,6 +13,7 @@ export interface QuotaSummary {
 export interface CapacitySummary {
   mailbox_units: number
   max_mailbox_units: number
+  earliest_redeemable_date: string
 }
 
 export interface DailyQuotaView {

@@ -191,7 +191,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if err != nil {
 			return err
 		}
-		view, err := batchView(batch, user, mailboxes, 0, nil, s.protocol)
+		view, err := batchView(batch, user, mailboxes, 0, nil, now, s.protocol)
 		if err != nil {
 			return err
 		}

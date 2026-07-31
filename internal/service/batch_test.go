@@ -128,6 +128,27 @@ func TestCurrentReturnsPersistedMailboxPasswordsToOwner(t *testing.T) {
 	}
 }
 
+func TestCurrentFormalCapacityReportsServerComputedEarliestRedeemableShanghaiDate(t *testing.T) {
+	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
+	activateCapacityFormal(t, harness)
+	harness.clock.Set(time.Date(2026, time.July, 31, 16, 30, 0, 0, time.UTC))
+
+	view, err := harness.batches.Current(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Capacity == nil || view.Capacity.EarliestRedeemableDate != "2026-08-01" {
+		t.Fatalf("formal capacity = %#v, want earliest redeemable date 2026-08-01", view.Capacity)
+	}
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"earliest_redeemable_date":"2026-08-01"`) {
+		t.Fatalf("formal JSON missing server-computed earliest redeemable date: %s", encoded)
+	}
+}
+
 func TestCurrentOmitsPasswordForMigratedHashOnlyMailbox(t *testing.T) {
 	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	harness := newBatchServiceHarness(t, now)

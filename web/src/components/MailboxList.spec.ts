@@ -39,6 +39,25 @@ describe('MailboxList', () => {
     expect(writeText).toHaveBeenCalledWith('mailbox-secret')
   })
 
+  it('masks a mailbox and clears copied state when its password changes', async () => {
+    const user = userEvent.setup()
+    const { container, rerender } = render(MailboxList, { props: { mailboxes, quota } })
+
+    await user.click(screen.getByRole('button', { name: /显示 first@mail\.test 的密码/ }))
+    await user.click(screen.getByRole('button', { name: /复制 first@mail\.test 的密码/ }))
+    expect(screen.getByText('mailbox-secret')).toBeVisible()
+    expect(container.querySelector('.lucide-check')).toBeInTheDocument()
+
+    const replacement = mailboxes.map(mailbox => mailbox.id === 'mailbox-1'
+      ? { ...mailbox, password: 'replacement-password' }
+      : mailbox)
+    await rerender({ mailboxes: replacement, quota })
+
+    expect(screen.queryByText('replacement-password')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /显示 first@mail\.test 的密码/ })).toBeVisible()
+    expect(container.querySelector('.lucide-check')).not.toBeInTheDocument()
+  })
+
   it('asks the user to reset a mailbox without a current password and emits that mailbox', async () => {
     const user = userEvent.setup()
     const onReset = vi.fn()

@@ -131,7 +131,11 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.username, u.role, u.created_at,
-		       b.kind, b.created_at, b.expires_at
+		       b.kind, b.created_at, b.expires_at,
+		       COALESCE((SELECT COUNT(*) FROM mailboxes m WHERE m.batch_id = b.id), 0),
+		       COALESCE((SELECT COUNT(*) FROM unit_redemptions r WHERE r.batch_id = b.id AND r.purpose = 'mailbox'), 0),
+		       COALESCE((SELECT COUNT(DISTINCT r.target_date) FROM unit_redemptions r WHERE r.batch_id = b.id AND r.purpose = 'sending'), 0),
+		       COALESCE((SELECT COUNT(*) FROM unit_redemptions r WHERE r.batch_id = b.id AND r.purpose = 'sending'), 0)
 		FROM users u
 		LEFT JOIN batches b ON b.id = (
 			SELECT candidate.id FROM batches candidate
@@ -150,9 +154,11 @@ func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, 
 		var userCreatedAt int64
 		var kind sql.NullString
 		var batchCreatedAt, expiresAt sql.NullInt64
+		var mailboxCount, mailboxUnits, sendingDays, sendingLayers int
 		if err := rows.Scan(
 			&metadata.ID, &metadata.Username, &metadata.Role, &userCreatedAt,
 			&kind, &batchCreatedAt, &expiresAt,
+			&mailboxCount, &mailboxUnits, &sendingDays, &sendingLayers,
 		); err != nil {
 			return nil, fmt.Errorf("scan admin user: %w", err)
 		}
@@ -160,7 +166,8 @@ func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, 
 		if kind.Valid {
 			metadata.Batch = &store.AdminBatchMetadata{
 				Kind: domain.BatchKind(kind.String), CreatedAt: fromUnixNano(batchCreatedAt.Int64),
-				ExpiresAt: fromUnixNano(expiresAt.Int64),
+				ExpiresAt: fromUnixNano(expiresAt.Int64), MailboxCount: mailboxCount,
+				MailboxUnits: mailboxUnits, SendingDays: sendingDays, SendingLayers: sendingLayers,
 			}
 		}
 		result = append(result, metadata)

@@ -18,10 +18,19 @@ type AdminStore interface {
 }
 
 type AdminBatchView struct {
-	Kind      domain.BatchKind `json:"kind"`
-	CreatedAt time.Time        `json:"created_at"`
-	ExpiresAt time.Time        `json:"expires_at"`
-	Quota     QuotaSummary     `json:"quota"`
+	Kind         domain.BatchKind   `json:"kind"`
+	CreatedAt    time.Time          `json:"created_at"`
+	ExpiresAt    time.Time          `json:"expires_at"`
+	MailboxCount int                `json:"mailbox_count"`
+	Quota        QuotaSummary       `json:"quota"`
+	Capacity     *AdminCapacityView `json:"capacity,omitempty"`
+}
+
+type AdminCapacityView struct {
+	MailboxUnits    int `json:"mailbox_units"`
+	MaxMailboxUnits int `json:"max_mailbox_units"`
+	SendingDays     int `json:"sending_days"`
+	SendingLayers   int `json:"sending_layers"`
 }
 
 type AdminUserView struct {
@@ -62,10 +71,17 @@ func (s *AdminService) ListUsers(ctx context.Context, actorID string) ([]AdminUs
 			CreatedAt: user.CreatedAt.UTC(),
 		}
 		if user.Batch != nil {
-			result[index].Batch = &AdminBatchView{
+			batchView := &AdminBatchView{
 				Kind: user.Batch.Kind, CreatedAt: user.Batch.CreatedAt.UTC(), ExpiresAt: user.Batch.ExpiresAt.UTC(),
-				Quota: quotaFor(user.Batch.Kind),
+				MailboxCount: user.Batch.MailboxCount, Quota: quotaFor(user.Batch.Kind),
 			}
+			if user.Batch.Kind == domain.BatchFormal {
+				batchView.Capacity = &AdminCapacityView{
+					MailboxUnits: user.Batch.MailboxUnits, MaxMailboxUnits: maxMailboxUnits,
+					SendingDays: user.Batch.SendingDays, SendingLayers: user.Batch.SendingLayers,
+				}
+			}
+			result[index].Batch = batchView
 		}
 	}
 	return result, nil
