@@ -20,7 +20,7 @@ const (
 	SessionCookieName   = "mailsendbox_session"
 	CSRFCookieName      = "mailsendbox_csrf"
 	CSRFHeaderName      = "X-CSRF-Token"
-	responseBufferLimit = 64 << 10
+	responseBufferLimit = 256 << 10
 	responseHeaderLimit = 16 << 10
 )
 

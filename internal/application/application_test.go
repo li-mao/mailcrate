@@ -1,13 +1,25 @@
 package application
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/limao/mailsendbox/internal/cache"
+	"github.com/limao/mailsendbox/internal/clock"
+	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailsendbox/internal/httpapi"
+	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailsendbox/internal/store/libsql"
 )
 
 func TestRunShutsDownHTTPBeforeDatabaseAndRedisWithDeadline(t *testing.T) {
@@ -43,6 +55,63 @@ func TestHTTPServerAllowsMaximumSynchronousCapacityResponse(t *testing.T) {
 	}
 	if server.ReadHeaderTimeout != 5*time.Second || server.ReadTimeout != 10*time.Second {
 		t.Fatalf("read timeouts = %v/%v, want 5s/10s", server.ReadHeaderTimeout, server.ReadTimeout)
+	}
+}
+
+func TestHTTPServerCompletesMaximumArgon2MailboxRedemptionWithinCapacityWriteTimeout(t *testing.T) {
+	harness := newMaximumCapacityHTTPHarness(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newHTTPServer(harness.handler, listener.Addr().String())
+	serveResult := make(chan error, 1)
+	go func() { serveResult <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+		if err := <-serveResult; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+
+	baseURL := "http://" + listener.Addr().String()
+	client := &http.Client{Timeout: capacityWriteTimeout + 5*time.Second}
+	csrf := maximumCapacityCSRFCookie(t, client, baseURL)
+	admin := maximumCapacityLogin(t, client, baseURL, csrf, "admin-1", "admin-password")
+	user := maximumCapacityLogin(t, client, baseURL, csrf, "user-1", "user-password")
+	adminCookies := []*http.Cookie{csrf, admin}
+	userCookies := []*http.Cookie{csrf, user}
+
+	formal := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, "formal", 1)[0]
+	if response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/formal-activation", map[string]any{"code": formal}); response.StatusCode != http.StatusOK {
+		body := maximumCapacityResponseBody(t, response)
+		t.Fatalf("formal activation status = %d, body = %s", response.StatusCode, body)
+	} else {
+		_ = response.Body.Close()
+	}
+	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, "unit", 99)
+
+	started := time.Now()
+	response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/capacity-redemptions", map[string]any{"purpose": "mailbox", "codes": codes})
+	elapsed := time.Since(started)
+	if response.StatusCode != http.StatusOK {
+		body := maximumCapacityResponseBody(t, response)
+		t.Fatalf("maximum redemption status = %d, body = %s", response.StatusCode, body)
+	}
+	defer response.Body.Close()
+	var body struct {
+		Batch service.BatchView `json:"batch"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Batch.Mailboxes) != 500 || body.Batch.Capacity == nil || body.Batch.Capacity.MailboxUnits != 99 {
+		t.Fatalf("maximum response = %d mailboxes, %#v", len(body.Batch.Mailboxes), body.Batch.Capacity)
+	}
+	if elapsed >= server.WriteTimeout {
+		t.Fatalf("maximum redemption elapsed = %v, want less than WriteTimeout %v", elapsed, server.WriteTimeout)
 	}
 }
 
@@ -155,6 +224,198 @@ func TestRunBoundsDependencyCloseAndPreservesDatabaseBeforeRedisOrder(t *testing
 	if got := record.snapshot(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("blocked dependency close events = %v, want %v", got, want)
 	}
+}
+
+type maximumCapacityHTTPHarness struct {
+	handler http.Handler
+}
+
+func newMaximumCapacityHTTPHarness(t *testing.T) maximumCapacityHTTPHarness {
+	t.Helper()
+	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "maximum-capacity-http.db"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := database.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	now := time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC)
+	timeSource := clock.Fixed{Value: now}
+	for _, account := range []struct {
+		id, password string
+		role         domain.Role
+	}{
+		{id: "admin-1", password: "admin-password", role: domain.RoleAdmin},
+		{id: "user-1", password: "user-password", role: domain.RoleUser},
+	} {
+		hash, err := domain.Hash(account.password)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, created, err := database.CreateUserIfAbsent(context.Background(), domain.User{
+			ID: account.id, Username: account.id, PasswordHash: hash, Role: account.role, CreatedAt: now,
+		}); err != nil || !created {
+			t.Fatalf("create user %q = %t, %v", account.id, created, err)
+		}
+	}
+	protocol := service.ProtocolConfig{SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test"}
+	batches, err := service.NewBatchService(database, timeSource, "mail.test", protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := service.NewCodeService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := &maximumCapacitySessions{values: make(map[string]string), counters: make(map[string]int64)}
+	auth, err := service.NewAuthService(database, sessions, timeSource, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return maximumCapacityHTTPHarness{handler: httpapi.NewRouter(auth, batches, codes, capacity, nil, sessions, httpapi.Config{
+		AppEnv: "production", PublicOrigin: "https://control.mail.test",
+		SessionSecret: "maximum-capacity-http-session-secret", SecureCookies: true,
+	})}
+}
+
+func maximumCapacityCSRFCookie(t *testing.T, client *http.Client, baseURL string) *http.Cookie {
+	t.Helper()
+	response, err := client.Get(baseURL + "/api/v1/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	for _, cookie := range response.Cookies() {
+		if cookie.Name == httpapi.CSRFCookieName {
+			return cookie
+		}
+	}
+	t.Fatalf("CSRF cookie missing from response")
+	return nil
+}
+
+func maximumCapacityLogin(t *testing.T, client *http.Client, baseURL string, csrf *http.Cookie, username, password string) *http.Cookie {
+	t.Helper()
+	response := maximumCapacityJSONRequest(t, client, baseURL, []*http.Cookie{csrf}, http.MethodPost, "/api/v1/session", map[string]any{"username": username, "password": password})
+	if response.StatusCode != http.StatusNoContent {
+		body := maximumCapacityResponseBody(t, response)
+		t.Fatalf("login %q status = %d, body = %s", username, response.StatusCode, body)
+	}
+	defer response.Body.Close()
+	for _, cookie := range response.Cookies() {
+		if cookie.Name == httpapi.SessionCookieName {
+			return cookie
+		}
+	}
+	t.Fatalf("session cookie missing for %q", username)
+	return nil
+}
+
+func maximumCapacityGenerateCodes(t *testing.T, client *http.Client, baseURL string, cookies []*http.Cookie, kind string, count int) []string {
+	t.Helper()
+	response := maximumCapacityJSONRequest(t, client, baseURL, cookies, http.MethodPost, "/api/v1/admin/activation-codes", map[string]any{"kind": kind, "count": count})
+	if response.StatusCode != http.StatusCreated {
+		body := maximumCapacityResponseBody(t, response)
+		t.Fatalf("generate %s codes status = %d, body = %s", kind, response.StatusCode, body)
+	}
+	defer response.Body.Close()
+	var body struct {
+		Codes []service.PlainCode `json:"codes"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Codes) != count {
+		t.Fatalf("generated %s codes = %d, want %d", kind, len(body.Codes), count)
+	}
+	codes := make([]string, count)
+	for index, code := range body.Codes {
+		codes[index] = code.Code
+	}
+	return codes
+}
+
+func maximumCapacityJSONRequest(t *testing.T, client *http.Client, baseURL string, cookies []*http.Cookie, method, path string, input any) *http.Response {
+	t.Helper()
+	payload, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(method, baseURL+path, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "https://control.mail.test")
+	for _, cookie := range cookies {
+		request.AddCookie(cookie)
+		if cookie.Name == httpapi.CSRFCookieName {
+			request.Header.Set(httpapi.CSRFHeaderName, cookie.Value)
+		}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func maximumCapacityResponseBody(t *testing.T, response *http.Response) string {
+	t.Helper()
+	body, err := io.ReadAll(response.Body)
+	if closeErr := response.Body.Close(); closeErr != nil && err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+type maximumCapacitySessions struct {
+	mu       sync.Mutex
+	values   map[string]string
+	counters map[string]int64
+}
+
+func (s *maximumCapacitySessions) PutSession(_ context.Context, tokenHash, userID string, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.values[tokenHash] = userID
+	return nil
+}
+
+func (s *maximumCapacitySessions) GetSession(_ context.Context, tokenHash string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	userID, ok := s.values[tokenHash]
+	if !ok {
+		return "", cache.ErrNotFound
+	}
+	return userID, nil
+}
+
+func (s *maximumCapacitySessions) DeleteSession(_ context.Context, tokenHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.values, tokenHash)
+	return nil
+}
+
+func (s *maximumCapacitySessions) Increment(_ context.Context, key string, _ time.Duration) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.counters[key]++
+	return s.counters[key], nil
 }
 
 type fakeHTTPServer struct {

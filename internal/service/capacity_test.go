@@ -78,6 +78,28 @@ func TestCapacityPreflightRejectsTrialBeforePreparingMailboxes(t *testing.T) {
 	}
 }
 
+func TestCapacityPreflightRejectsNinetyNineNonexistentCodesBeforePreparingMailboxes(t *testing.T) {
+	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
+	activateCapacityFormal(t, harness)
+	preparer := &countingMailboxPreparer{}
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := make([]string, 99)
+	for index := range codes {
+		raw := make([]byte, activationCodeRandomBytes)
+		raw[len(raw)-1] = byte(index + 1)
+		codes[index] = formatActivationCode(activationCodeEncoding.EncodeToString(raw))
+	}
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: codes}); !errors.Is(err, ErrCapacityRejected) {
+		t.Fatalf("nonexistent-code redemption error = %v, want ErrCapacityRejected", err)
+	}
+	if got := preparer.calls.Load(); got != 0 {
+		t.Fatalf("preparer calls = %d, want 0", got)
+	}
+}
+
 func TestCapacityRejectsMalformedAndDuplicateCodesAsInvalidRequests(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)

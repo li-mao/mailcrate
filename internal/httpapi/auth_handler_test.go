@@ -459,10 +459,10 @@ func TestRecoveryDiscardsPartiallyWrittenResponse(t *testing.T) {
 	}
 }
 
-func TestRecoveryFailsSafelyWhenResponseExceedsBufferLimit(t *testing.T) {
+func TestRecoveryFailsSafelyWhenResponseExceedsBufferLimitByOneByte(t *testing.T) {
 	handler := securityHeaders(true, requestID(recoverPanics(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		_, _ = response.Write([]byte("partial response"))
-		_, _ = response.Write(bytes.Repeat([]byte("x"), responseBufferLimit))
+		_, _ = response.Write(bytes.Repeat([]byte("x"), responseBufferLimit-len("partial response")+1))
 	}))))
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
