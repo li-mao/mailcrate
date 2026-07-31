@@ -1,69 +1,103 @@
 # Development Guide
 
-This repository currently delivers the Web control plane only. It creates and
-manages sandbox mailbox identities and batches, but it does not yet implement
-SMTP Submission, IMAP, Thunderbird protocol access, message storage, MIME and
-attachment enforcement, or runtime delivery quotas.
+MailSendBox currently delivers a stateless Web control plane for short-lived
+test mailbox batches. SMTP Submission, IMAP, Thunderbird protocol access,
+message storage, MIME enforcement, cleanup workers, and live delivery quotas
+remain future work.
 
 ## Prerequisites
 
 - Go 1.24.4 or a compatible Go 1.24 toolchain.
-- Node.js `^20.19.0` or `>=22.12.0`, plus npm. This matches Vite and the
-  audited transitive dependency graph in `web/package-lock.json`.
-- A Redis-compatible server for local sessions and login rate limits.
-- A local filesystem directory writable by the process for a development
-  libSQL database, or a Turso database and token.
+- Node.js `^20.19.0` or `>=22.12.0`, plus npm.
+- A Redis-compatible server for sessions and login rate limits.
+- A writable local directory for a development libSQL database, or a shared
+  Turso database and token.
 
-Install the locked frontend dependencies with `cd web && npm install`. Do not
-commit `web/node_modules`, `web/dist`, `build`, `.env`, databases, or generated
-credentials.
+Install the locked frontend dependencies once:
+
+```sh
+cd web
+npm install
+```
+
+Do not commit `web/node_modules`, `web/dist`, `build`, `.env`, database files,
+or generated credentials.
 
 ## Configuration
 
-Copy the variable names from `.env.example` into an ignored local environment
-file or a process-secret manager. Export them before running the server. The
-application does not parse `.env` files itself.
+The application reads configuration from the process environment; it does not
+load `.env` files. Use an ignored local file or a process-secret manager and
+export only the variables consumed by the current configuration.
 
-For local libSQL, use a `file:` URL without credentials, for example
-`file:var/mailsendbox.db`. Create the parent directory first. Relative paths are
-resolved from the server process working directory. For Turso, use the
-provider's `libsql://` or HTTPS URL and set `TURSO_AUTH_TOKEN`; never append a
-token to `TURSO_URL`. Production validates remote URLs and requires the token.
+For local libSQL, set `TURSO_URL` to a `file:` URL such as
+`file:var/mailsendbox.db` and create its parent directory first. Relative paths
+are resolved from the server working directory. For Turso, use the provider's
+`libsql://` or HTTPS URL, keep `TURSO_AUTH_TOKEN` separate, and never append the
+token to the URL.
 
 Development Redis may use `redis://localhost:6379`. Production requires a
-`rediss://` URL. User information in a Redis URL is secret and must be supplied
-through the deployment secret store, never source control, frontend variables,
-command history, screenshots, test fixtures, or logs.
+shared `rediss://` endpoint. Every application instance in an environment must
+use the same Turso database and Redis namespace so requests and sessions can be
+handled by any instance.
 
-Set `WEB_DIST_DIR=web/dist` when running from the repository root. Startup
-fails closed if that directory has no regular `index.html`. The Go process
-serves the built Vue assets and SPA routes itself; `/api` and `/health` always
-take precedence over the SPA fallback.
+Set the application-wide mailbox connection metadata with:
 
-Exactly four initial accounts are configured only through these environment
-variables:
+- `MAIL_DOMAIN`, for generated mailbox addresses;
+- `SMTP_HOSTNAME`, for the global SMTP hostname;
+- `IMAP_HOSTNAME`, for the global IMAP hostname.
 
-- `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`
-- `BOOTSTRAP_USER_1_USERNAME` and `BOOTSTRAP_USER_1_PASSWORD`
-- `BOOTSTRAP_USER_2_USERNAME` and `BOOTSTRAP_USER_2_PASSWORD`
-- `BOOTSTRAP_USER_3_USERNAME` and `BOOTSTRAP_USER_3_PASSWORD`
+These hostnames are returned to every batch and are not tied to an application
+instance. They do not make the names resolvable or start protocol listeners.
+For local development, use names that resolve from the browser or test client.
 
-Use unique development-only values. Bootstrap is idempotent and does not
-replace an existing account's role or password on restart. No real or example
-password belongs in this document.
+Set `HTTP_ADDR`, `WEB_DIST_DIR`, and `PUBLIC_ORIGIN` for the Web process.
+`WEB_DIST_DIR=web/dist` is appropriate from the repository root. The directory
+must contain a regular `index.html`; `/api` and `/health` take precedence over
+the SPA fallback. `PUBLIC_ORIGIN` must exactly match the browser origin and
+must not have a trailing slash.
 
-`SESSION_SECRET` authenticates CSRF tokens and must be random. Set
-`ACTIVATION_CODE_PEPPER` to an independent random secret used when hashing
-formal activation codes. Neither value may be reused as a bootstrap password,
-node secret, Turso token, or Redis credential. `PUBLIC_ORIGIN` must be the exact
-browser origin, such as `http://localhost:8080`, with no trailing slash.
+`SESSION_SECRET` authenticates CSRF tokens. `ACTIVATION_CODE_PEPPER` hashes
+formal and unit codes. Use independent random values and do not reuse a
+bootstrap password, Turso token, or Redis credential.
 
-`MAIL_DOMAIN=mail.test` is suitable for local mailbox identities. It does not
-make the domain resolvable. The Web server can be opened as `localhost`; a
-browser on another machine must use a reachable host and an exactly matching
-`PUBLIC_ORIGIN`. Thunderbird cannot connect yet because SMTP and IMAP listeners
-are not implemented. Future local protocol testing will also require hosts or
-DNS entries that resolve the configured protocol hostnames.
+Exactly four initial accounts are configured with:
+
+- `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`;
+- `BOOTSTRAP_USER_1_USERNAME` and `BOOTSTRAP_USER_1_PASSWORD`;
+- `BOOTSTRAP_USER_2_USERNAME` and `BOOTSTRAP_USER_2_PASSWORD`;
+- `BOOTSTRAP_USER_3_USERNAME` and `BOOTSTRAP_USER_3_PASSWORD`.
+
+Usernames must be unique. Bootstrap is idempotent: restarting the service does
+not replace an existing account's role or password. Use development-only
+values locally and keep all real credentials out of source control and logs.
+
+## Database Migrations
+
+The server applies the embedded, versioned libSQL migrations automatically
+when it opens the database. Migration application is serialized with an
+immediate database write lock and recorded in `schema_migrations`; there is no
+separate migration command for normal startup.
+
+Treat committed migration files as immutable upgrade history. A schema change
+must add the next migration file, register it in
+`internal/store/libsql/migrate.go`, and add both fresh-database and upgrade-path
+tests. Test rollback and incompatible historical data explicitly. Back up a
+real deployment before releasing a new migration and never edit the migration
+ledger manually.
+
+## Activation-Code Kinds
+
+Administrators can generate exactly two current code kinds through the Web
+console or `POST /api/v1/admin/activation-codes`:
+
+- `formal` creates a formal batch with five mailboxes and a fixed seven-date
+  lifetime calculated in `Asia/Shanghai`;
+- `unit` adds mailbox capacity or sending capacity to a current formal batch.
+
+Generated plaintext codes are shown only in the generation response. The
+database stores their hashes. Copy the result into an approved secret-delivery
+channel before closing the result view. An unused code can be disabled, but a
+consumed code cannot be reassigned or changed to another kind or purpose.
 
 ## Build, Test, and Run
 
@@ -75,28 +109,35 @@ make build
 make run
 ```
 
-`make test` runs all Go tests and the Vue test suite. The Go integration tests
-open a loopback miniredis listener. `make build` writes the Vue bundle to
-`web/dist` and the Go executable to `build/mailsendbox`; both paths are ignored.
-`make run` rebuilds the Vue bundle and runs the Go server using the exported
+`make test` runs all Go tests and the Vue test suite. `make build` writes the
+Vue bundle to `web/dist` and the Go executable to `build/mailsendbox`.
+`make run` rebuilds the Vue bundle and starts the Go server with the exported
 environment.
 
-After startup, `GET /health/live` verifies only that the HTTP handler is alive.
-`GET /health/ready` probes libSQL/Turso and Redis. A dependency failure returns
-HTTP 503 without returning an endpoint, token, credential, or raw driver error.
+Useful focused commands are:
 
-Before an ordinary user can receive a trial batch, an administrator must use
-the control plane to register a node and securely capture its one-time node
-secret. The node must then report healthy through
-`POST /api/v1/nodes/{node-id}/health`. Startup intentionally does not generate
-or print a replacement node secret.
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+cd web && npm test -- --run
+cd web && npm run build
+```
+
+For frontend hot reload, start the configured Go server on port 8080 and run
+`cd web && npm run dev` in another terminal. Vite proxies `/api` to
+`http://127.0.0.1:8080`; set `PUBLIC_ORIGIN` to the Vite browser origin for
+that workflow.
+
+After startup, `GET /health/live` checks the HTTP handler only.
+`GET /health/ready` probes libSQL/Turso and Redis and returns HTTP 503 with
+sanitized dependency labels when either shared dependency is unavailable.
 
 ## Current Limits
 
-The control plane does not make this a complete or production-ready mailbox
-service. SMTP/IMAP listeners, Thunderbird compatibility, protocol TLS,
-16 KiB raw-message and 2 KiB decoded-body limits, MIME allowlisting, attachment
-rejection, recipient and quota enforcement, cleanup workers, TOTP, operational
-metrics, and live Turso/Upstash smoke tests remain separate work. Do not expose
-the administrator console publicly until the production controls in
-`docs/operations.md` are implemented.
+The Web control plane is not yet a complete or production-ready mailbox
+service. SMTP/IMAP listeners, protocol TLS, Thunderbird interoperability,
+message size and MIME enforcement, attachment rejection, recipient checks,
+runtime quotas, cleanup workers, production TOTP, complete audit emission,
+metrics, alerts, and authenticated provider smoke tests remain separate work.
+See `docs/operations.md` before exposing any deployment.

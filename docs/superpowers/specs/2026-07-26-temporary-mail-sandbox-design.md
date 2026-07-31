@@ -1,5 +1,9 @@
 # 临时邮件沙箱设计规格
 
+> **历史文档：** 本设计中关于节点归属、正式版延期或一次性邮箱密码的规则已被
+> `2026-07-30-stateless-modular-capacity-design.md` 取代。当前基线见
+> `docs/current-requirements-backup.md`。
+
 ## 1. 项目目标
 
 建设一个面向软件测试场景的轻量级公网临时邮件沙箱。用户领取短期邮箱批次，通过 Thunderbird 使用 SMTP 和 IMAP 收发邮件。网页只负责账号与生命周期管理，绝不展示邮件内容。
