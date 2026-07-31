@@ -19,7 +19,7 @@
 * { box-sizing: border-box; }
 html, body, #app { min-height: 100%; margin: 0; }
 body { min-width: 320px; }
-button, input { font: inherit; letter-spacing: 0; }
+button, input, select { font: inherit; letter-spacing: 0; }
 button { min-height: 38px; }
 h1, h2, p { margin-top: 0; }
 h1 { margin-bottom: 6px; font-size: 26px; line-height: 1.2; letter-spacing: 0; }
@@ -52,7 +52,7 @@ h2 { margin-bottom: 0; font-size: 17px; line-height: 1.35; letter-spacing: 0; }
 .button.primary:hover { background: var(--green-dark); }
 .button.secondary { border-color: var(--line); background: var(--surface); color: var(--ink); }
 .button:hover, .icon-button:hover { border-color: #aeb9b3; }
-.button:focus-visible, .icon-button:focus-visible, input:focus-visible { outline: 3px solid rgba(11,117,201,.22); outline-offset: 1px; border-color: var(--focus); }
+.button:focus-visible, .icon-button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgba(11,117,201,.22); outline-offset: 1px; border-color: var(--focus); }
 .button:disabled, .icon-button:disabled { cursor: wait; opacity: .55; }
 .danger-button { color: var(--red); }
 .notice { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; padding: 10px 12px; border: 1px solid; border-radius: 6px; font-size: 13px; }
@@ -78,7 +78,10 @@ small { display: block; color: var(--muted); font-size: 10px; }
 .activation form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
 .activation label { grid-column: 1 / -1; }
 label { color: #39453f; font-size: 12px; font-weight: 650; }
-input { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #bdc7c1; border-radius: 5px; background: #fff; color: var(--ink); }
+input, select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #bdc7c1; border-radius: 5px; background: #fff; color: var(--ink); }
+.activation-code-form { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(120px, .5fr) auto; align-items: end; gap: 10px; }
+.activation-code-form label { display: grid; gap: 5px; }
+.activation-code-form .button { min-height: 40px; }
 .status { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 4px 7px; border-radius: 5px; font-size: 11px; font-weight: 750; white-space: nowrap; }
 .status.success { background: #dfeee6; color: var(--green-dark); }
 .status.warning { background: #f8ecd1; color: var(--yellow); }
@@ -138,6 +141,7 @@ td small { margin-top: 4px; }
   .page-header { align-items: flex-end; }
   .header-actions { flex-wrap: wrap; justify-content: flex-end; }
   .content-grid, .activation { grid-template-columns: 1fr; }
+  .activation-code-form { grid-template-columns: minmax(0, 1fr) minmax(0, .65fr) auto; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .activation form { grid-template-columns: 1fr; }
   .activation label { grid-column: auto; }
@@ -159,6 +163,8 @@ td small { margin-top: 4px; }
   .page-header .button, .mailbox-list .button { width: 100%; }
   .mailbox-actions { width: 100%; }
   .header-actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .activation-code-form { grid-template-columns: 1fr; }
+  .activation-code-form .button { width: 100%; }
   .account svg, .account small { display: none; }
   .account { display: block; max-width: 100px; }
   .panel, .login-panel { padding: 15px; }
