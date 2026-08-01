@@ -27,6 +27,10 @@ type Message struct {
 type Repository interface {
 	ListMailboxMessages(context.Context, string, string) ([]Message, error)
 	AppendMailboxMessage(context.Context, string, string, []byte, []string, time.Time) error
+	UpdateMailboxMessageFlags(context.Context, string, string, []uint32, imap.FlagsOp, []string, time.Time) error
+	CopyMailboxMessages(context.Context, string, string, []uint32, string, time.Time) error
+	MoveMailboxMessages(context.Context, string, string, []uint32, string, time.Time) error
+	ExpungeMailboxMessages(context.Context, string, string, time.Time) error
 }
 
 type Backend struct {
@@ -211,8 +215,16 @@ func (m *mailbox) SearchMessages(uid bool, criteria *imap.SearchCriteria) ([]uin
 	result := make([]uint32, 0, len(messages))
 	for index, message := range messages {
 		seq := uint32(index + 1)
-		if criteria != nil && criteria.Not != nil {
-			continue
+		if criteria != nil {
+			if criteria.SeqNum != nil && !criteria.SeqNum.Contains(seq) {
+				continue
+			}
+			if criteria.Uid != nil && !criteria.Uid.Contains(message.UID) {
+				continue
+			}
+			if !matchFlags(message, criteria) {
+				continue
+			}
 		}
 		if uid {
 			result = append(result, message.UID)
@@ -221,6 +233,33 @@ func (m *mailbox) SearchMessages(uid bool, criteria *imap.SearchCriteria) ([]uin
 		}
 	}
 	return result, nil
+}
+
+// matchFlags applies the flag-related and boolean parts of a search criteria.
+// Header, body, date and size searches are intentionally unsupported and
+// treated as matches.
+func matchFlags(message Message, criteria *imap.SearchCriteria) bool {
+	for _, flag := range criteria.WithFlags {
+		if !contains(message.Flags, flag) {
+			return false
+		}
+	}
+	for _, flag := range criteria.WithoutFlags {
+		if contains(message.Flags, flag) {
+			return false
+		}
+	}
+	for _, not := range criteria.Not {
+		if matchFlags(message, not) {
+			return false
+		}
+	}
+	for _, pair := range criteria.Or {
+		if !matchFlags(message, pair[0]) && !matchFlags(message, pair[1]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *mailbox) CreateMessage(flags []string, date time.Time, body imap.Literal) error {
@@ -233,13 +272,67 @@ func (m *mailbox) CreateMessage(flags []string, date time.Time, body imap.Litera
 	}
 	return m.user.repository.AppendMailboxMessage(context.Background(), m.user.account.MailboxID, m.name, raw, flags, date)
 }
-func (m *mailbox) UpdateMessagesFlags(bool, *imap.SeqSet, imap.FlagsOp, []string) error {
-	return errors.New("message flags are not implemented yet")
+
+func (m *mailbox) UpdateMessagesFlags(uid bool, seqset *imap.SeqSet, operation imap.FlagsOp, flags []string) error {
+	uids, err := m.resolveUIDs(uid, seqset)
+	if err != nil {
+		return err
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+	return m.user.repository.UpdateMailboxMessageFlags(context.Background(), m.user.account.MailboxID, m.name, uids, operation, flags, time.Now().UTC())
 }
-func (m *mailbox) CopyMessages(bool, *imap.SeqSet, string) error {
-	return errors.New("message copy is not implemented yet")
+
+func (m *mailbox) CopyMessages(uid bool, seqset *imap.SeqSet, dest string) error {
+	if _, err := m.user.GetMailbox(dest); err != nil {
+		return err
+	}
+	uids, err := m.resolveUIDs(uid, seqset)
+	if err != nil {
+		return err
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+	return m.user.repository.CopyMailboxMessages(context.Background(), m.user.account.MailboxID, m.name, uids, dest, time.Now().UTC())
 }
-func (m *mailbox) Expunge() error { return errors.New("message expunge is not implemented yet") }
+
+func (m *mailbox) MoveMessages(uid bool, seqset *imap.SeqSet, dest string) error {
+	if _, err := m.user.GetMailbox(dest); err != nil {
+		return err
+	}
+	uids, err := m.resolveUIDs(uid, seqset)
+	if err != nil {
+		return err
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+	return m.user.repository.MoveMailboxMessages(context.Background(), m.user.account.MailboxID, m.name, uids, dest, time.Now().UTC())
+}
+
+func (m *mailbox) Expunge() error {
+	return m.user.repository.ExpungeMailboxMessages(context.Background(), m.user.account.MailboxID, m.name, time.Now().UTC())
+}
+
+// resolveUIDs maps a sequence set to the stored message UIDs of this mailbox,
+// interpreting the set as UIDs or sequence numbers as requested.
+func (m *mailbox) resolveUIDs(uid bool, seqset *imap.SeqSet) ([]uint32, error) {
+	messages, err := m.messages()
+	if err != nil {
+		return nil, err
+	}
+	uids := make([]uint32, 0, len(messages))
+	for index, message := range messages {
+		seq := uint32(index + 1)
+		if (uid && seqset.Contains(message.UID)) || (!uid && seqset.Contains(seq)) {
+			uids = append(uids, message.UID)
+		}
+	}
+	return uids, nil
+}
+
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
 		if candidate == value {

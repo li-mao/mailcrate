@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-imap"
 	"github.com/google/uuid"
 	"github.com/limao/mailsendbox/internal/domain"
 	mailservice "github.com/limao/mailsendbox/internal/mail"
@@ -186,6 +187,224 @@ func (s *Store) AppendMailboxMessage(ctx context.Context, mailboxID, folder stri
 		_, err := databaseTx.tx.ExecContext(ctx, `INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date) VALUES (?, ?, ?, ?, ?, ?)`, mailboxID, messageID, folder, uid, strings.Join(flags, " "), unixNano(date))
 		return err
 	})
+}
+
+// UpdateMailboxMessageFlags applies a flags operation to the selected messages
+// of one folder. The batch must still be live or the operation fails without
+// changing any rows.
+func (s *Store) UpdateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imap.FlagsOp, flags []string, now time.Time) error {
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		databaseTx := tx.(transaction)
+		return databaseTx.updateMailboxMessageFlags(ctx, mailboxID, folder, uids, op, flags, now)
+	})
+}
+
+func (t transaction) updateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imap.FlagsOp, flags []string, now time.Time) error {
+	if _, err := t.protocolBatchID(ctx, mailboxID, now); err != nil {
+		return err
+	}
+	for _, uid := range uids {
+		var current string
+		err := t.tx.QueryRowContext(ctx, `
+			SELECT COALESCE(flags, '') FROM mailbox_messages WHERE mailbox_id = ? AND folder = ? AND uid = ?
+		`, mailboxID, folder, uid).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read protocol flags: %w", err)
+		}
+		if _, err := t.tx.ExecContext(ctx, `
+			UPDATE mailbox_messages SET flags = ? WHERE mailbox_id = ? AND folder = ? AND uid = ?
+		`, applyFlagsOperation(current, op, flags), mailboxID, folder, uid); err != nil {
+			return fmt.Errorf("update protocol flags: %w", err)
+		}
+	}
+	return nil
+}
+
+func applyFlagsOperation(current string, op imap.FlagsOp, flags []string) string {
+	existing := strings.Fields(current)
+	switch op {
+	case imap.SetFlags:
+		existing = nil
+		for _, flag := range flags {
+			existing = appendUnique(existing, flag)
+		}
+	case imap.AddFlags:
+		for _, flag := range flags {
+			existing = appendUnique(existing, flag)
+		}
+	case imap.RemoveFlags:
+		filtered := existing[:0]
+		for _, flag := range existing {
+			if !containsString(flags, flag) {
+				filtered = append(filtered, flag)
+			}
+		}
+		existing = filtered
+	}
+	return strings.Join(existing, " ")
+}
+
+func appendUnique(values []string, candidate string) []string {
+	for _, value := range values {
+		if value == candidate {
+			return values
+		}
+	}
+	return append(values, candidate)
+}
+
+func containsString(values []string, candidate string) bool {
+	for _, value := range values {
+		if value == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+// CopyMailboxMessages copies the selected messages to the end of the
+// destination folder, preserving flags and internal dates and allocating new
+// UIDs. The batch must still be live.
+func (s *Store) CopyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) error {
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		databaseTx := tx.(transaction)
+		return databaseTx.copyMailboxMessages(ctx, mailboxID, sourceFolder, uids, destinationFolder, now, false)
+	})
+}
+
+// MoveMailboxMessages copies the selected messages to the destination folder
+// and removes them from the source folder in one transaction.
+func (s *Store) MoveMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) error {
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		databaseTx := tx.(transaction)
+		return databaseTx.copyMailboxMessages(ctx, mailboxID, sourceFolder, uids, destinationFolder, now, true)
+	})
+}
+
+func (t transaction) copyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time, removeSource bool) error {
+	if _, err := t.protocolBatchID(ctx, mailboxID, now); err != nil {
+		return err
+	}
+	for _, uid := range uids {
+		var messageID, flags string
+		var internalDate int64
+		err := t.tx.QueryRowContext(ctx, `
+			SELECT message_id, COALESCE(flags, ''), internal_date FROM mailbox_messages
+			WHERE mailbox_id = ? AND folder = ? AND uid = ?
+		`, mailboxID, sourceFolder, uid).Scan(&messageID, &flags, &internalDate)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read protocol source message: %w", err)
+		}
+		var nextUID int64
+		if err := t.tx.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(uid), 0) + 1 FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?
+		`, mailboxID, destinationFolder).Scan(&nextUID); err != nil {
+			return fmt.Errorf("allocate protocol destination uid: %w", err)
+		}
+		if _, err := t.tx.ExecContext(ctx, `
+			INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, mailboxID, messageID, destinationFolder, nextUID, flags, internalDate); err != nil {
+			return fmt.Errorf("insert protocol destination message: %w", err)
+		}
+		if removeSource {
+			if _, err := t.tx.ExecContext(ctx, `
+				DELETE FROM mailbox_messages WHERE mailbox_id = ? AND folder = ? AND uid = ?
+			`, mailboxID, sourceFolder, uid); err != nil {
+				return fmt.Errorf("delete protocol source message: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// ExpungeMailboxMessages permanently removes every message carrying the
+// \Deleted flag from the folder, then deletes raw message rows that no longer
+// have any folder reference in the same batch. The batch must still be live.
+func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		databaseTx := tx.(transaction)
+		return databaseTx.expungeMailboxMessages(ctx, mailboxID, folder, now)
+	})
+}
+
+func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
+	batchID, err := t.protocolBatchID(ctx, mailboxID, now)
+	if err != nil {
+		return err
+	}
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT uid, COALESCE(flags, '') FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?
+	`, mailboxID, folder)
+	if err != nil {
+		return fmt.Errorf("list protocol expunge candidates: %w", err)
+	}
+	uids := make([]uint32, 0)
+	for rows.Next() {
+		var uid uint32
+		var flags string
+		if err := rows.Scan(&uid, &flags); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan protocol expunge candidate: %w", err)
+		}
+		if containsString(strings.Fields(flags), "\\Deleted") {
+			uids = append(uids, uid)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close protocol expunge candidates: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate protocol expunge candidates: %w", err)
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uids)), ",")
+	args := make([]any, 0, len(uids)+2)
+	args = append(args, mailboxID, folder)
+	for _, uid := range uids {
+		args = append(args, uid)
+	}
+	if _, err := t.tx.ExecContext(ctx, fmt.Sprintf(`
+		DELETE FROM mailbox_messages WHERE mailbox_id = ? AND folder = ? AND uid IN (%s)
+	`, placeholders), args...); err != nil {
+		return fmt.Errorf("expunge protocol messages: %w", err)
+	}
+	if _, err := t.tx.ExecContext(ctx, `
+		DELETE FROM messages
+		WHERE batch_id = ? AND id NOT IN (
+			SELECT mm.message_id FROM mailbox_messages mm
+			JOIN mailboxes mb ON mb.id = mm.mailbox_id
+			WHERE mb.batch_id = ?
+		)
+	`, batchID, batchID); err != nil {
+		return fmt.Errorf("expunge orphaned protocol messages: %w", err)
+	}
+	return nil
+}
+
+// protocolBatchID returns the live batch of the mailbox or ErrNotFound when
+// the mailbox is missing or its batch is expired or already cleaned.
+func (t transaction) protocolBatchID(ctx context.Context, mailboxID string, now time.Time) (string, error) {
+	var batchID string
+	err := t.tx.QueryRowContext(ctx, `
+		SELECT b.id FROM mailboxes m JOIN batches b ON b.id = m.batch_id
+		WHERE m.id = ? AND b.cleaned_at IS NULL AND b.expires_at > ?
+	`, mailboxID, unixNano(now)).Scan(&batchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", store.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("lookup protocol batch: %w", err)
+	}
+	return batchID, nil
 }
 
 // Ping checks that the local libSQL or remote Turso dependency can execute a

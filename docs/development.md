@@ -1,9 +1,9 @@
 # Development Guide
 
-MailSendBox delivers a Web control plane plus an initial SMTP Submission and
-IMAP implementation for short-lived test mailbox batches. Protocol messages
-are stored in libSQL/Turso. Cleanup workers, live delivery quotas, and the
-remaining IMAP mutation commands are still future work.
+MailSendBox delivers a Web control plane plus an SMTP Submission and IMAP
+implementation for short-lived test mailbox batches. Protocol messages are
+stored in libSQL/Turso. The IMAP service supports reading, flags, COPY/MOVE and
+EXPUNGE. Cleanup workers and live delivery quotas are still future work.
 
 ## Prerequisites
 
