@@ -2,6 +2,7 @@ package imapserver
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -75,8 +76,8 @@ func TestMailboxListMessagesReturnsStoredMessages(t *testing.T) {
 	now := time.Now().UTC()
 	repository := &fakeRepository{messages: map[string][]Message{
 		"mailbox-1|INBOX": {
-			{UID: 7, Raw: []byte("first"), Flags: []string{imap.SeenFlag}, InternalDate: now},
-			{UID: 9, Raw: []byte("second"), Flags: nil, InternalDate: now},
+			{UID: 7, Raw: []byte("Subject: first\r\n\r\nbody"), Flags: []string{imap.SeenFlag}, InternalDate: now},
+			{UID: 9, Raw: []byte("Subject: second\r\n\r\nbody"), Flags: nil, InternalDate: now},
 		},
 	}}
 	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
@@ -93,5 +94,56 @@ func TestMailboxListMessagesReturnsStoredMessages(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Uid != 7 || got[1].Uid != 9 {
 		t.Fatalf("ListMessages = %d messages with uids %d/%d, want 2 with 7/9", len(got), got[0].Uid, got[1].Uid)
+	}
+}
+
+func TestMailboxListMessagesServesRequestedFetchItems(t *testing.T) {
+	raw := []byte("Subject: hello\r\nFrom: sender@mail.test\r\nTo: rcpt@mail.test\r\nContent-Type: text/plain\r\n\r\nhello body")
+	now := time.Now().UTC()
+	repository := &fakeRepository{messages: map[string][]Message{
+		"mailbox-1|INBOX": {{UID: 7, Raw: raw, Flags: []string{imap.SeenFlag}, InternalDate: now}},
+	}}
+	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
+
+	seqset := &imap.SeqSet{}
+	seqset.AddRange(1, 0)
+	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchBodyStructure, imap.FetchFlags, imap.FetchUid, imap.FetchRFC822Size, imap.FetchRFC822}
+	ch := make(chan *imap.Message, 2)
+	if err := mbox.ListMessages(false, seqset, items, ch); err != nil {
+		t.Fatal(err)
+	}
+	var got []*imap.Message
+	for message := range ch {
+		got = append(got, message)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ListMessages returned %d messages, want 1", len(got))
+	}
+	message := got[0]
+	if message.Uid != 7 || message.Size != uint32(len(raw)) || len(message.Flags) != 1 {
+		t.Fatalf("fetch fields = uid %d size %d flags %v", message.Uid, message.Size, message.Flags)
+	}
+	if message.Envelope == nil || message.Envelope.Subject != "hello" {
+		t.Fatalf("envelope = %#v, want subject hello", message.Envelope)
+	}
+	if message.BodyStructure == nil {
+		t.Fatal("body structure missing")
+	}
+	var body imap.Literal
+	for section, literal := range message.Body {
+		if section.FetchItem() == imap.FetchRFC822 {
+			body = literal
+			break
+		}
+	}
+	if body == nil {
+		t.Fatal("RFC822 body section missing")
+	}
+	content, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != string(raw) {
+		t.Fatalf("RFC822 body = %q, want %q", content, raw)
 	}
 }

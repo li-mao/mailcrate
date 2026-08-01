@@ -2,16 +2,18 @@
 package imapserver
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/backend"
+	"github.com/emersion/go-imap/backend/backendutil"
 	goimapserver "github.com/emersion/go-imap/server"
+	"github.com/emersion/go-message/textproto"
 	"github.com/limao/mailsendbox/internal/mail"
 )
 
@@ -139,26 +141,66 @@ func (m *mailbox) ListMessages(uid bool, seqset *imap.SeqSet, items []imap.Fetch
 		if (uid && !seqset.Contains(stored.UID)) || (!uid && !seqset.Contains(seq)) {
 			continue
 		}
-		message := &imap.Message{SeqNum: seq, Uid: stored.UID, Flags: stored.Flags, InternalDate: stored.InternalDate, Size: uint32(len(stored.Raw)), Items: map[imap.FetchItem]interface{}{}, Body: map[*imap.BodySectionName]imap.Literal{}}
-		for _, item := range items {
-			switch item {
-			case imap.FetchFlags:
-				message.Items[item] = stored.Flags
-			case imap.FetchUid:
-				message.Items[item] = stored.UID
-			case imap.FetchInternalDate:
-				message.Items[item] = stored.InternalDate
-			case imap.FetchRFC822Size:
-				message.Items[item] = uint32(len(stored.Raw))
-			default:
-				if strings.HasPrefix(string(item), "BODY") || item == imap.FetchRFC822 {
-					message.Body[&imap.BodySectionName{}] = literal{Reader: bytes.NewReader(stored.Raw), length: len(stored.Raw)}
-				}
-			}
+		message, err := fetchMessage(seq, stored, items)
+		if err != nil {
+			return err
 		}
 		ch <- message
 	}
 	return nil
+}
+
+// fetchMessage converts one stored message into the go-imap response for the
+// requested fetch items, mirroring the upstream memory backend so clients
+// receive envelopes, body structures and exactly the body sections they asked
+// for.
+func fetchMessage(seq uint32, stored Message, items []imap.FetchItem) (*imap.Message, error) {
+	fetched := imap.NewMessage(seq, items)
+	for _, item := range items {
+		switch item {
+		case imap.FetchEnvelope:
+			hdr, _, err := headerAndBody(stored.Raw)
+			if err != nil {
+				return nil, err
+			}
+			fetched.Envelope, _ = backendutil.FetchEnvelope(hdr)
+		case imap.FetchBody, imap.FetchBodyStructure:
+			hdr, body, err := headerAndBody(stored.Raw)
+			if err != nil {
+				return nil, err
+			}
+			fetched.BodyStructure, _ = backendutil.FetchBodyStructure(hdr, body, item == imap.FetchBodyStructure)
+		case imap.FetchFlags:
+			fetched.Flags = stored.Flags
+		case imap.FetchInternalDate:
+			fetched.InternalDate = stored.InternalDate
+		case imap.FetchRFC822Size:
+			fetched.Size = uint32(len(stored.Raw))
+		case imap.FetchUid:
+			fetched.Uid = stored.UID
+		default:
+			section, err := imap.ParseBodySectionName(item)
+			if err != nil {
+				break
+			}
+			hdr, body, err := headerAndBody(stored.Raw)
+			if err != nil {
+				return nil, err
+			}
+			literal, err := backendutil.FetchBodySection(hdr, body, section)
+			if err != nil {
+				return nil, err
+			}
+			fetched.Body[section] = literal
+		}
+	}
+	return fetched, nil
+}
+
+func headerAndBody(raw []byte) (textproto.Header, io.Reader, error) {
+	body := bufio.NewReader(bytes.NewReader(raw))
+	hdr, err := textproto.ReadHeader(body)
+	return hdr, body, err
 }
 
 func (m *mailbox) SearchMessages(uid bool, criteria *imap.SearchCriteria) ([]uint32, error) {
@@ -198,13 +240,6 @@ func (m *mailbox) CopyMessages(bool, *imap.SeqSet, string) error {
 	return errors.New("message copy is not implemented yet")
 }
 func (m *mailbox) Expunge() error { return errors.New("message expunge is not implemented yet") }
-
-type literal struct {
-	io.Reader
-	length int
-}
-
-func (l literal) Len() int { return l.length }
 func contains(values []string, value string) bool {
 	for _, candidate := range values {
 		if candidate == value {
