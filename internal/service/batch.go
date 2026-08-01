@@ -330,8 +330,8 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		ID: batch.ID, Kind: batch.Kind, CreatedAt: batch.CreatedAt.UTC(), ExpiresAt: batch.ExpiresAt.UTC(),
 		Mailboxes: mailboxViews, Quota: quotaFor(batch.Kind),
 		Thunderbird: ThunderbirdConfig{
-			SMTPHostname: protocol.SMTPHostname, SMTPPort: 587, SMTPEncryption: "starttls",
-			IMAPHostname: protocol.IMAPHostname, IMAPPort: 993, IMAPEncryption: "tls",
+			SMTPHostname: protocol.SMTPHostname, SMTPPort: protocolPort(protocol.SMTPPort, 587), SMTPEncryption: "starttls",
+			IMAPHostname: protocol.IMAPHostname, IMAPPort: protocolPort(protocol.IMAPPort, 993), IMAPEncryption: "tls",
 		},
 	}
 	if batch.Kind == domain.BatchFormal {
@@ -387,4 +387,11 @@ func quotaFor(kind domain.BatchKind) QuotaSummary {
 		return QuotaSummary{MailboxHourlyLimit: 15, BatchDailyLimit: 100}
 	}
 	return QuotaSummary{MailboxHourlyLimit: 5, BatchLifetimeLimit: 20}
+}
+
+func protocolPort(configured, fallback int) int {
+	if configured > 0 {
+		return configured
+	}
+	return fallback
 }

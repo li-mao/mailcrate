@@ -6,6 +6,8 @@ import "strings"
 type ProtocolConfig struct {
 	SMTPHostname string
 	IMAPHostname string
+	SMTPPort     int
+	IMAPPort     int
 }
 
 func validProtocolConfig(configuration ProtocolConfig) bool {

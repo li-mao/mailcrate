@@ -57,6 +57,19 @@ func TestDatabaseRejectsDuplicateMailboxAddress(t *testing.T) {
 	}
 }
 
+func TestMigrationCreatesProtocolMessageSchema(t *testing.T) {
+	db := openTestStore(t)
+	for _, table := range []string{"messages", "mailbox_messages"} {
+		var found string
+		err := db.db.QueryRowContext(context.Background(), `
+			SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?
+		`, table).Scan(&found)
+		if err != nil {
+			t.Fatalf("protocol table %q: %v", table, err)
+		}
+	}
+}
+
 func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
@@ -232,8 +245,8 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 	if err := first.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil {
 		t.Fatal(err)
 	}
-	if versions != 7 {
-		t.Fatalf("total migration ledger rows = %d, want 7", versions)
+	if versions != len(migrations) {
+		t.Fatalf("total migration ledger rows = %d, want %d", versions, len(migrations))
 	}
 }
 

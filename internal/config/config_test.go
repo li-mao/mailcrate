@@ -233,6 +233,8 @@ func TestValidateServerAllowsDevelopmentRedisAndLocalDatabase(t *testing.T) {
 	configuration := Config{
 		AppEnv: "development", HTTPAddr: ":8080", PublicOrigin: "http://localhost:8080",
 		MailDomain: "mail.test", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		SMTPAddr: ":2525", IMAPAddr: ":1143",
+		SMTPPort: 587, IMAPPort: 993,
 		TursoURL: "file:control-plane.db", RedisURL: "redis://localhost:6379",
 		SessionSecret:        "development-session-secret",
 		ActivationCodePepper: "development-activation-code-pepper",
@@ -252,6 +254,8 @@ func TestValidateServerRequiresGlobalProtocolHostnamesInDevelopment(t *testing.T
 	configuration := Config{
 		AppEnv: "development", HTTPAddr: ":8080", PublicOrigin: "http://localhost:8080",
 		MailDomain: "mail.test", SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
+		SMTPAddr: ":2525", IMAPAddr: ":1143",
+		SMTPPort: 587, IMAPPort: 993,
 		TursoURL: "file:control-plane.db", RedisURL: "redis://localhost:6379",
 		SessionSecret:        "development-session-secret",
 		ActivationCodePepper: "development-activation-code-pepper",
@@ -287,6 +291,10 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("MAIL_DOMAIN", "mail.example.com")
 	t.Setenv("SMTP_HOSTNAME", "smtp.mail.example.com")
 	t.Setenv("IMAP_HOSTNAME", "imap.mail.example.com")
+	t.Setenv("SMTP_ADDR", ":587")
+	t.Setenv("IMAP_ADDR", ":993")
+	t.Setenv("PROTOCOL_TLS_CERT", "/etc/mailcrate/tls.crt")
+	t.Setenv("PROTOCOL_TLS_KEY", "/etc/mailcrate/tls.key")
 	t.Setenv("TURSO_URL", "libsql://example.turso.io")
 	t.Setenv("TURSO_AUTH_TOKEN", "turso-token")
 	t.Setenv("REDIS_URL", "rediss://example.upstash.io:6379")

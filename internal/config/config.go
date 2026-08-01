@@ -19,6 +19,12 @@ type Config struct {
 	MailDomain           string
 	SMTPHostname         string
 	IMAPHostname         string
+	SMTPAddr             string
+	IMAPAddr             string
+	SMTPPort             int
+	IMAPPort             int
+	ProtocolTLSCert      string
+	ProtocolTLSKey       string
 	TursoURL             string
 	TursoAuthToken       string
 	RedisURL             string
@@ -50,6 +56,12 @@ func Load() (Config, error) {
 		MailDomain:           os.Getenv("MAIL_DOMAIN"),
 		SMTPHostname:         os.Getenv("SMTP_HOSTNAME"),
 		IMAPHostname:         os.Getenv("IMAP_HOSTNAME"),
+		SMTPAddr:             envOr("SMTP_ADDR", ":2525"),
+		IMAPAddr:             envOr("IMAP_ADDR", ":1143"),
+		SMTPPort:             envIntOr("SMTP_PORT", 587),
+		IMAPPort:             envIntOr("IMAP_PORT", 993),
+		ProtocolTLSCert:      os.Getenv("PROTOCOL_TLS_CERT"),
+		ProtocolTLSKey:       os.Getenv("PROTOCOL_TLS_KEY"),
 		TursoURL:             os.Getenv("TURSO_URL"),
 		TursoAuthToken:       os.Getenv("TURSO_AUTH_TOKEN"),
 		RedisURL:             os.Getenv("REDIS_URL"),
@@ -96,6 +108,15 @@ func validateProduction(config Config) error {
 	if err := validateProtocolHostname("IMAP_HOSTNAME", config.IMAPHostname); err != nil {
 		return err
 	}
+	if strings.TrimSpace(config.SMTPAddr) == "" || strings.TrimSpace(config.IMAPAddr) == "" {
+		return fmt.Errorf("SMTP_ADDR and IMAP_ADDR are required")
+	}
+	if config.SMTPPort < 1 || config.SMTPPort > 65535 || config.IMAPPort < 1 || config.IMAPPort > 65535 {
+		return fmt.Errorf("SMTP_PORT and IMAP_PORT must be between 1 and 65535")
+	}
+	if strings.TrimSpace(config.ProtocolTLSCert) == "" || strings.TrimSpace(config.ProtocolTLSKey) == "" {
+		return fmt.Errorf("PROTOCOL_TLS_CERT and PROTOCOL_TLS_KEY are required in production")
+	}
 	if err := validateTursoURL(config.TursoURL); err != nil {
 		return err
 	}
@@ -130,6 +151,12 @@ func ValidateServer(config Config) error {
 	}
 	if strings.TrimSpace(config.HTTPAddr) == "" {
 		return fmt.Errorf("HTTP_ADDR is required to start the server")
+	}
+	if strings.TrimSpace(config.SMTPAddr) == "" || strings.TrimSpace(config.IMAPAddr) == "" {
+		return fmt.Errorf("SMTP_ADDR and IMAP_ADDR are required to start the server")
+	}
+	if config.SMTPPort < 1 || config.SMTPPort > 65535 || config.IMAPPort < 1 || config.IMAPPort > 65535 {
+		return fmt.Errorf("SMTP_PORT and IMAP_PORT must be between 1 and 65535")
 	}
 	if strings.TrimSpace(config.SessionSecret) == "" {
 		return fmt.Errorf("SESSION_SECRET is required to start the server")
@@ -335,4 +362,16 @@ func envOr(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envIntOr(name string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0
+	}
+	return parsed
 }

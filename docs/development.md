@@ -1,9 +1,9 @@
 # Development Guide
 
-MailSendBox currently delivers a stateless Web control plane for short-lived
-test mailbox batches. SMTP Submission, IMAP, Thunderbird protocol access,
-message storage, MIME enforcement, cleanup workers, and live delivery quotas
-remain future work.
+MailSendBox delivers a Web control plane plus an initial SMTP Submission and
+IMAP implementation for short-lived test mailbox batches. Protocol messages
+are stored in libSQL/Turso. Cleanup workers, live delivery quotas, and the
+remaining IMAP mutation commands are still future work.
 
 ## Prerequisites
 
@@ -45,10 +45,15 @@ Set the application-wide mailbox connection metadata with:
 - `MAIL_DOMAIN`, for generated mailbox addresses;
 - `SMTP_HOSTNAME`, for the global SMTP hostname;
 - `IMAP_HOSTNAME`, for the global IMAP hostname.
+- `SMTP_ADDR` and `IMAP_ADDR`, for listener addresses (development defaults
+  are `:2525` and `:1143`);
+- `SMTP_PORT` and `IMAP_PORT`, for the ports advertised to clients (defaults
+  are `587` and `993`).
 
 These hostnames are returned to every batch and are not tied to an application
-instance. They do not make the names resolvable or start protocol listeners.
-For local development, use names that resolve from the browser or test client.
+instance. DNS remains an operator responsibility. Production additionally
+requires `PROTOCOL_TLS_CERT` and `PROTOCOL_TLS_KEY`; SMTP offers STARTTLS and
+IMAP uses implicit TLS.
 
 Set `HTTP_ADDR`, `WEB_DIST_DIR`, and `PUBLIC_ORIGIN` for the Web process.
 `WEB_DIST_DIR=web/dist` is appropriate from the repository root. The directory
@@ -135,9 +140,11 @@ sanitized dependency labels when either shared dependency is unavailable.
 
 ## Current Limits
 
-The Web control plane is not yet a complete or production-ready mailbox
-service. SMTP/IMAP listeners, protocol TLS, Thunderbird interoperability,
-message size and MIME enforcement, attachment rejection, recipient checks,
-runtime quotas, cleanup workers, production TOTP, complete audit emission,
-metrics, alerts, and authenticated provider smoke tests remain separate work.
+The protocol layer authenticates current mailbox credentials, rejects expired
+batches, restricts SMTP recipients to the sender's batch, limits messages to
+16 KiB and four recipients, and accepts only `text/plain` or `text/html`.
+IMAP currently lists `INBOX`, `Sent`, and `Trash`, fetches messages, searches,
+and appends client-side sent copies. Flag updates, copy/move, expunge, runtime
+quotas, cleanup workers, production TOTP, metrics, alerts, and full Thunderbird
+interoperability verification remain separate work.
 See `docs/operations.md` before exposing any deployment.

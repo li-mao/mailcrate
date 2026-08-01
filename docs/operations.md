@@ -1,9 +1,9 @@
 # Operations Guide
 
-This guide covers the current stateless Web control plane. It is not a
-production-readiness declaration for a mailbox service. SMTP Submission, IMAP,
-Thunderbird interoperability, message storage, MIME enforcement, delivery
-quota execution, protocol TLS, and cleanup workers remain future work.
+This guide covers the Web control plane and initial SMTP/IMAP protocol layer.
+It is not a production-readiness declaration for a general mailbox service.
+Full Thunderbird interoperability, delivery quota execution, IMAP mutations,
+and cleanup workers remain future work.
 
 ## Deployment Boundary
 

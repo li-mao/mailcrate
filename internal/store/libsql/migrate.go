@@ -26,6 +26,8 @@ const legacyExtensionCodeKind = "extension"
 
 const removeNodesMigrationVersion = "007_remove_nodes"
 
+const mailMessagesMigrationVersion = "008_mail_messages"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
@@ -47,6 +49,9 @@ var capacityFoundationMigration string
 //go:embed migrations/007_remove_nodes.sql
 var removeNodesMigration string
 
+//go:embed migrations/008_mail_messages.sql
+var mailMessagesMigration string
+
 type migration struct {
 	version string
 	sql     string
@@ -60,6 +65,7 @@ var migrations = []migration{
 	{version: repeatFormalActivationMigrationVersion, sql: repeatFormalActivationMigration},
 	{version: capacityFoundationMigrationVersion, sql: capacityFoundationMigration},
 	{version: removeNodesMigrationVersion, sql: removeNodesMigration},
+	{version: mailMessagesMigrationVersion, sql: mailMessagesMigration},
 }
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an

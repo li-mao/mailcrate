@@ -3,16 +3,22 @@ package application
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sync"
 	"time"
 
+	gosmtp "github.com/emersion/go-smtp"
 	rediscache "github.com/limao/mailsendbox/internal/cache/redis"
 	"github.com/limao/mailsendbox/internal/clock"
 	"github.com/limao/mailsendbox/internal/config"
 	"github.com/limao/mailsendbox/internal/httpapi"
+	"github.com/limao/mailsendbox/internal/mail"
+	imapserver "github.com/limao/mailsendbox/internal/protocol/imapserver"
+	smtpserver "github.com/limao/mailsendbox/internal/protocol/smtpserver"
 	"github.com/limao/mailsendbox/internal/service"
 	"github.com/limao/mailsendbox/internal/store/libsql"
 )
@@ -20,9 +26,13 @@ import (
 // Application owns the HTTP handler and the durable and ephemeral clients it
 // depends on. Construction succeeds only after migrations and bootstrap do.
 type Application struct {
-	handler  http.Handler
-	database resourceCloser
-	cache    resourceCloser
+	handler    http.Handler
+	database   resourceCloser
+	cache      resourceCloser
+	smtp       *smtpserver.Server
+	imap       *imapserver.Server
+	imapAddr   string
+	production bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -70,7 +80,10 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct authentication service"))
 	}
-	protocol := service.ProtocolConfig{SMTPHostname: configuration.SMTPHostname, IMAPHostname: configuration.IMAPHostname}
+	protocol := service.ProtocolConfig{
+		SMTPHostname: configuration.SMTPHostname, IMAPHostname: configuration.IMAPHostname,
+		SMTPPort: configuration.SMTPPort, IMAPPort: configuration.IMAPPort,
+	}
 	batches, err := service.NewBatchService(database, timeSource, configuration.MailDomain, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct batch service"))
@@ -83,6 +96,25 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct capacity service"))
 	}
+	mailService := mail.NewService(database, timeSource.Now)
+	smtpProtocol := smtpserver.NewServer(mailService)
+	imapProtocol := imapserver.NewServer(mailService, database)
+	smtpProtocol.Addr = configuration.SMTPAddr
+	smtpProtocol.Domain = configuration.SMTPHostname
+	smtpProtocol.MaxMessageBytes = 16 * 1024
+	smtpProtocol.MaxRecipients = 4
+	if configuration.AppEnv == "production" {
+		cert, certErr := tls.LoadX509KeyPair(configuration.ProtocolTLSCert, configuration.ProtocolTLSKey)
+		if certErr != nil {
+			return fail(fmt.Errorf("load protocol TLS certificate"))
+		}
+		tlsConfig := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		smtpProtocol.TLSConfig = tlsConfig
+		imapProtocol.TLSConfig = tlsConfig
+	} else {
+		smtpProtocol.AllowInsecureAuth = true
+		imapProtocol.AllowInsecureAuth = true
+	}
 	admins, err := service.NewAdminService(database)
 	if err != nil {
 		return fail(fmt.Errorf("construct administration service"))
@@ -94,7 +126,9 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		DatabaseReadiness: database, RedisReadiness: sessionCache,
 		Static: static,
 	})
-	return &Application{handler: handler, database: database, cache: sessionCache}, nil
+	return &Application{handler: handler, database: database, cache: sessionCache,
+		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
+		production: configuration.AppEnv == "production"}, nil
 }
 
 // Handler returns the fully configured production HTTP boundary.
@@ -104,6 +138,25 @@ func (a *Application) Handler() http.Handler { return a.handler }
 // fails. Dependency clients are closed only after HTTP has drained or has been
 // forcibly closed.
 func (a *Application) Run(ctx context.Context, address string, shutdownTimeout time.Duration) error {
+	go func() {
+		err := a.smtp.ListenAndServe()
+		if err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
+			log.Printf("SMTP server stopped: %v", err)
+		}
+	}()
+	go func() {
+		server := a.imap
+		server.Addr = a.imapAddr
+		var err error
+		if a.production {
+			err = server.ListenAndServeTLS()
+		} else {
+			err = server.ListenAndServe()
+		}
+		if err != nil {
+			log.Printf("IMAP server stopped: %v", err)
+		}
+	}()
 	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
 }
 
@@ -194,6 +247,16 @@ func closeWithin(ctx context.Context, close func() error) (error, bool) {
 func (a *Application) Close() error {
 	a.closeOnce.Do(func() {
 		var result []error
+		if a.smtp != nil {
+			if err := a.smtp.Close(); err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
+				result = append(result, errors.New("SMTP shutdown failed"))
+			}
+		}
+		if a.imap != nil {
+			if err := a.imap.Close(); err != nil {
+				result = append(result, errors.New("IMAP shutdown failed"))
+			}
+		}
 		if err := a.database.Close(); err != nil {
 			result = append(result, errors.New("database shutdown failed"))
 		}

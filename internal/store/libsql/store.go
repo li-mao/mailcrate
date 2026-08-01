@@ -11,7 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/limao/mailsendbox/internal/domain"
+	mailservice "github.com/limao/mailsendbox/internal/mail"
+	"github.com/limao/mailsendbox/internal/protocol/imapserver"
 	"github.com/limao/mailsendbox/internal/store"
 	client "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
@@ -47,6 +50,142 @@ func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 // Close releases database resources.
 func (s *Store) Close() error {
 	return s.db.Close()
+}
+
+// LookupMailbox returns protocol credentials only for a mailbox in a live
+// batch. Expired and cleaned batches are never eligible for protocol login.
+func (s *Store) LookupMailbox(ctx context.Context, address string, now time.Time) (mailservice.Account, error) {
+	var account mailservice.Account
+	var normalizedAddress string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT m.id, b.id, m.address, m.password_hash
+		FROM mailboxes m
+		JOIN batches b ON b.id = m.batch_id
+		WHERE lower(m.address) = lower(?) AND b.cleaned_at IS NULL AND b.expires_at > ?
+	`, address, unixNano(now)).Scan(&account.MailboxID, &account.BatchID, &normalizedAddress, &account.PasswordHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mailservice.Account{}, store.ErrNotFound
+	}
+	if err != nil {
+		return mailservice.Account{}, fmt.Errorf("lookup protocol mailbox: %w", err)
+	}
+	account.Address = normalizedAddress
+	return account, nil
+}
+
+// StoreDelivery persists one message and one INBOX copy per recipient in one
+// transaction. The protocol service has already applied policy checks; the
+// transaction repeats the batch lookup so concurrent expiry cannot leak mail.
+func (s *Store) StoreDelivery(ctx context.Context, delivery mailservice.Delivery) error {
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		databaseTx, ok := tx.(transaction)
+		if !ok {
+			return errors.New("protocol delivery requires libsql transaction")
+		}
+		return databaseTx.storeDelivery(ctx, delivery)
+	})
+}
+
+func (t transaction) storeDelivery(ctx context.Context, delivery mailservice.Delivery) error {
+	if len(delivery.Recipients) == 0 {
+		return errors.New("protocol delivery has no recipients")
+	}
+	var senderID string
+	var senderBatch string
+	if err := t.tx.QueryRowContext(ctx, `
+		SELECT m.id, b.id FROM mailboxes m JOIN batches b ON b.id = m.batch_id
+		WHERE lower(m.address) = lower(?) AND b.id = ? AND b.cleaned_at IS NULL AND b.expires_at > ?
+	`, delivery.Sender, delivery.BatchID, unixNano(delivery.CreatedAt)).Scan(&senderID, &senderBatch); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		return fmt.Errorf("validate protocol sender: %w", err)
+	}
+	messageID := uuid.NewString()
+	if _, err := t.tx.ExecContext(ctx, `
+		INSERT INTO messages (id, batch_id, sender_address, raw_message, created_at)
+		VALUES (?, ?, ?, ?, ?)
+	`, messageID, senderBatch, delivery.Sender, delivery.Raw, unixNano(delivery.CreatedAt)); err != nil {
+		return fmt.Errorf("insert protocol message: %w", err)
+	}
+	for _, recipient := range delivery.Recipients {
+		var mailboxID string
+		if err := t.tx.QueryRowContext(ctx, `
+			SELECT m.id FROM mailboxes m JOIN batches b ON b.id = m.batch_id
+			WHERE lower(m.address) = lower(?) AND b.id = ? AND b.cleaned_at IS NULL AND b.expires_at > ?
+		`, recipient, delivery.BatchID, unixNano(delivery.CreatedAt)).Scan(&mailboxID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return store.ErrNotFound
+			}
+			return fmt.Errorf("validate protocol recipient: %w", err)
+		}
+		var uid int64
+		if err := t.tx.QueryRowContext(ctx, `
+			SELECT COALESCE(MAX(uid), 0) + 1 FROM mailbox_messages WHERE mailbox_id = ? AND folder = 'INBOX'
+		`, mailboxID).Scan(&uid); err != nil {
+			return fmt.Errorf("allocate protocol message uid: %w", err)
+		}
+		if _, err := t.tx.ExecContext(ctx, `
+			INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, internal_date)
+			VALUES (?, ?, 'INBOX', ?, ?)
+		`, mailboxID, messageID, uid, unixNano(delivery.CreatedAt)); err != nil {
+			return fmt.Errorf("insert protocol mailbox message: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) ListMailboxMessages(ctx context.Context, mailboxID, folder string) ([]imapserver.Message, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT mm.uid, mm.flags, mm.internal_date, m.raw_message
+		FROM mailbox_messages mm JOIN messages m ON m.id = mm.message_id
+		WHERE mm.mailbox_id = ? AND mm.folder = ? ORDER BY mm.uid
+	`, mailboxID, folder)
+	if err != nil {
+		return nil, fmt.Errorf("list protocol messages: %w", err)
+	}
+	defer rows.Close()
+	result := make([]imapserver.Message, 0)
+	for rows.Next() {
+		var message imapserver.Message
+		var flags string
+		var internalDate int64
+		if err := rows.Scan(&message.UID, &flags, &internalDate, &message.Raw); err != nil {
+			return nil, fmt.Errorf("scan protocol message: %w", err)
+		}
+		if flags != "" {
+			message.Flags = strings.Split(flags, " ")
+		}
+		message.InternalDate = fromUnixNano(internalDate)
+		result = append(result, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate protocol messages: %w", err)
+	}
+	return result, nil
+}
+
+func (s *Store) AppendMailboxMessage(ctx context.Context, mailboxID, folder string, raw []byte, flags []string, date time.Time) error {
+	return s.WithTx(ctx, func(tx store.Tx) error {
+		databaseTx := tx.(transaction)
+		var batchID, address string
+		if err := databaseTx.tx.QueryRowContext(ctx, `SELECT batch_id, address FROM mailboxes WHERE id = ?`, mailboxID).Scan(&batchID, &address); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return store.ErrNotFound
+			}
+			return err
+		}
+		messageID := uuid.NewString()
+		if _, err := databaseTx.tx.ExecContext(ctx, `INSERT INTO messages (id, batch_id, sender_address, raw_message, created_at) VALUES (?, ?, ?, ?, ?)`, messageID, batchID, address, raw, unixNano(date)); err != nil {
+			return err
+		}
+		var uid int64
+		if err := databaseTx.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(uid), 0) + 1 FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?`, mailboxID, folder).Scan(&uid); err != nil {
+			return err
+		}
+		_, err := databaseTx.tx.ExecContext(ctx, `INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date) VALUES (?, ?, ?, ?, ?, ?)`, mailboxID, messageID, folder, uid, strings.Join(flags, " "), unixNano(date))
+		return err
+	})
 }
 
 // Ping checks that the local libSQL or remote Turso dependency can execute a
