@@ -101,14 +101,25 @@ func (m *mailbox) Status(items []imap.StatusItem) (*imap.MailboxStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	status := &imap.MailboxStatus{Name: m.name, Flags: []string{}, PermanentFlags: []string{imap.SeenFlag, imap.DeletedFlag}, Messages: uint32(len(messages)), Recent: uint32(len(messages)), Unseen: 0, UidNext: uint32(len(messages) + 1), UidValidity: 1}
+	status := imap.NewMailboxStatus(m.name, items)
+	status.Flags = []string{}
+	status.PermanentFlags = []string{imap.SeenFlag, imap.DeletedFlag}
 	for _, item := range items {
-		if item == imap.StatusUnseen {
+		switch item {
+		case imap.StatusMessages:
+			status.Messages = uint32(len(messages))
+		case imap.StatusRecent:
+			status.Recent = uint32(len(messages))
+		case imap.StatusUnseen:
 			for _, message := range messages {
 				if !contains(message.Flags, imap.SeenFlag) {
 					status.Unseen++
 				}
 			}
+		case imap.StatusUidNext:
+			status.UidNext = uint32(len(messages) + 1)
+		case imap.StatusUidValidity:
+			status.UidValidity = 1
 		}
 	}
 	return status, nil
