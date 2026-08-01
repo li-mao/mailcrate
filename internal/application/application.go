@@ -26,13 +26,13 @@ import (
 // Application owns the HTTP handler and the durable and ephemeral clients it
 // depends on. Construction succeeds only after migrations and bootstrap do.
 type Application struct {
-	handler    http.Handler
-	database   resourceCloser
-	cache      resourceCloser
-	smtp       *smtpserver.Server
-	imap       *imapserver.Server
-	imapAddr   string
-	production bool
+	handler     http.Handler
+	database    resourceCloser
+	cache       resourceCloser
+	smtp        *smtpserver.Server
+	imap        *imapserver.Server
+	imapAddr    string
+	protocolTLS bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -103,17 +103,9 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	smtpProtocol.Domain = configuration.SMTPHostname
 	smtpProtocol.MaxMessageBytes = 16 * 1024
 	smtpProtocol.MaxRecipients = 4
-	if configuration.AppEnv == "production" {
-		cert, certErr := tls.LoadX509KeyPair(configuration.ProtocolTLSCert, configuration.ProtocolTLSKey)
-		if certErr != nil {
-			return fail(fmt.Errorf("load protocol TLS certificate"))
-		}
-		tlsConfig := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-		smtpProtocol.TLSConfig = tlsConfig
-		imapProtocol.TLSConfig = tlsConfig
-	} else {
-		smtpProtocol.AllowInsecureAuth = true
-		imapProtocol.AllowInsecureAuth = true
+	protocolTLS, err := configureProtocolTLS(configuration, smtpProtocol, imapProtocol)
+	if err != nil {
+		return fail(err)
 	}
 	admins, err := service.NewAdminService(database)
 	if err != nil {
@@ -128,7 +120,27 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	})
 	return &Application{handler: handler, database: database, cache: sessionCache,
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
-		production: configuration.AppEnv == "production"}, nil
+		protocolTLS: protocolTLS}, nil
+}
+
+// configureProtocolTLS enables TLS on both protocol servers whenever
+// certificate material is configured, regardless of the environment, and
+// allows unencrypted authentication only when no certificate material is
+// present. It reports whether the IMAP listener must serve implicit TLS.
+func configureProtocolTLS(configuration config.Config, smtp *smtpserver.Server, imap *imapserver.Server) (bool, error) {
+	if configuration.ProtocolTLSCert == "" && configuration.ProtocolTLSKey == "" {
+		smtp.AllowInsecureAuth = true
+		imap.AllowInsecureAuth = true
+		return false, nil
+	}
+	cert, certErr := tls.LoadX509KeyPair(configuration.ProtocolTLSCert, configuration.ProtocolTLSKey)
+	if certErr != nil {
+		return false, fmt.Errorf("load protocol TLS certificate")
+	}
+	tlsConfig := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	smtp.TLSConfig = tlsConfig
+	imap.TLSConfig = tlsConfig
+	return true, nil
 }
 
 // Handler returns the fully configured production HTTP boundary.
@@ -148,7 +160,7 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 		server := a.imap
 		server.Addr = a.imapAddr
 		var err error
-		if a.production {
+		if a.protocolTLS {
 			err = server.ListenAndServeTLS()
 		} else {
 			err = server.ListenAndServe()

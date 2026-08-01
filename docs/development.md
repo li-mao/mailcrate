@@ -51,9 +51,11 @@ Set the application-wide mailbox connection metadata with:
   are `587` and `993`).
 
 These hostnames are returned to every batch and are not tied to an application
-instance. DNS remains an operator responsibility. Production additionally
-requires `PROTOCOL_TLS_CERT` and `PROTOCOL_TLS_KEY`; SMTP offers STARTTLS and
-IMAP uses implicit TLS.
+instance. DNS remains an operator responsibility. Production requires
+`PROTOCOL_TLS_CERT` and `PROTOCOL_TLS_KEY`; whenever both are configured in any
+environment, SMTP offers STARTTLS and IMAP serves implicit TLS. Without them,
+the protocol listeners run unencrypted with plaintext authentication, which is
+intended only for local development.
 
 Set `HTTP_ADDR`, `WEB_DIST_DIR`, and `PUBLIC_ORIGIN` for the Web process.
 `WEB_DIST_DIR=web/dist` is appropriate from the repository root. The directory
