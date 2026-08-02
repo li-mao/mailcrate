@@ -161,6 +161,7 @@ raises them), repairing reservations lost to crashes. Administrator logins can
 require RFC 6238 time-based one-time codes, a zero-dependency `GET /metrics`
 endpoint exposes HTTP and protocol connection metrics for Prometheus, and
 security-relevant actions are recorded in `audit_events` and shown in the
-administrator console with events pruned after 90 days. Full Thunderbird
-interoperability verification remains separate work.
+administrator console with events pruned after 90 days. The `tests/interop`
+package drives real SMTP and IMAP sessions the way Thunderbird does, covering
+delivery, attachment rejection, fetch, flags, copy, move, expunge, and append.
 See `docs/operations.md` before exposing any deployment.
