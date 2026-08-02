@@ -13,9 +13,10 @@ import (
 )
 
 var (
-	errInvalidURL = errors.New("redis cache: invalid URL")
-	errInvalidTTL = errors.New("redis cache: TTL must be positive")
-	errCommand    = errors.New("redis cache: command failed")
+	errInvalidURL   = errors.New("redis cache: invalid URL")
+	errInvalidTTL   = errors.New("redis cache: TTL must be positive")
+	errCommand      = errors.New("redis cache: command failed")
+	errInvalidQuota = errors.New("redis cache: invalid quota reservation")
 )
 
 const (
@@ -24,7 +25,30 @@ const (
 	writeTimeout         = 3 * time.Second
 	maxOperationDuration = time.Second
 
-	incrementScript = "local value = redis.call('INCR', KEYS[1]); if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return value"
+	incrementScript    = "local value = redis.call('INCR', KEYS[1]); if value == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return value"
+	reserveQuotaScript = `
+local amount = tonumber(ARGV[1])
+local keyCount = #KEYS
+for i = 1, keyCount do
+  local limit = tonumber(ARGV[1 + i])
+  local current = redis.call('GET', KEYS[i])
+  if current and tonumber(current) + amount > limit then
+    return 0
+  end
+end
+for i = 1, keyCount do
+  local value = redis.call('INCRBY', KEYS[i], amount)
+  if value == amount then
+    redis.call('PEXPIRE', KEYS[i], ARGV[1 + keyCount + i])
+  end
+end
+return 1`
+	releaseQuotaScript = `
+local amount = tonumber(ARGV[1])
+for i = 1, #KEYS do
+  redis.call('DECRBY', KEYS[i], amount)
+end
+return 1`
 )
 
 // Cache uses go-redis's concurrency-safe connection pool for one endpoint.
@@ -101,6 +125,47 @@ func (c *Cache) Increment(ctx context.Context, key string, ttl time.Duration) (i
 		return 0, mapCommandError(ctx, err)
 	}
 	return value, nil
+}
+
+// ReserveQuota atomically checks every counter and increments them only when
+// no counter would exceed its limit, so concurrent deliveries cannot oversell
+// a quota window. TTLs are applied only when a counter is first created.
+func (c *Cache) ReserveQuota(ctx context.Context, keys []string, limits []int64, amount int64, ttls []time.Duration) (bool, error) {
+	if len(keys) == 0 || len(keys) != len(limits) || len(keys) != len(ttls) || amount <= 0 {
+		return false, errInvalidQuota
+	}
+	for _, ttl := range ttls {
+		if ttl <= 0 {
+			return false, errInvalidQuota
+		}
+	}
+	args := make([]interface{}, 0, 1+2*len(keys))
+	args = append(args, amount)
+	for _, limit := range limits {
+		args = append(args, limit)
+	}
+	for _, ttl := range ttls {
+		args = append(args, ttl.Milliseconds())
+	}
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	value, err := c.client.Eval(commandContext, reserveQuotaScript, keys, args...).Int64()
+	if err != nil {
+		return false, mapCommandError(ctx, err)
+	}
+	return value == 1, nil
+}
+
+// ReleaseQuota decrements previously reserved counters, used to compensate a
+// reservation when the subsequent message storage fails.
+func (c *Cache) ReleaseQuota(ctx context.Context, keys []string, amount int64) error {
+	if len(keys) == 0 || amount <= 0 {
+		return errInvalidQuota
+	}
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	_, err := c.client.Eval(commandContext, releaseQuotaScript, keys, amount).Result()
+	return mapCommandError(ctx, err)
 }
 
 // Close releases all pooled Redis connections. The concrete cache exposes

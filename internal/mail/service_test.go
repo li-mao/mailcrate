@@ -17,7 +17,7 @@ func TestAuthenticateRejectsWrongPassword(t *testing.T) {
 	repository := &memoryRepository{accounts: map[string]Account{
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test", PasswordHash: hash},
 	}}
-	service := NewService(repository, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
 
 	if _, err := service.Authenticate(context.Background(), "sender@mail.test", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("Authenticate error = %v, want invalid credentials", err)
@@ -29,7 +29,7 @@ func TestDeliverRejectsEnvelopeSenderDifferentFromAuthenticatedMailbox(t *testin
 		"sender@mail.test":    {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"recipient@mail.test": {MailboxID: "recipient", BatchID: "batch-1", Address: "recipient@mail.test"},
 	}}
-	service := NewService(repository, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "other@mail.test", []string{"recipient@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
 	if !errors.Is(err, ErrSenderMismatch) {
@@ -42,8 +42,8 @@ func TestDeliverStoresMessageForRecipientsInSameBatch(t *testing.T) {
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
 		"two@mail.test":    {MailboxID: "two", BatchID: "batch-1", Address: "two@mail.test"},
-	}}
-	service := NewService(repository, fixedNow())
+	}, quota: trialQuota()}
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
 	raw := []byte("Subject: test\r\n\r\nhello")
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test", "two@mail.test"}, raw)
@@ -60,7 +60,7 @@ func TestDeliverRejectsRecipientFromAnotherBatch(t *testing.T) {
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"other@mail.test":  {MailboxID: "other", BatchID: "batch-2", Address: "other@mail.test"},
 	}}
-	service := NewService(repository, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"other@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
 	if !errors.Is(err, ErrRecipientNotAllowed) || len(repository.deliveries) != 0 {
@@ -73,7 +73,7 @@ func TestDeliverRejectsAttachments(t *testing.T) {
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
 	}}
-	service := NewService(repository, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
 	raw := []byte("Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhello\r\n--x--\r\n")
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test"}, raw)
@@ -85,6 +85,8 @@ func TestDeliverRejectsAttachments(t *testing.T) {
 type memoryRepository struct {
 	accounts   map[string]Account
 	deliveries []Delivery
+	quota      BatchQuota
+	storeErr   error
 }
 
 func (r *memoryRepository) LookupMailbox(_ context.Context, address string, _ time.Time) (Account, error) {
@@ -96,8 +98,15 @@ func (r *memoryRepository) LookupMailbox(_ context.Context, address string, _ ti
 }
 
 func (r *memoryRepository) StoreDelivery(_ context.Context, delivery Delivery) error {
+	if r.storeErr != nil {
+		return r.storeErr
+	}
 	r.deliveries = append(r.deliveries, delivery)
 	return nil
+}
+
+func (r *memoryRepository) BatchQuota(_ context.Context, _ string) (BatchQuota, error) {
+	return r.quota, nil
 }
 
 func fixedNow() func() time.Time {

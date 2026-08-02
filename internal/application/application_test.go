@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,40 @@ import (
 	"github.com/limao/mailsendbox/internal/service"
 	"github.com/limao/mailsendbox/internal/store/libsql"
 )
+
+type fakeBatchCleaner struct {
+	calls atomic.Int32
+}
+
+func (f *fakeBatchCleaner) CleanupExpiredBatches(_ context.Context, _ time.Time, _ int) (int, error) {
+	f.calls.Add(1)
+	return 0, nil
+}
+
+func TestBatchCleanupWorkerRunsUntilContextCanceled(t *testing.T) {
+	cleaner := &fakeBatchCleaner{}
+	ctx, cancel := context.WithCancel(context.Background())
+	worker := newBatchCleanupWorker(cleaner, time.Now, 10*time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		worker(ctx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for cleaner.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if cleaner.calls.Load() == 0 {
+		t.Fatal("cleanup worker did not run")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cleanup worker did not stop after context cancel")
+	}
+}
 
 func TestConfigureProtocolTLSEnablesTLSWhenCertificatesAreConfigured(t *testing.T) {
 	certFile, keyFile := writeProtocolTLSCertificate(t, t.TempDir())

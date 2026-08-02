@@ -33,6 +33,7 @@ type Application struct {
 	imap        *imapserver.Server
 	imapAddr    string
 	protocolTLS bool
+	cleanup     func(context.Context)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -96,7 +97,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct capacity service"))
 	}
-	mailService := mail.NewService(database, timeSource.Now)
+	mailService := mail.NewService(database, sessionCache, timeSource.Now)
 	smtpProtocol := smtpserver.NewServer(mailService)
 	imapProtocol := imapserver.NewServer(mailService, database)
 	smtpProtocol.Addr = configuration.SMTPAddr
@@ -120,7 +121,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	})
 	return &Application{handler: handler, database: database, cache: sessionCache,
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
-		protocolTLS: protocolTLS}, nil
+		protocolTLS: protocolTLS, cleanup: newBatchCleanupWorker(database, timeSource.Now, time.Minute)}, nil
 }
 
 // configureProtocolTLS enables TLS on both protocol servers whenever
@@ -169,7 +170,41 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 			log.Printf("IMAP server stopped: %v", err)
 		}
 	}()
+	if a.cleanup != nil {
+		go a.cleanup(ctx)
+	}
 	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
+}
+
+type batchCleaner interface {
+	CleanupExpiredBatches(context.Context, time.Time, int) (int, error)
+}
+
+// newBatchCleanupWorker returns a function that periodically deletes expired
+// batches until the context is canceled. It runs once immediately, then on
+// every interval.
+func newBatchCleanupWorker(cleaner batchCleaner, now func() time.Time, interval time.Duration) func(context.Context) {
+	if now == nil {
+		now = time.Now
+	}
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	return func(ctx context.Context) {
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				if _, err := cleaner.CleanupExpiredBatches(ctx, now().UTC(), 50); err != nil && !errors.Is(err, context.Canceled) {
+					log.Printf("batch cleanup: %v", err)
+				}
+				timer.Reset(interval)
+			}
+		}
+	}
 }
 
 func newHTTPServer(handler http.Handler, address string) *http.Server {

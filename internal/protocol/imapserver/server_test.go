@@ -11,7 +11,11 @@ import (
 )
 
 type fakeRepository struct {
-	messages map[string][]Message
+	messages  map[string][]Message
+	flagCalls []flagCall
+	copyCalls []copyCall
+	moveCalls []copyCall
+	expunges  []string
 }
 
 func (r *fakeRepository) ListMailboxMessages(_ context.Context, mailboxID, folder string) ([]Message, error) {

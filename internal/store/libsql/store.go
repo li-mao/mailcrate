@@ -334,6 +334,100 @@ func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder st
 	})
 }
 
+// BatchQuota returns the quota-relevant state of a batch for the mail
+// delivery policy.
+func (s *Store) BatchQuota(ctx context.Context, batchID string) (mailservice.BatchQuota, error) {
+	var quota mailservice.BatchQuota
+	var kind string
+	var expiresAt int64
+	var mailboxCount int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT b.kind, b.expires_at, COUNT(m.id)
+		FROM batches b LEFT JOIN mailboxes m ON m.batch_id = b.id
+		WHERE b.id = ?
+		GROUP BY b.id
+	`, batchID).Scan(&kind, &expiresAt, &mailboxCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return mailservice.BatchQuota{}, store.ErrNotFound
+	}
+	if err != nil {
+		return mailservice.BatchQuota{}, fmt.Errorf("load batch quota: %w", err)
+	}
+	quota.Kind = domain.BatchKind(kind)
+	quota.MailboxCount = mailboxCount
+	quota.ExpiresAt = fromUnixNano(expiresAt)
+	if err := s.WithTx(ctx, func(tx store.Tx) error {
+		layers, err := tx.SendingLayers(ctx, batchID)
+		if err != nil {
+			return err
+		}
+		quota.Layers = layers
+		return nil
+	}); err != nil {
+		return mailservice.BatchQuota{}, fmt.Errorf("load batch sending layers: %w", err)
+	}
+	return quota, nil
+}
+
+// CleanupExpiredBatches deletes expired and uncleaned batches and their
+// cascade data, returning the number cleaned. The delete claim is atomic per
+// batch, so concurrent application instances cannot double-clean.
+func (s *Store) CleanupExpiredBatches(ctx context.Context, now time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id FROM batches WHERE cleaned_at IS NULL AND expires_at <= ?
+		ORDER BY expires_at LIMIT ?
+	`, unixNano(now), limit)
+	if err != nil {
+		return 0, fmt.Errorf("list expired batches: %w", err)
+	}
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan expired batch: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("close expired batch list: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate expired batches: %w", err)
+	}
+	cleaned := 0
+	for _, id := range ids {
+		err := s.WithTx(ctx, func(tx store.Tx) error {
+			databaseTx := tx.(transaction)
+			result, err := databaseTx.tx.ExecContext(ctx, `
+				DELETE FROM batches WHERE id = ? AND cleaned_at IS NULL AND expires_at <= ?
+			`, id, unixNano(now))
+			if err != nil {
+				return fmt.Errorf("claim expired batch: %w", err)
+			}
+			changed, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("read claim result: %w", err)
+			}
+			if changed == 0 {
+				return store.ErrNotFound
+			}
+			return nil
+		})
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return cleaned, err
+		}
+		cleaned++
+	}
+	return cleaned, nil
+}
+
 func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
 	batchID, err := t.protocolBatchID(ctx, mailboxID, now)
 	if err != nil {

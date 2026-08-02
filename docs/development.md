@@ -3,7 +3,9 @@
 MailSendBox delivers a Web control plane plus an SMTP Submission and IMAP
 implementation for short-lived test mailbox batches. Protocol messages are
 stored in libSQL/Turso. The IMAP service supports reading, flags, COPY/MOVE and
-EXPUNGE. Cleanup workers and live delivery quotas are still future work.
+EXPUNGE. SMTP delivery quotas are enforced atomically through Redis, and a
+background worker deletes expired batches and their messages. Quota
+reconciliation tooling remains future work.
 
 ## Prerequisites
 

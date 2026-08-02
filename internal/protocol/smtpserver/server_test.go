@@ -8,7 +8,7 @@ import (
 )
 
 func TestSessionRequiresAuthenticationBeforeMail(t *testing.T) {
-	session := newSession(mail.NewService(nil, nil))
+	session := newSession(mail.NewService(nil, nil, nil))
 	if err := session.Mail("sender@mail.test", nil); err != smtp.ErrAuthRequired {
 		t.Fatalf("Mail error = %v, want authentication required", err)
 	}
