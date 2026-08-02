@@ -399,9 +399,6 @@ SMTP、IMAP、邮件存储和实际额度执行尚不属于当前控制面实现
 - 审计事件：登录成功/失败、退出、两步验证变更、兑换码生成/禁用、正式版开通、加量兑换、邮箱密码重置均写入 `audit_events`；管理员 API `GET /api/v1/admin/audit-events` 分页查询（仅元数据，不含凭据/明文码/邮件内容）；管理员控制台提供审计事件面板；后台 worker 自动清理 90 天前的事件。
 - Thunderbird 互操作回归测试（`tests/interop`）：进程内起真实 store/Redis/SMTP/IMAP 服务，按 Thunderbird 行为完整走一遍——multipart/alternative 投递、附件拒绝、LIST/SELECT/FETCH（envelope、body structure、头部 section）、标记、COPY、MOVE、EXPUNGE、APPEND。
 
-待实现：
-
-
 ### 13.4 验证状态
 
 以下结果验证功能实现基线以及本文所在提交的文档同步结果：

@@ -1,9 +1,10 @@
 # Operations Guide
 
-This guide covers the Web control plane and initial SMTP/IMAP protocol layer.
-It is not a production-readiness declaration for a general mailbox service.
-Full Thunderbird interoperability, delivery quota execution, IMAP mutations,
-and cleanup workers remain future work.
+This guide covers the Web control plane plus the SMTP/IMAP protocol layer. It
+is not a production-readiness declaration for a general mailbox service.
+Thunderbird-style interoperability tests, delivery quota enforcement, IMAP
+mutations, and the expiry cleanup worker are implemented; recovery codes,
+trusted-proxy client-IP handling, and encrypted TOTP storage remain open items.
 
 ## Deployment Boundary
 
@@ -35,9 +36,10 @@ login attempts by socket peer address and does not trust `X-Forwarded-For`.
 Before public deployment, add and verify a trusted-proxy allowlist and a
 canonical client-IP parser.
 
-Administrator TOTP remains a release gate. Until TOTP, recovery procedures,
-and audited sensitive operations are implemented, keep the administrator
-console on an authenticated private network.
+Administrator TOTP (RFC 6238) is implemented and sensitive operations are
+recorded in audit events. Recovery codes and encrypted TOTP secret storage are
+not implemented; keep the administrator console on an authenticated private
+network.
 
 ## Health, Scaling, and Dependency Failure
 
@@ -45,6 +47,9 @@ console on an authenticated private network.
 - `GET /health/ready` performs bounded libSQL/Turso and Redis pings. It returns
   HTTP 200 only when both shared dependencies are ready; otherwise it returns
   HTTP 503 with sanitized `libsql` and `redis` status labels.
+- `GET /metrics` exposes Prometheus text metrics (HTTP request counts, SMTP/IMAP
+  connection totals, rejections, and active connections) without requiring a
+  session. See `docs/monitoring.md`.
 - Both routes keep request IDs, security headers, method checks, and HTTP
   boundary limits without requiring a session or CSRF token.
 
@@ -56,9 +61,9 @@ rate-limit behavior during every scaling change.
 
 Remove an unready instance from traffic. Turso failure must reject work that
 needs durable state; never create a local shadow database. Redis failure must
-reject new sessions and rate-limited operations. Future SMTP quota enforcement
-must also fail closed when Redis is unavailable. Do not bypass authorization,
-code consumption transactions, batch limits, or quotas to improve apparent
+reject new sessions and rate-limited operations. SMTP quota enforcement fails
+closed when Redis is unavailable. Do not bypass authorization, code
+consumption transactions, batch limits, or quotas to improve apparent
 availability.
 
 Authenticated Turso and Upstash smoke checks must run from the deployment
@@ -113,9 +118,9 @@ Turso/Redis credentials, or mail data.
 - Mailbox passwords: users can reset individual mailbox passwords through the
   control plane. Operators must not retrieve or log them and must not perform
   unrequested bulk resets.
-- TOTP keys and recovery codes: no production implementation exists. Define
-  encrypted storage, enrollment, recovery, revocation, and audit semantics
-  before lifting the administrator release gate.
+- TOTP secrets: enrollments are stored in the database and managed through the
+  administrator console. Recovery codes and encrypted-at-rest storage are not
+  implemented; rotating requires an administrator to disable and re-enroll.
 
 Never reuse secrets across categories. Rotation output must not enter shell
 history, issue trackers, chat, build artifacts, frontend variables, or logs.
@@ -130,8 +135,8 @@ operator checks must convert through the Shanghai business-time rule.
 
 Formal lifetime is fixed. Operators must not advertise or perform an operation
 that changes it. Expired batches are unavailable and cannot be restored to
-active service; a cleanup worker is still future work, so expired durable rows
-must not be described as permanently deleted.
+active service; a background cleanup worker deletes expired batches and their
+messages, after which they are permanently gone.
 
 Administrators generate two code kinds:
 
@@ -147,8 +152,10 @@ codes when distribution is cancelled or exposure is suspected.
 
 Mailbox capacity is limited to 99 added units, for 500 mailboxes total. Sending
 capacity may add at most three layers per covered date. A same-day redemption
-raises the remaining quota without clearing prior use. Actual SMTP quota
-enforcement is not implemented yet and must not be advertised as active.
+raises the remaining quota without clearing prior use. SMTP quotas are enforced
+in Redis (trial hourly/lifetime and formal hourly/daily) with compensation on
+storage failure and a periodic reconciliation worker; only advertise limits
+that match these enforced values.
 
 ## Audit, Logs, and Alerts
 
@@ -158,14 +165,14 @@ passwords, session/CSRF cookies, plaintext codes or peppers, Turso/Redis URLs or
 tokens, email subjects, bodies, raw MIME, headers, recipient lists, attachment
 data, or credential-bearing provider errors.
 
-The schema contains audit-event storage, but complete audit emission and an
-operator review UI are unfinished. Before production, emit immutable events
-for administrator authentication, code generation/disable/redeem, capacity
-changes, configuration changes, secret rotation, restore drills, and privileged
-failures. Alert on repeated authentication failure, unexpected code generation,
-readiness failure, capacity exhaustion, cleanup backlog, rotation failure, and
-audit pipeline interruption. Alert payloads must not contain secrets or mail
-content.
+Audit events are emitted for login success/failure, logout, TOTP changes, code
+generation/disable, formal activation, unit redemption, and mailbox password
+resets, and are shown in the administrator console; events are pruned after 90
+days. Configuration changes, secret rotation, and restore drills still require
+manual records. Alert rules in `deploy/alerts.yml` cover instance availability,
+HTTP 5xx rate, and connection-cap pressure; extend them for repeated
+authentication failure, capacity exhaustion, and rotation failure. Alert
+payloads must not contain secrets or mail content.
 
 ## Product and Promotion Boundary
 
@@ -175,9 +182,8 @@ raw MIME, attachment, recovery, or administrator impersonation endpoint.
 Promotional or affiliate features remain isolated from mailbox data and must
 not disclose addresses, usage history, message metadata, or content.
 
-Future SMTP/IMAP releases require separate threat models and verification for
-STARTTLS/IMAPS certificates, sender and same-batch recipient authorization,
-MIME allowlisting, attachment rejection, size and connection bounds, quotas,
-expiry boundaries, shared storage, and Thunderbird interoperability. Until
-those plans are implemented, this control plane is not a complete temporary
-mail service.
+The protocol layer implements STARTTLS/IMAPS certificates, sender and
+same-batch recipient authorization, attachment rejection, size and connection
+bounds, quotas, expiry boundaries, shared storage, and Thunderbird-style
+interoperability tests. Treat any future change to these areas with the same
+threat-model and verification review.

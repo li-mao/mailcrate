@@ -1,0 +1,53 @@
+# MailSendBox
+
+面向开发与软件测试的短期邮件沙箱：用户领取一批临时邮箱，通过 Thunderbird
+等客户端在同一批次的邮箱之间使用 SMTP/IMAP 受限收发。Web 控制台只管理
+账号、邮箱凭据、批次、容量与连接配置，不展示邮件内容。
+
+本项目不接收互联网邮件、不向公网投递，也不提供 Webmail。需要正式长期邮箱
+的用户请引导至商业邮箱服务。
+
+## 快速开始（本地开发）
+
+依赖：Go 1.24+、Node.js 20/22+、Redis（本地或可访问实例）。
+
+```sh
+cp .env.example .env        # 填写本地值，参考 docs/development.md
+mkdir -p var
+redis-server --daemonize yes
+set -a && source .env && set +a
+make run                    # 构建 Vue 并启动 Web/SMTP/IMAP
+```
+
+开发默认监听：Web `:8080`、SMTP `:2525`、IMAP `:1143`（不配 TLS 时以明文
+模式运行，仅限本地）。初始账户见 `.env` 的 `BOOTSTRAP_*`。
+
+完整配置与开发说明见 [docs/development.md](docs/development.md)。
+
+## 测试与构建
+
+```sh
+make test                   # Go 全包 + Vue 测试
+make build                  # 产物 build/mailsendbox + web/dist
+```
+
+`tests/interop` 用真实协议客户端按 Thunderbird 行为完整走一遍
+SMTP/IMAP 流程，改动协议相关代码后务必跑 `go test ./tests/interop`。
+
+## 文档地图（按阅读顺序）
+
+1. [docs/development.md](docs/development.md) —— 开发、配置、迁移与测试说明。
+2. [docs/deployment.md](docs/deployment.md) —— 生产部署：DNS、证书、Caddy、systemd、扩容。
+3. [docs/operations.md](docs/operations.md) —— 运维手册：备份恢复、密钥轮换、容量与审计约定。
+4. [docs/monitoring.md](docs/monitoring.md) —— `/metrics` 指标、Prometheus、告警规则。
+5. [docs/current-requirements-backup.md](docs/current-requirements-backup.md) —— 需求基线与实现状态快照。
+
+## 维护说明
+
+- 这是个人维护的公益项目，以“简单、可读、低维护”为优先；一般不做大功能升级。
+- 代码分层：`internal/service`（业务）、`internal/store/libsql`（持久化）、
+  `internal/httpapi`（Web API）、`internal/protocol/*`（SMTP/IMAP 适配）。
+- 数据库变更：在 `internal/store/libsql/migrations/` 新增下一个版本号 SQL，
+  并在 `migrate.go` 注册；迁移文件不可修改历史版本。
+- 盈利点仅两项：管理员在控制台生成正式版/加量“包”的兑换码线下售卖；
+  以及向需要长期邮箱的用户推荐商业邮箱服务。相关操作都记录在审计事件中。
