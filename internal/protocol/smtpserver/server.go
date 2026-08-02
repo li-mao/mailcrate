@@ -10,7 +10,7 @@ import (
 
 	"github.com/emersion/go-sasl"
 	gosmtp "github.com/emersion/go-smtp"
-	"github.com/limao/mailsendbox/internal/mail"
+	"github.com/limao/mailcrate/internal/mail"
 )
 
 type Backend struct{ service *mail.Service }

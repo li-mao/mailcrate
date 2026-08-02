@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/store"
 )
 
 func insertProtocolFixture(t *testing.T, db *Store, now time.Time) (mailboxID, batchID string) {

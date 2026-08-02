@@ -33,7 +33,7 @@ export async function apiRequest<T = void>(path: string, options: RequestInit = 
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const method = (options.method ?? 'GET').toUpperCase()
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    const csrf = cookieValue('mailsendbox_csrf')
+    const csrf = cookieValue('mailcrate_csrf')
     if (csrf) headers.set('X-CSRF-Token', csrf)
   }
   const response = await fetch(path, { ...options, credentials: 'include', headers })

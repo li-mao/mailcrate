@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailcrate/internal/service"
 )
 
 type adminUserHandler struct {

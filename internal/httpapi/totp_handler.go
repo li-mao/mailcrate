@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/service"
 )
 
 type totpHandler struct {

@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
-	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailcrate/internal/cache"
+	"github.com/limao/mailcrate/internal/service"
 )
 
 type authHandler struct {

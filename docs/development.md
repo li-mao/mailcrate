@@ -32,7 +32,7 @@ load `.env` files. Use an ignored local file or a process-secret manager and
 export only the variables consumed by the current configuration.
 
 For local libSQL, set `TURSO_URL` to a `file:` URL such as
-`file:var/mailsendbox.db` and create its parent directory first. Relative paths
+`file:var/mailcrate.db` and create its parent directory first. Relative paths
 are resolved from the server working directory. For Turso, use the provider's
 `libsql://` or HTTPS URL, keep `TURSO_AUTH_TOKEN` separate, and never append the
 token to the URL.

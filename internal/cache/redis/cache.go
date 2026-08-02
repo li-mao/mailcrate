@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
+	"github.com/limao/mailcrate/internal/cache"
 	goredis "github.com/redis/go-redis/v9"
 )
 

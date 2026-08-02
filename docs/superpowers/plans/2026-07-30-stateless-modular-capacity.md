@@ -22,7 +22,7 @@
 - Generic-code redemption is all-or-nothing: exact code count, ownership, dates, limits, code consumption, records, and mailbox creation commit in one transaction.
 - Mailbox passwords remain Argon2id-verifiable and are also persisted for repeated display only to the owning user; administrators never receive them.
 - Passwords are masked by default, never written to browser storage, and JSON export is generated in-browser only after every mailbox has a readable password.
-- JSON export is version 1, address-sorted, named `mailsendbox-<batch-id>.json`, and no CSV or server-side export file is added.
+- JSON export is version 1, address-sorted, named `mailcrate-<batch-id>.json`, and no CSV or server-side export file is added.
 - SMTP, IMAP, message storage, delivery, and quota enforcement are not implemented by this plan.
 
 ---

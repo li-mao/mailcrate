@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/clock"
-	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailcrate/internal/clock"
+	"github.com/limao/mailcrate/internal/domain"
 )
 
 // AuditStore persists security-relevant control-plane events.

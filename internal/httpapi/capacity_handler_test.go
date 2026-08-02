@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/service"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/service"
+	"github.com/limao/mailcrate/internal/store"
 )
 
 func TestCapacityHTTPMaximumMailboxRedemptionReturnsDecodableResponse(t *testing.T) {

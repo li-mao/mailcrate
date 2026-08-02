@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/emersion/go-imap"
-	"github.com/limao/mailsendbox/internal/mail"
+	"github.com/limao/mailcrate/internal/mail"
 )
 
 type fakeRepository struct {

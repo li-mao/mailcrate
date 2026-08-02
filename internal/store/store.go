@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailcrate/internal/domain"
 )
 
 // ErrNotFound is returned when a requested row does not exist or is no longer

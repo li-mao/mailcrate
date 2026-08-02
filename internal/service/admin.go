@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/store"
 )
 
 var ErrAdminForbidden = errors.New("administrator access required")

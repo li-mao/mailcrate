@@ -17,12 +17,12 @@ import (
 	miniredis "github.com/alicebob/miniredis/v2"
 	"github.com/emersion/go-imap"
 	"github.com/emersion/go-imap/client"
-	rediscache "github.com/limao/mailsendbox/internal/cache/redis"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/mail"
-	imapserver "github.com/limao/mailsendbox/internal/protocol/imapserver"
-	smtpserver "github.com/limao/mailsendbox/internal/protocol/smtpserver"
-	"github.com/limao/mailsendbox/internal/store/libsql"
+	rediscache "github.com/limao/mailcrate/internal/cache/redis"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/mail"
+	imapserver "github.com/limao/mailcrate/internal/protocol/imapserver"
+	smtpserver "github.com/limao/mailcrate/internal/protocol/smtpserver"
+	"github.com/limao/mailcrate/internal/store/libsql"
 	_ "modernc.org/sqlite"
 )
 

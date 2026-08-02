@@ -530,7 +530,7 @@ Run:
 
 ```bash
 cd web && npm test -- --run && npm run build
-cd .. && GOCACHE=.cache/go-build go build -trimpath -o build/mailsendbox ./cmd/server
+cd .. && GOCACHE=.cache/go-build go build -trimpath -o build/mailcrate ./cmd/server
 ```
 
 Expected: all tests and builds PASS.

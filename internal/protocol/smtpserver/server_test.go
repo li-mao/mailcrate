@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	smtp "github.com/emersion/go-smtp"
-	"github.com/limao/mailsendbox/internal/mail"
+	"github.com/limao/mailcrate/internal/mail"
 )
 
 func TestSessionRequiresAuthenticationBeforeMail(t *testing.T) {

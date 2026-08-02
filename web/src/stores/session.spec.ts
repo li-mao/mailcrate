@@ -6,7 +6,7 @@ import { jsonResponse, user } from '../test/fixtures'
 beforeEach(() => setActivePinia(createPinia()))
 
 it('keeps the session only in memory while logging in', async () => {
-  document.cookie = 'mailsendbox_csrf=signed-token; Path=/'
+  document.cookie = 'mailcrate_csrf=signed-token; Path=/'
   const localStorageSpy = vi.spyOn(Storage.prototype, 'setItem')
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -20,7 +20,7 @@ it('keeps the session only in memory while logging in', async () => {
 })
 
 it('clears a prior logout warning after the next successful login', async () => {
-  document.cookie = 'mailsendbox_csrf=signed-token; Path=/'
+  document.cookie = 'mailcrate_csrf=signed-token; Path=/'
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(jsonResponse(user)))
@@ -33,7 +33,7 @@ it('clears a prior logout warning after the next successful login', async () => 
 })
 
 it('passes the two-factor code to the login request', async () => {
-  document.cookie = 'mailsendbox_csrf=signed-token; Path=/'
+  document.cookie = 'mailcrate_csrf=signed-token; Path=/'
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(jsonResponse(user))

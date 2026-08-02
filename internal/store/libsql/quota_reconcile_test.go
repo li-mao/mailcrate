@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailcrate/internal/domain"
 )
 
 func TestQuotaUsageCountsInboxDeliveriesOnly(t *testing.T) {

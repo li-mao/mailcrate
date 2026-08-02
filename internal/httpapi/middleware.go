@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/metrics"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/metrics"
 )
 
 type statusRecorder struct {
@@ -40,8 +40,8 @@ func countRequests(registry *metrics.Metrics, next http.Handler) http.Handler {
 }
 
 const (
-	SessionCookieName   = "mailsendbox_session"
-	CSRFCookieName      = "mailsendbox_csrf"
+	SessionCookieName   = "mailcrate_session"
+	CSRFCookieName      = "mailcrate_csrf"
 	CSRFHeaderName      = "X-CSRF-Token"
 	responseBufferLimit = 256 << 10
 	responseHeaderLimit = 16 << 10

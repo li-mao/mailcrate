@@ -13,7 +13,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailcrate/internal/domain"
 )
 
 var (

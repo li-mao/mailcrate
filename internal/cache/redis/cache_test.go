@@ -12,7 +12,7 @@ import (
 
 	miniredis "github.com/alicebob/miniredis/v2"
 	miniredisserver "github.com/alicebob/miniredis/v2/server"
-	"github.com/limao/mailsendbox/internal/cache"
+	"github.com/limao/mailcrate/internal/cache"
 )
 
 func TestNewConfiguresRedissTLSAndConnectionPool(t *testing.T) {

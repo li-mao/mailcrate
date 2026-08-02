@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
-	"github.com/limao/mailsendbox/internal/clock"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/totp"
+	"github.com/limao/mailcrate/internal/cache"
+	"github.com/limao/mailcrate/internal/clock"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/totp"
 )
 
 func TestLoginNormalizesUsernameAndStoresOnlyHashedToken(t *testing.T) {

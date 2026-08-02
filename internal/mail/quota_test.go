@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailcrate/internal/domain"
 )
 
 type fakeQuotaStore struct {

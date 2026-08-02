@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailcrate/internal/service"
 )
 
 type auditHandler struct {

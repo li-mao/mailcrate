@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/store"
 )
 
 func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {

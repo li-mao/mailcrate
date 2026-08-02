@@ -13,17 +13,17 @@ import (
 	"time"
 
 	gosmtp "github.com/emersion/go-smtp"
-	rediscache "github.com/limao/mailsendbox/internal/cache/redis"
-	"github.com/limao/mailsendbox/internal/clock"
-	"github.com/limao/mailsendbox/internal/config"
-	"github.com/limao/mailsendbox/internal/httpapi"
-	"github.com/limao/mailsendbox/internal/mail"
-	"github.com/limao/mailsendbox/internal/metrics"
-	imapserver "github.com/limao/mailsendbox/internal/protocol/imapserver"
-	"github.com/limao/mailsendbox/internal/protocol/limits"
-	smtpserver "github.com/limao/mailsendbox/internal/protocol/smtpserver"
-	"github.com/limao/mailsendbox/internal/service"
-	"github.com/limao/mailsendbox/internal/store/libsql"
+	rediscache "github.com/limao/mailcrate/internal/cache/redis"
+	"github.com/limao/mailcrate/internal/clock"
+	"github.com/limao/mailcrate/internal/config"
+	"github.com/limao/mailcrate/internal/httpapi"
+	"github.com/limao/mailcrate/internal/mail"
+	"github.com/limao/mailcrate/internal/metrics"
+	imapserver "github.com/limao/mailcrate/internal/protocol/imapserver"
+	"github.com/limao/mailcrate/internal/protocol/limits"
+	smtpserver "github.com/limao/mailcrate/internal/protocol/smtpserver"
+	"github.com/limao/mailcrate/internal/service"
+	"github.com/limao/mailcrate/internal/store/libsql"
 )
 
 // Application owns the HTTP handler and the durable and ephemeral clients it

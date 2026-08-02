@@ -6,5 +6,5 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  document.cookie = 'mailsendbox_csrf=; Max-Age=0; Path=/'
+  document.cookie = 'mailcrate_csrf=; Max-Age=0; Path=/'
 })

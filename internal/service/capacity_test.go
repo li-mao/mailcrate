@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/store"
 )
 
 func TestBatchViewJSONOmitsFormalCapacityFromTrial(t *testing.T) {

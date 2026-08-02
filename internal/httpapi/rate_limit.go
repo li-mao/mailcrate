@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
+	"github.com/limao/mailcrate/internal/cache"
 )
 
 const (

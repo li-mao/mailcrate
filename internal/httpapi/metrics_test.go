@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/limao/mailsendbox/internal/metrics"
+	"github.com/limao/mailcrate/internal/metrics"
 )
 
 func TestMetricsEndpointReportsRequestCounts(t *testing.T) {

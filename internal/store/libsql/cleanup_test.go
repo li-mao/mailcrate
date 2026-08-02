@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailcrate/internal/domain"
 )
 
 func insertCleanupUser(t *testing.T, db *Store, id string) {

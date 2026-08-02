@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	miniredis "github.com/alicebob/miniredis/v2"
-	"github.com/limao/mailsendbox/internal/application"
-	"github.com/limao/mailsendbox/internal/config"
-	"github.com/limao/mailsendbox/internal/httpapi"
+	"github.com/limao/mailcrate/internal/application"
+	"github.com/limao/mailcrate/internal/config"
+	"github.com/limao/mailcrate/internal/httpapi"
 )
 
 const integrationOrigin = "http://console.test"

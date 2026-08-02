@@ -4,7 +4,7 @@ import { jsonResponse } from '../test/fixtures'
 
 describe('apiRequest', () => {
   it('includes cookies and the CSRF cookie value on state-changing requests', async () => {
-    document.cookie = 'mailsendbox_csrf=signed-token; Path=/'
+    document.cookie = 'mailcrate_csrf=signed-token; Path=/'
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetchMock)
 

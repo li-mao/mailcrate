@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/clock"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailcrate/internal/clock"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/service"
 )
 
 type httpMemoryAuditStore struct {

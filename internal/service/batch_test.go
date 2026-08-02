@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/store"
-	"github.com/limao/mailsendbox/internal/store/libsql"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/store"
+	"github.com/limao/mailcrate/internal/store/libsql"
 	_ "modernc.org/sqlite"
 )
 

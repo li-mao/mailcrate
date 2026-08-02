@@ -1,4 +1,4 @@
-module github.com/limao/mailsendbox
+module github.com/limao/mailcrate
 
 go 1.24
 

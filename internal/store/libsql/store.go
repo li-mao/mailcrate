@@ -14,10 +14,10 @@ import (
 
 	"github.com/emersion/go-imap"
 	"github.com/google/uuid"
-	"github.com/limao/mailsendbox/internal/domain"
-	mailservice "github.com/limao/mailsendbox/internal/mail"
-	"github.com/limao/mailsendbox/internal/protocol/imapserver"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/domain"
+	mailservice "github.com/limao/mailcrate/internal/mail"
+	"github.com/limao/mailcrate/internal/protocol/imapserver"
+	"github.com/limao/mailcrate/internal/store"
 	client "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
 )

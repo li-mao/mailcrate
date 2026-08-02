@@ -22,15 +22,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
-	"github.com/limao/mailsendbox/internal/clock"
-	"github.com/limao/mailsendbox/internal/config"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/httpapi"
-	"github.com/limao/mailsendbox/internal/protocol/imapserver"
-	"github.com/limao/mailsendbox/internal/protocol/smtpserver"
-	"github.com/limao/mailsendbox/internal/service"
-	"github.com/limao/mailsendbox/internal/store/libsql"
+	"github.com/limao/mailcrate/internal/cache"
+	"github.com/limao/mailcrate/internal/clock"
+	"github.com/limao/mailcrate/internal/config"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/httpapi"
+	"github.com/limao/mailcrate/internal/protocol/imapserver"
+	"github.com/limao/mailcrate/internal/protocol/smtpserver"
+	"github.com/limao/mailcrate/internal/service"
+	"github.com/limao/mailcrate/internal/store/libsql"
 )
 
 type fakeBatchCleaner struct {

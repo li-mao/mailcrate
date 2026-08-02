@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
-	"github.com/limao/mailsendbox/internal/metrics"
-	"github.com/limao/mailsendbox/internal/service"
+	"github.com/limao/mailcrate/internal/cache"
+	"github.com/limao/mailcrate/internal/metrics"
+	"github.com/limao/mailcrate/internal/service"
 )
 
 const defaultMaxBodyBytes int64 = 64 << 10

@@ -14,7 +14,7 @@ import (
 	"github.com/emersion/go-imap/backend/backendutil"
 	goimapserver "github.com/emersion/go-imap/server"
 	"github.com/emersion/go-message/textproto"
-	"github.com/limao/mailsendbox/internal/mail"
+	"github.com/limao/mailcrate/internal/mail"
 )
 
 type Message struct {

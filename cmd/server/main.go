@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/application"
-	"github.com/limao/mailsendbox/internal/config"
+	"github.com/limao/mailcrate/internal/application"
+	"github.com/limao/mailcrate/internal/config"
 )
 
 func main() {

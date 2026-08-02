@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/limao/mailsendbox/internal/cache"
-	"github.com/limao/mailsendbox/internal/clock"
-	"github.com/limao/mailsendbox/internal/domain"
-	"github.com/limao/mailsendbox/internal/store"
+	"github.com/limao/mailcrate/internal/cache"
+	"github.com/limao/mailcrate/internal/clock"
+	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/store"
 )
 
 var (
@@ -64,7 +64,7 @@ func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Cloc
 	if sessionTTL <= 0 {
 		return nil, fmt.Errorf("session TTL must be positive")
 	}
-	dummyHash, err := domain.Hash("mailsendbox-invalid-login-dummy")
+	dummyHash, err := domain.Hash("mailcrate-invalid-login-dummy")
 	if err != nil {
 		return nil, fmt.Errorf("create dummy password hash: %w", err)
 	}
