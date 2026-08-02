@@ -11,10 +11,33 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailsendbox/internal/metrics"
 )
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+// countRequests records every request method and status as a counter metric.
+func countRequests(registry *metrics.Metrics, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		recorder := &statusRecorder{ResponseWriter: response, status: http.StatusOK}
+		next.ServeHTTP(recorder, request)
+		registry.Inc("mailsendbox_http_requests_total",
+			"method", request.Method,
+			"status", strconv.Itoa(recorder.status))
+	})
+}
 
 const (
 	SessionCookieName   = "mailsendbox_session"

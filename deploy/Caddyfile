@@ -1,0 +1,14 @@
+# Web 反向代理：mailcrate.dev 与 *.mailcrate.dev 共用同一张证书。
+# 证书由 certbot DNS-01 通配符签发（见 docs/deployment.md），Caddy 直接复用
+# 同一份文件，应用自身的 SMTP/IMAP TLS 也指向同一份文件。
+
+mailcrate.dev, *.mailcrate.dev {
+	tls /etc/letsencrypt/live/mailcrate.dev/fullchain.pem /etc/letsencrypt/live/mailcrate.dev/privkey.pem
+	reverse_proxy 127.0.0.1:8080
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=63072000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+	}
+}

@@ -1,0 +1,55 @@
+# 生产部署
+
+## 组件
+
+- **Caddy**（可选，负责 Web 反代与 HTTP 层安全头）。
+- **MailSendBox 进程**：监听 HTTP（默认 8080）、SMTP（587 STARTTLS）、
+  IMAP（993 隐式 TLS）。
+- **Turso / Redis**：共享持久化与 Session/配额，与本地开发一致。
+
+## DNS
+
+只需要三条记录（项目不收互联网邮件，不需要 MX）：
+
+- `mailcrate.dev` A → 服务器 IPv4
+- `smtp.mailcrate.dev` A → 同一 IP
+- `imap.mailcrate.dev` A → 同一 IP
+
+## 证书
+
+使用 certbot 的 DNS-01 挑战签发通配符证书（一条 TXT 记录验证，覆盖
+`mailcrate.dev`、`smtp.`、`imap.` 三个主机名）：
+
+```sh
+sudo certbot certonly --manual --preferred-challenges dns \
+  -d mailcrate.dev -d '*.mailcrate.dev'
+```
+
+证书位于 `/etc/letsencrypt/live/mailcrate.dev/`。应用环境变量：
+
+```sh
+PROTOCOL_TLS_CERT=/etc/letsencrypt/live/mailcrate.dev/fullchain.pem
+PROTOCOL_TLS_KEY=/etc/letsencrypt/live/mailcrate.dev/privkey.pem
+```
+
+续期后需要重启应用加载新证书；可在 certbot renew hook 中加入
+`systemctl restart mailsendbox`。
+
+## Caddy（Web 反代）
+
+参考 `deploy/Caddyfile`：Caddy 复用同一份证书文件，把
+`https://mailcrate.dev` 转发到本机 8080。Caddy 只在证书文件变化时需要
+reload（`systemctl reload caddy`）。
+
+## systemd
+
+参考 `deploy/mailsendbox.service`：以专用用户运行、限制系统调用、授予
+`CAP_NET_BIND_SERVICE`（587/993 是特权端口）。环境变量放在
+`/etc/mailsendbox.env`（参考 `docs/development.md` 的变量清单，`APP_ENV`
+必须为 `production`，并设置生产校验要求的全部变量）。
+
+## 扩容
+
+所有实例共享同一 Turso 数据库和 Redis，Web 层由负载均衡分摊，SMTP/IMAP
+由 DNS 轮询或多 A 记录分摊。每实例的协议连接上限独立生效，总容量随实例数
+线性增长；配额与批次清理由数据库/Redis 保证一致性，实例间无需协调。
