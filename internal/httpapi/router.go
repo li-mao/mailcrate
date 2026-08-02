@@ -21,6 +21,7 @@ type Config struct {
 	MaxBodyBytes      int64
 	SecureCookies     bool
 	TOTP              *service.TOTPService
+	Audit             *service.AuditService
 	Metrics           *metrics.Metrics
 	DatabaseReadiness ReadinessChecker
 	RedisReadiness    ReadinessChecker
@@ -40,6 +41,10 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 	codeHandler := &codeHandler{auth: auth, codes: codes}
 	capacity := &capacityHandler{auth: auth, capacity: capacityService}
 	adminUsers := &adminUserHandler{auth: auth, admins: admins}
+	var audits *auditHandler
+	if configuration.Audit != nil {
+		audits = &auditHandler{auth: auth, audit: configuration.Audit}
+	}
 	var totps *totpHandler
 	if configuration.TOTP != nil {
 		totps = &totpHandler{auth: auth, totps: configuration.TOTP}
@@ -61,6 +66,12 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 			codeHandler.generate(response, request)
 		case "/api/v1/admin/users":
 			adminUsers.collection(response, request)
+		case "/api/v1/admin/audit-events":
+			if audits == nil {
+				writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
+				return
+			}
+			audits.collection(response, request)
 		case "/api/v1/admin/totp":
 			if totps == nil {
 				writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")

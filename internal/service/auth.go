@@ -52,6 +52,7 @@ type AuthService struct {
 	sessionTTL        time.Duration
 	dummyPasswordHash string
 	totps             *TOTPService
+	audit             *AuditService
 }
 
 // NewAuthService constructs authentication with a same-cost dummy password
@@ -79,18 +80,26 @@ func (s *AuthService) WithTOTP(totps *TOTPService) *AuthService {
 	return s
 }
 
+// WithAudit enables best-effort security event recording.
+func (s *AuthService) WithAudit(audit *AuditService) *AuthService {
+	s.audit = audit
+	return s
+}
+
 // Login verifies a normalized username, an optional two-factor code, and
 // stores only the SHA-256 hash of a new random token in the session cache.
 func (s *AuthService) Login(ctx context.Context, username, password, code string) (Session, error) {
 	user, err := s.users.GetUserByUsername(ctx, normalizeUsername(username))
 	if errors.Is(err, store.ErrNotFound) {
 		domain.Verify(s.dummyPasswordHash, password)
+		s.recordLoginFailure(ctx, "", username)
 		return Session{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return Session{}, fmt.Errorf("find login user: %w", err)
 	}
 	if !domain.Verify(user.PasswordHash, password) {
+		s.recordLoginFailure(ctx, user.ID, user.Username)
 		return Session{}, ErrInvalidCredentials
 	}
 	if s.totps != nil {
@@ -114,6 +123,7 @@ func (s *AuthService) Login(ctx context.Context, username, password, code string
 	if err := s.sessions.PutSession(ctx, hashToken(rawToken), user.ID, s.sessionTTL); err != nil {
 		return Session{}, fmt.Errorf("store session: %w", err)
 	}
+	s.record(ctx, user.ID, "login", "user", user.ID, nil)
 	return Session{Token: rawToken, ExpiresAt: s.clock.Now().Add(s.sessionTTL)}, nil
 }
 
@@ -144,10 +154,25 @@ func (s *AuthService) Logout(ctx context.Context, rawToken string) error {
 	if rawToken == "" {
 		return nil
 	}
+	if s.audit != nil {
+		if user, err := s.Authenticate(ctx, rawToken); err == nil {
+			s.record(ctx, user.ID, "logout", "user", user.ID, nil)
+		}
+	}
 	if err := s.sessions.DeleteSession(ctx, hashToken(rawToken)); err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return nil
+}
+
+func (s *AuthService) recordLoginFailure(ctx context.Context, userID, username string) {
+	s.record(ctx, userID, "login_failed", "user", userID, map[string]string{"username": username})
+}
+
+func (s *AuthService) record(ctx context.Context, actorID, action, subjectType, subjectID string, metadata map[string]string) {
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, actorID, action, subjectType, subjectID, metadata)
+	}
 }
 
 func hashToken(rawToken string) string {

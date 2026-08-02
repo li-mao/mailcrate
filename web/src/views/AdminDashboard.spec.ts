@@ -210,4 +210,23 @@ describe('AdminDashboard', () => {
     expect(await screen.findByText(/已启用/)).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/totp/confirm', expect.objectContaining({ method: 'POST' }))
   })
+
+  it('shows audit events after opening the panel', async () => {
+    const events = [
+      { id: 'event-1', actor_username: 'admin', action: 'login', subject_type: 'user', subject_id: 'admin-1', created_at: '2026-08-02T00:01:00Z' },
+      { id: 'event-2', actor_username: 'admin', action: 'totp_enrolled', subject_type: 'user', subject_id: 'admin-1', created_at: '2026-08-02T00:02:00Z' },
+    ]
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ events, has_more: false }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await userEvent.click(screen.getByRole('button', { name: '查看审计事件' }))
+
+    expect(await screen.findByText('登录')).toBeVisible()
+    expect(screen.getByText('启用两步验证')).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/audit-events?limit=20&offset=0', expect.anything())
+  })
 })

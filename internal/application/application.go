@@ -93,6 +93,12 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(fmt.Errorf("construct totp service"))
 	}
 	auth.WithTOTP(totps)
+	audit, err := service.NewAuditService(database, database, timeSource)
+	if err != nil {
+		return fail(fmt.Errorf("construct audit service"))
+	}
+	auth.WithAudit(audit)
+	totps.WithAudit(audit)
 	protocol := service.ProtocolConfig{
 		SMTPHostname: configuration.SMTPHostname, IMAPHostname: configuration.IMAPHostname,
 		SMTPPort: configuration.SMTPPort, IMAPPort: configuration.IMAPPort,
@@ -101,14 +107,17 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct batch service"))
 	}
+	batches.WithAudit(audit)
 	codes, err := service.NewCodeService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct activation service"))
 	}
+	codes.WithAudit(audit)
 	capacity, err := service.NewCapacityService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct capacity service"))
 	}
+	capacity.WithAudit(audit)
 	mailService := mail.NewService(database, sessionCache, timeSource.Now)
 	smtpProtocol := smtpserver.NewServer(mailService)
 	imapProtocol := imapserver.NewServer(mailService, database)
@@ -133,7 +142,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	handler := httpapi.NewRouter(auth, batches, codes, capacity, admins, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
-		TOTP: totps, Metrics: registry,
+		TOTP: totps, Audit: audit, Metrics: registry,
 		DatabaseReadiness: database, RedisReadiness: sessionCache,
 		Static: static,
 	})
@@ -239,14 +248,15 @@ func rejectSMTPConnection(conn net.Conn) {
 	_, _ = conn.Write([]byte("421 4.7.0 Too many connections\r\n"))
 }
 
-type batchCleaner interface {
+type maintenanceStore interface {
 	CleanupExpiredBatches(context.Context, time.Time, int) (int, error)
+	PruneAuditEvents(context.Context, time.Time) (int, error)
 }
 
 // newBatchCleanupWorker returns a function that periodically deletes expired
 // batches until the context is canceled. It runs once immediately, then on
 // every interval.
-func newBatchCleanupWorker(cleaner batchCleaner, now func() time.Time, interval time.Duration) func(context.Context) {
+func newBatchCleanupWorker(cleaner maintenanceStore, now func() time.Time, interval time.Duration) func(context.Context) {
 	if now == nil {
 		now = time.Now
 	}
@@ -257,6 +267,9 @@ func newBatchCleanupWorker(cleaner batchCleaner, now func() time.Time, interval 
 		runPeriodically(ctx, interval, func(ctx context.Context) {
 			if _, err := cleaner.CleanupExpiredBatches(ctx, now().UTC(), 50); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("batch cleanup: %v", err)
+			}
+			if _, err := cleaner.PruneAuditEvents(ctx, now().UTC().Add(-90*24*time.Hour)); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("audit event prune: %v", err)
 			}
 		})
 	}

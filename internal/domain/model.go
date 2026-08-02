@@ -87,3 +87,15 @@ type UnitRedemption struct {
 	TargetDate *string
 	RedeemedAt time.Time
 }
+
+// AuditEvent records a security-relevant control-plane action. Metadata must
+// never contain credentials, plaintext codes, or message content.
+type AuditEvent struct {
+	ID          string
+	ActorUserID string
+	Action      string
+	SubjectType string
+	SubjectID   string
+	Metadata    map[string]string
+	CreatedAt   time.Time
+}

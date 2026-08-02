@@ -97,6 +97,13 @@ type BatchService struct {
 	clock      clock.Clock
 	mailDomain string
 	protocol   ProtocolConfig
+	audit      *AuditService
+}
+
+// WithAudit enables best-effort security event recording.
+func (s *BatchService) WithAudit(audit *AuditService) *BatchService {
+	s.audit = audit
+	return s
 }
 
 func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain string, protocol ProtocolConfig) (*BatchService, error) {
@@ -252,6 +259,9 @@ func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailbox
 			return CurrentMailboxCredential{}, err
 		}
 		return CurrentMailboxCredential{}, fmt.Errorf("reset mailbox password: %w", err)
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "mailbox_password_reset", "mailbox", mailboxID, nil)
 	}
 	return credential, nil
 }

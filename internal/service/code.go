@@ -7,6 +7,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,13 @@ type CodeService struct {
 	mailDomain string
 	pepper     []byte
 	protocol   ProtocolConfig
+	audit      *AuditService
+}
+
+// WithAudit enables best-effort security event recording.
+func (s *CodeService) WithAudit(audit *AuditService) *CodeService {
+	s.audit = audit
+	return s
 }
 
 func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig) (*CodeService, error) {
@@ -122,6 +130,10 @@ func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID strin
 	}); err != nil {
 		return nil, fmt.Errorf("persist activation codes: %w", err)
 	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, adminID, "activation_code_generated", "activation_codes", adminID,
+			map[string]string{"kind": string(kind), "count": strconv.Itoa(count)})
+	}
 	return plainCodes, nil
 }
 
@@ -147,6 +159,9 @@ func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID
 	}
 	if err != nil {
 		return fmt.Errorf("disable activation code: %w", err)
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, adminID, "activation_code_disabled", "activation_codes", codeID, nil)
 	}
 	return nil
 }
@@ -203,6 +218,9 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 			return BatchView{}, err
 		}
 		return BatchView{}, fmt.Errorf("activate formal batch: %w", err)
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "formal_activated", "user", userID, nil)
 	}
 	return pendingView, nil
 }

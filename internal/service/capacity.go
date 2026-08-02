@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,13 @@ type CapacityService struct {
 	pepper     []byte
 	protocol   ProtocolConfig
 	preparer   MailboxPreparer
+	audit      *AuditService
+}
+
+// WithAudit enables best-effort security event recording.
+func (s *CapacityService) WithAudit(audit *AuditService) *CapacityService {
+	s.audit = audit
+	return s
 }
 
 func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig, preparers ...MailboxPreparer) (*CapacityService, error) {
@@ -175,6 +183,10 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 			return BatchView{}, err
 		}
 		return BatchView{}, fmt.Errorf("redeem capacity: %w", err)
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "unit_redeemed", "user", userID,
+			map[string]string{"purpose": string(request.Purpose), "units": strconv.Itoa(len(canonicalCodes))})
 	}
 	return view, nil
 }

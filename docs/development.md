@@ -157,7 +157,10 @@ caps concurrent SMTP and IMAP connections (`SMTP_MAX_CONNECTIONS`,
 rejected with `421` on SMTP and closed on IMAP, and total capacity scales
 horizontally with the number of instances. A quota reconciliation worker runs
 every five minutes and lowers Redis batch counters to database usage (never
-raises them), repairing reservations lost to crashes. Production TOTP, metrics,
-alerts, and full Thunderbird interoperability verification remain separate
-work.
+raises them), repairing reservations lost to crashes. Administrator logins can
+require RFC 6238 time-based one-time codes, a zero-dependency `GET /metrics`
+endpoint exposes HTTP and protocol connection metrics for Prometheus, and
+security-relevant actions are recorded in `audit_events` and shown in the
+administrator console with events pruned after 90 days. Full Thunderbird
+interoperability verification remains separate work.
 See `docs/operations.md` before exposing any deployment.

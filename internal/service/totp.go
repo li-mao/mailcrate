@@ -36,6 +36,7 @@ type TOTPService struct {
 	users UserStore
 	totps TOTPStore
 	clock clock.Clock
+	audit *AuditService
 }
 
 // NewTOTPService constructs the two-factor workflow.
@@ -44,6 +45,12 @@ func NewTOTPService(users UserStore, totps TOTPStore, timeSource clock.Clock) (*
 		return nil, fmt.Errorf("totp dependencies are required")
 	}
 	return &TOTPService{users: users, totps: totps, clock: timeSource}, nil
+}
+
+// WithAudit enables best-effort security event recording.
+func (s *TOTPService) WithAudit(audit *AuditService) *TOTPService {
+	s.audit = audit
+	return s
 }
 
 // Enroll generates a new secret for an administrator and stores it as a
@@ -59,6 +66,9 @@ func (s *TOTPService) Enroll(ctx context.Context, userID string) (string, string
 	}
 	if err := s.totps.SetTOTPSecret(ctx, userID, secret, false, s.clock.Now()); err != nil {
 		return "", "", fmt.Errorf("store totp enrollment: %w", err)
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "totp_enrolled", "user", userID, nil)
 	}
 	return secret, totp.URI(totpIssuer, user.Username, secret), nil
 }
@@ -82,6 +92,9 @@ func (s *TOTPService) Confirm(ctx context.Context, userID, code string) error {
 	if err := s.totps.SetTOTPSecret(ctx, userID, secret, true, s.clock.Now()); err != nil {
 		return fmt.Errorf("confirm totp enrollment: %w", err)
 	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "totp_confirmed", "user", userID, nil)
+	}
 	return nil
 }
 
@@ -90,7 +103,13 @@ func (s *TOTPService) Disable(ctx context.Context, userID string) error {
 	if _, err := s.adminUser(ctx, userID); err != nil {
 		return err
 	}
-	return s.totps.DeleteTOTPSecret(ctx, userID)
+	if err := s.totps.DeleteTOTPSecret(ctx, userID); err != nil {
+		return err
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "totp_disabled", "user", userID, nil)
+	}
+	return nil
 }
 
 // Status reports whether an active enrollment exists for the user.

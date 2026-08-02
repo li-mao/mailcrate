@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { AlertCircle, Ban, Check, Copy, KeyRound, RefreshCw, Users, X } from 'lucide-vue-next'
+import { AlertCircle, Ban, Check, Copy, History, KeyRound, RefreshCw, Users, X } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
 
 interface QuotaSummary { mailbox_hourly_limit: number; batch_lifetime_limit: number; batch_daily_limit: number }
@@ -13,6 +13,10 @@ interface AdminUser {
 }
 interface PlainCode { id: string; code: string; created_at: string; disabled?: boolean }
 type CodeKind = 'formal' | 'unit'
+interface AuditEvent {
+  id: string; actor_username?: string; action: string;
+  subject_type: string; subject_id: string; created_at: string
+}
 
 const users = ref<AdminUser[]>([])
 const codes = ref<PlainCode[]>([])
@@ -31,6 +35,13 @@ const totpURI = ref('')
 const totpCode = ref('')
 const totpError = ref('')
 const totpBusy = ref(false)
+const auditOpen = ref(false)
+const auditEvents = ref<AuditEvent[]>([])
+const auditHasMore = ref(false)
+const auditOffset = ref(0)
+const auditError = ref('')
+const auditBusy = ref(false)
+const auditPageSize = 20
 
 function localTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', {
@@ -149,6 +160,38 @@ async function disableTOTP() {
     totpBusy.value = false
   }
 }
+async function toggleAudit() {
+  auditOpen.value = !auditOpen.value
+  if (auditOpen.value) await loadAudit()
+}
+async function loadAudit() {
+  auditBusy.value = true
+  auditError.value = ''
+  try {
+    const response = await apiRequest<{ events: AuditEvent[]; has_more: boolean }>(
+      `/api/v1/admin/audit-events?limit=${auditPageSize}&offset=${auditOffset.value}`,
+    )
+    auditEvents.value = response.events
+    auditHasMore.value = response.has_more
+  } catch (caught) {
+    auditError.value = errorText(caught)
+  } finally {
+    auditBusy.value = false
+  }
+}
+async function auditPage(direction: 'prev' | 'next') {
+  auditOffset.value = direction === 'next' ? auditOffset.value + auditPageSize : Math.max(0, auditOffset.value - auditPageSize)
+  await loadAudit()
+}
+function auditActionLabel(action: string) {
+  const labels: Record<string, string> = {
+    login: '登录', login_failed: '登录失败', logout: '退出登录',
+    totp_enrolled: '启用两步验证', totp_confirmed: '确认两步验证', totp_disabled: '关闭两步验证',
+    activation_code_generated: '生成兑换码', activation_code_disabled: '禁用兑换码',
+    formal_activated: '正式版开通', unit_redeemed: '加量兑换', mailbox_password_reset: '重置邮箱密码',
+  }
+  return labels[action] ?? action
+}
 
 onMounted(async () => {
   await load()
@@ -225,6 +268,35 @@ onMounted(async () => {
             <button class="button secondary" type="button" :disabled="totpBusy" @click="disableTOTP">关闭两步验证</button>
           </template>
           <button class="button secondary" type="button" @click="totpOpen = false; totpSecret = ''; totpURI = ''; totpCode = ''">收起</button>
+        </template>
+      </section>
+      <section class="panel" aria-labelledby="audit-title">
+        <header class="section-header"><div><p class="eyebrow">安全审计</p><h2 id="audit-title">审计事件</h2></div><History :size="20" /></header>
+        <div v-if="auditError" class="notice error" role="alert"><AlertCircle :size="17" />{{ auditError }}</div>
+        <template v-if="!auditOpen">
+          <p class="muted">查看登录、两步验证、兑换码与密码操作记录。</p>
+          <button class="button secondary" type="button" @click="toggleAudit">查看审计事件</button>
+        </template>
+        <template v-else>
+          <div class="table-wrap" v-if="auditEvents.length">
+            <table>
+              <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th></tr></thead>
+              <tbody>
+                <tr v-for="event in auditEvents" :key="event.id">
+                  <td data-label="时间">{{ localTime(event.created_at) }}</td>
+                  <td data-label="操作者"><template v-if="event.actor_username">{{ event.actor_username }}</template><span v-else class="muted">系统</span></td>
+                  <td data-label="动作">{{ auditActionLabel(event.action) }}</td>
+                  <td data-label="对象"><small class="mono breakable">{{ event.subject_id }}</small></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="empty">暂无审计事件</p>
+          <div class="pagination">
+            <button class="button secondary" type="button" :disabled="auditBusy || auditOffset === 0" @click="auditPage('prev')">上一页</button>
+            <button class="button secondary" type="button" :disabled="auditBusy || !auditHasMore" @click="auditPage('next')">下一页</button>
+            <button class="button secondary" type="button" :disabled="auditBusy" @click="loadAudit">刷新</button>
+          </div>
         </template>
       </section>
     </template>

@@ -42,6 +42,10 @@ func (f *fakeBatchCleaner) CleanupExpiredBatches(_ context.Context, _ time.Time,
 	return 0, nil
 }
 
+func (f *fakeBatchCleaner) PruneAuditEvents(_ context.Context, _ time.Time) (int, error) {
+	return 0, nil
+}
+
 func TestBatchCleanupWorkerRunsUntilContextCanceled(t *testing.T) {
 	cleaner := &fakeBatchCleaner{}
 	ctx, cancel := context.WithCancel(context.Background())

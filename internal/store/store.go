@@ -51,6 +51,9 @@ type Store interface {
 	SetTOTPSecret(context.Context, string, string, bool, time.Time) error
 	GetTOTPSecret(context.Context, string) (string, bool, error)
 	DeleteTOTPSecret(context.Context, string) error
+	InsertAuditEvent(context.Context, domain.AuditEvent) error
+	ListAuditEvents(context.Context, int, int) ([]domain.AuditEvent, error)
+	PruneAuditEvents(context.Context, time.Time) (int, error)
 }
 
 // Tx is the transaction boundary needed by assignment, lifecycle, and

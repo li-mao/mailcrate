@@ -360,3 +360,32 @@ func TestLoginIgnoresTOTPWhenNotEnrolled(t *testing.T) {
 		t.Fatalf("Login without enrollment = %v, token empty %t", err, session.Token == "")
 	}
 }
+
+func TestLoginRecordsAuditEvents(t *testing.T) {
+	passwordHash, err := domain.Hash("correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC)
+	users := newMemoryUsers(domain.User{ID: "admin-1", Username: "admin", PasswordHash: passwordHash, Role: domain.RoleAdmin})
+	auditStore := &memoryAuditStore{}
+	audit, err := NewAuditService(auditStore, users, clock.Fixed{Value: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewAuthService(users, newMemorySessions(), clock.Fixed{Value: now}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.WithAudit(audit)
+
+	if _, err := auth.Login(context.Background(), "admin", "correct password", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auth.Login(context.Background(), "admin", "wrong", ""); err == nil {
+		t.Fatal("wrong password login unexpectedly succeeded")
+	}
+	if len(auditStore.events) != 2 || auditStore.events[0].Action != "login" || auditStore.events[1].Action != "login_failed" {
+		t.Fatalf("audit events = %#v", auditStore.events)
+	}
+}
