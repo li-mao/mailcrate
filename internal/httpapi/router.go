@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/limao/mailsendbox/internal/cache"
+	"github.com/limao/mailsendbox/internal/metrics"
 	"github.com/limao/mailsendbox/internal/service"
 )
 
@@ -19,6 +20,8 @@ type Config struct {
 	SessionSecret     string
 	MaxBodyBytes      int64
 	SecureCookies     bool
+	TOTP              *service.TOTPService
+	Metrics           *metrics.Metrics
 	DatabaseReadiness ReadinessChecker
 	RedisReadiness    ReadinessChecker
 	ReadinessTimeout  time.Duration
@@ -37,6 +40,10 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 	codeHandler := &codeHandler{auth: auth, codes: codes}
 	capacity := &capacityHandler{auth: auth, capacity: capacityService}
 	adminUsers := &adminUserHandler{auth: auth, admins: admins}
+	var totps *totpHandler
+	if configuration.TOTP != nil {
+		totps = &totpHandler{auth: auth, totps: configuration.TOTP}
+	}
 	health := healthHandler{
 		database: configuration.DatabaseReadiness,
 		redis:    configuration.RedisReadiness,
@@ -54,6 +61,18 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 			codeHandler.generate(response, request)
 		case "/api/v1/admin/users":
 			adminUsers.collection(response, request)
+		case "/api/v1/admin/totp":
+			if totps == nil {
+				writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
+				return
+			}
+			totps.collection(response, request)
+		case "/api/v1/admin/totp/confirm":
+			if totps == nil {
+				writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
+				return
+			}
+			totps.confirm(response, request)
 		case "/api/v1/formal-activation":
 			codeHandler.activate(response, request)
 		case "/api/v1/capacity-redemptions":
@@ -74,6 +93,9 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 	var web http.Handler = webRoutes
 	web = csrfProtection(configuration.PublicOrigin, []byte(configuration.SessionSecret), secureCookies, web)
 	web = strictCORS(configuration.PublicOrigin, web)
+	if configuration.Metrics != nil {
+		web = countRequests(configuration.Metrics, web)
+	}
 	routes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/health/live":
@@ -81,6 +103,13 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 			return
 		case "/health/ready":
 			health.ready(response, request)
+			return
+		case "/metrics":
+			if configuration.Metrics == nil {
+				writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")
+				return
+			}
+			configuration.Metrics.ServeHTTP(response, request)
 			return
 		}
 		web.ServeHTTP(response, request)

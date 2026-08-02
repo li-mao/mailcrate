@@ -28,6 +28,8 @@ const removeNodesMigrationVersion = "007_remove_nodes"
 
 const mailMessagesMigrationVersion = "008_mail_messages"
 
+const totpMigrationVersion = "009_user_totp"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
@@ -52,6 +54,9 @@ var removeNodesMigration string
 //go:embed migrations/008_mail_messages.sql
 var mailMessagesMigration string
 
+//go:embed migrations/009_user_totp.sql
+var totpMigration string
+
 type migration struct {
 	version string
 	sql     string
@@ -66,6 +71,7 @@ var migrations = []migration{
 	{version: capacityFoundationMigrationVersion, sql: capacityFoundationMigration},
 	{version: removeNodesMigrationVersion, sql: removeNodesMigration},
 	{version: mailMessagesMigrationVersion, sql: mailMessagesMigration},
+	{version: totpMigrationVersion, sql: totpMigration},
 }
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an

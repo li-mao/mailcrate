@@ -10,6 +10,7 @@ import (
 	"github.com/limao/mailsendbox/internal/cache"
 	"github.com/limao/mailsendbox/internal/clock"
 	"github.com/limao/mailsendbox/internal/domain"
+	"github.com/limao/mailsendbox/internal/totp"
 )
 
 func TestLoginNormalizesUsernameAndStoresOnlyHashedToken(t *testing.T) {
@@ -25,7 +26,7 @@ func TestLoginNormalizesUsernameAndStoresOnlyHashedToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	session, err := auth.Login(context.Background(), " Known-User ", "correct password")
+	session, err := auth.Login(context.Background(), " Known-User ", "correct password", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +69,8 @@ func TestInvalidLoginDoesNotRevealAccountExistence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, knownErr := auth.Login(context.Background(), "known-user", "wrong")
-	_, unknownErr := auth.Login(context.Background(), "unknown-user", "wrong")
+	_, knownErr := auth.Login(context.Background(), "known-user", "wrong", "")
+	_, unknownErr := auth.Login(context.Background(), "unknown-user", "wrong", "")
 	if !errors.Is(knownErr, ErrInvalidCredentials) || !errors.Is(unknownErr, ErrInvalidCredentials) {
 		t.Fatalf("login errors = %v and %v, want ErrInvalidCredentials", knownErr, unknownErr)
 	}
@@ -88,7 +89,7 @@ func TestLogoutInvalidatesSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := auth.Login(context.Background(), "user", "correct password")
+	session, err := auth.Login(context.Background(), "user", "correct password", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,4 +298,65 @@ func (m *memorySessions) contains(value string) bool {
 		}
 	}
 	return false
+}
+
+func TestLoginRequiresTOTPCodeWhenEnrolled(t *testing.T) {
+	passwordHash, err := domain.Hash("correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC)
+	users := newMemoryUsers(domain.User{ID: "admin-1", Username: "admin", PasswordHash: passwordHash, Role: domain.RoleAdmin})
+	secret, err := totp.NewSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := map[string]totpRecord{"admin-1": {secret: secret, confirmed: true}}
+	auth, err := NewAuthService(users, newMemorySessions(), clock.Fixed{Value: now}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totps, err := NewTOTPService(users, newMemoryTOTPStore(records), clock.Fixed{Value: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.WithTOTP(totps)
+
+	if _, err := auth.Login(context.Background(), "admin", "correct password", ""); !errors.Is(err, ErrTOTPRequired) {
+		t.Fatalf("Login without code = %v, want TOTP required", err)
+	}
+	code, err := totp.Code(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := auth.Login(context.Background(), "admin", "correct password", code)
+	if err != nil || session.Token == "" {
+		t.Fatalf("Login with code = %v, token empty %t", err, session.Token == "")
+	}
+	if _, err := auth.Login(context.Background(), "admin", "correct password", "000000"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Login with wrong code = %v, want invalid credentials", err)
+	}
+}
+
+func TestLoginIgnoresTOTPWhenNotEnrolled(t *testing.T) {
+	passwordHash, err := domain.Hash("correct password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC)
+	users := newMemoryUsers(domain.User{ID: "admin-1", Username: "admin", PasswordHash: passwordHash, Role: domain.RoleAdmin})
+	auth, err := NewAuthService(users, newMemorySessions(), clock.Fixed{Value: now}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	totps, err := NewTOTPService(users, newMemoryTOTPStore(map[string]totpRecord{}), clock.Fixed{Value: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.WithTOTP(totps)
+
+	session, err := auth.Login(context.Background(), "admin", "correct password", "")
+	if err != nil || session.Token == "" {
+		t.Fatalf("Login without enrollment = %v, token empty %t", err, session.Token == "")
+	}
 }

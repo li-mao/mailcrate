@@ -51,6 +51,7 @@ type AuthService struct {
 	clock             clock.Clock
 	sessionTTL        time.Duration
 	dummyPasswordHash string
+	totps             *TOTPService
 }
 
 // NewAuthService constructs authentication with a same-cost dummy password
@@ -72,9 +73,15 @@ func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Cloc
 	}, nil
 }
 
-// Login verifies a normalized username and stores only the SHA-256 hash of a
-// new random token in the session cache.
-func (s *AuthService) Login(ctx context.Context, username, password string) (Session, error) {
+// WithTOTP enables two-factor enforcement for logins.
+func (s *AuthService) WithTOTP(totps *TOTPService) *AuthService {
+	s.totps = totps
+	return s
+}
+
+// Login verifies a normalized username, an optional two-factor code, and
+// stores only the SHA-256 hash of a new random token in the session cache.
+func (s *AuthService) Login(ctx context.Context, username, password, code string) (Session, error) {
 	user, err := s.users.GetUserByUsername(ctx, normalizeUsername(username))
 	if errors.Is(err, store.ErrNotFound) {
 		domain.Verify(s.dummyPasswordHash, password)
@@ -85,6 +92,20 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (Ses
 	}
 	if !domain.Verify(user.PasswordHash, password) {
 		return Session{}, ErrInvalidCredentials
+	}
+	if s.totps != nil {
+		required, err := s.totps.RequiresTOTP(ctx, user.ID)
+		if err != nil {
+			return Session{}, fmt.Errorf("read two-factor status: %w", err)
+		}
+		if required {
+			if code == "" {
+				return Session{}, ErrTOTPRequired
+			}
+			if err := s.totps.Verify(ctx, user.ID, code); err != nil {
+				return Session{}, ErrInvalidCredentials
+			}
+		}
 	}
 	rawToken, err := domain.Generate(sessionTokenBytes)
 	if err != nil {

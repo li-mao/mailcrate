@@ -10,6 +10,8 @@ const router = useRouter()
 const route = useRoute()
 const username = ref('')
 const password = ref('')
+const code = ref('')
+const twoFactorRequired = ref(false)
 const loading = ref(false)
 const error = ref('')
 
@@ -17,14 +19,22 @@ async function submit() {
   loading.value = true
   error.value = ''
   try {
-    await session.login(username.value, password.value)
+    await session.login(username.value, password.value, code.value)
     const fallback = session.user?.role === 'admin' ? '/admin' : '/dashboard'
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : fallback
     await router.replace(redirect)
   } catch (caught) {
-    error.value = caught instanceof ApiError && caught.status === 401 ? '用户名或密码不正确。' : '登录失败，请稍后重试。'
+    if (caught instanceof ApiError && caught.code === 'two_factor_required') {
+      twoFactorRequired.value = true
+      error.value = '该账户启用了两步验证，请输入验证码。'
+    } else if (caught instanceof ApiError && caught.status === 401) {
+      error.value = '用户名或密码不正确。'
+    } else {
+      error.value = '登录失败，请稍后重试。'
+    }
   } finally {
     password.value = ''
+    code.value = ''
     loading.value = false
   }
 }
@@ -42,6 +52,8 @@ async function submit() {
         <input id="username" v-model.trim="username" required autocomplete="username" autofocus>
         <label for="password">密码</label>
         <input id="password" v-model="password" required type="password" autocomplete="current-password">
+        <label v-if="twoFactorRequired" for="code">两步验证码</label>
+        <input v-if="twoFactorRequired" id="code" v-model="code" required inputmode="numeric" autocomplete="one-time-code" placeholder="认证器中的 6 位数字">
         <button class="button primary" type="submit" :disabled="loading"><LogIn :size="18" />{{ loading ? '正在登录...' : '登录' }}</button>
       </form>
     </section>

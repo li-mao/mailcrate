@@ -64,6 +64,7 @@ func (h *authHandler) login(response http.ResponseWriter, request *http.Request)
 	var credentials struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	decoder := json.NewDecoder(request.Body)
 	decoder.DisallowUnknownFields()
@@ -84,7 +85,11 @@ func (h *authHandler) login(response http.ResponseWriter, request *http.Request)
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
-	session, err := h.auth.Login(request.Context(), credentials.Username, credentials.Password)
+	session, err := h.auth.Login(request.Context(), credentials.Username, credentials.Password, credentials.Code)
+	if errors.Is(err, service.ErrTOTPRequired) {
+		writeAPIError(response, request, http.StatusUnauthorized, "two_factor_required", "two-factor authentication code required")
+		return
+	}
 	if errors.Is(err, service.ErrInvalidCredentials) {
 		writeAPIError(response, request, http.StatusUnauthorized, "credentials_invalid", "invalid username or password")
 		return

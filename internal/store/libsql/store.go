@@ -857,6 +857,50 @@ func (t transaction) UpdateMailboxPassword(ctx context.Context, mailboxID, passw
 	return nil
 }
 
+// SetTOTPSecret upserts the TOTP enrollment for a user.
+func (s *Store) SetTOTPSecret(ctx context.Context, userID, secret string, confirmed bool, createdAt time.Time) error {
+	confirmedValue := 0
+	if confirmed {
+		confirmedValue = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO user_totp (user_id, secret, confirmed, created_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			secret = excluded.secret,
+			confirmed = excluded.confirmed,
+			created_at = excluded.created_at
+	`, userID, secret, confirmedValue, unixNano(createdAt))
+	if err != nil {
+		return fmt.Errorf("set totp secret: %w", err)
+	}
+	return nil
+}
+
+// GetTOTPSecret returns the enrollment and confirmation state of a user.
+func (s *Store) GetTOTPSecret(ctx context.Context, userID string) (string, bool, error) {
+	var secret string
+	var confirmed int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT secret, confirmed FROM user_totp WHERE user_id = ?
+	`, userID).Scan(&secret, &confirmed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, store.ErrNotFound
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("get totp secret: %w", err)
+	}
+	return secret, confirmed == 1, nil
+}
+
+// DeleteTOTPSecret disables two-factor authentication for a user.
+func (s *Store) DeleteTOTPSecret(ctx context.Context, userID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = ?`, userID); err != nil {
+		return fmt.Errorf("delete totp secret: %w", err)
+	}
+	return nil
+}
+
 func scanMailbox(row rowScanner) (domain.Mailbox, error) {
 	var mailbox domain.Mailbox
 	var createdAt int64

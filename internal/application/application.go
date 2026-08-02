@@ -18,6 +18,7 @@ import (
 	"github.com/limao/mailsendbox/internal/config"
 	"github.com/limao/mailsendbox/internal/httpapi"
 	"github.com/limao/mailsendbox/internal/mail"
+	"github.com/limao/mailsendbox/internal/metrics"
 	imapserver "github.com/limao/mailsendbox/internal/protocol/imapserver"
 	"github.com/limao/mailsendbox/internal/protocol/limits"
 	smtpserver "github.com/limao/mailsendbox/internal/protocol/smtpserver"
@@ -39,6 +40,7 @@ type Application struct {
 	imapMaxConnections int
 	cleanup            func(context.Context)
 	reconcile          func(context.Context)
+	metrics            *metrics.Metrics
 
 	closeOnce sync.Once
 	closeErr  error
@@ -86,6 +88,11 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct authentication service"))
 	}
+	totps, err := service.NewTOTPService(database, database, timeSource)
+	if err != nil {
+		return fail(fmt.Errorf("construct totp service"))
+	}
+	auth.WithTOTP(totps)
 	protocol := service.ProtocolConfig{
 		SMTPHostname: configuration.SMTPHostname, IMAPHostname: configuration.IMAPHostname,
 		SMTPPort: configuration.SMTPPort, IMAPPort: configuration.IMAPPort,
@@ -121,10 +128,12 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct administration service"))
 	}
+	registry := metrics.New()
 
 	handler := httpapi.NewRouter(auth, batches, codes, capacity, admins, sessionCache, httpapi.Config{
 		AppEnv: configuration.AppEnv, PublicOrigin: configuration.PublicOrigin,
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
+		TOTP: totps, Metrics: registry,
 		DatabaseReadiness: database, RedisReadiness: sessionCache,
 		Static: static,
 	})
@@ -133,7 +142,8 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		protocolTLS: protocolTLS, smtpMaxConnections: configuration.SMTPMaxConnections,
 		imapMaxConnections: configuration.IMAPMaxConnections,
 		cleanup:            newBatchCleanupWorker(database, timeSource.Now, time.Minute),
-		reconcile:          newQuotaReconcilerWorker(mailService, 5*time.Minute)}, nil
+		reconcile:          newQuotaReconcilerWorker(mailService, 5*time.Minute),
+		metrics:            registry}, nil
 }
 
 // configureProtocolTLS enables TLS on both protocol servers whenever
@@ -190,7 +200,15 @@ func (a *Application) serveSMTP() error {
 	if err != nil {
 		return err
 	}
-	listener := limits.NewListener(raw, a.smtpMaxConnections, rejectSMTPConnection)
+	listener := limits.NewListener(raw, a.smtpMaxConnections, func(conn net.Conn) {
+		if a.metrics != nil {
+			a.metrics.Inc("mailsendbox_smtp_connections_rejected_total")
+		}
+		rejectSMTPConnection(conn)
+	})
+	if a.metrics != nil {
+		listener = a.metrics.TrackListener(listener, "mailsendbox_smtp_connections_total", "mailsendbox_smtp_active_connections")
+	}
 	return a.smtp.Serve(listener)
 }
 
@@ -201,7 +219,15 @@ func (a *Application) serveIMAP() error {
 	if err != nil {
 		return err
 	}
-	listener := limits.NewListener(raw, a.imapMaxConnections, func(net.Conn) {})
+	listener := limits.NewListener(raw, a.imapMaxConnections, func(conn net.Conn) {
+		if a.metrics != nil {
+			a.metrics.Inc("mailsendbox_imap_connections_rejected_total")
+		}
+		_ = conn.Close()
+	})
+	if a.metrics != nil {
+		listener = a.metrics.TrackListener(listener, "mailsendbox_imap_connections_total", "mailsendbox_imap_active_connections")
+	}
 	if a.protocolTLS {
 		listener = tls.NewListener(listener, a.imap.TLSConfig)
 	}

@@ -31,10 +31,12 @@ export const useSessionStore = defineStore('session', {
         this.initialized = true
       }
     },
-    async login(username: string, password: string) {
+    async login(username: string, password: string, code = '') {
+      const body: Record<string, string> = { username, password }
+      if (code) body.code = code
       await apiRequest('/api/v1/session', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(body),
       })
       this.initialized = false
       await this.initialize()

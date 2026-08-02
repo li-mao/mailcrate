@@ -24,6 +24,13 @@ const refreshing = ref(false)
 const generating = ref(false)
 const copiedCode = ref('')
 const error = ref('')
+const totpOpen = ref(false)
+const totpEnabled = ref(false)
+const totpSecret = ref('')
+const totpURI = ref('')
+const totpCode = ref('')
+const totpError = ref('')
+const totpBusy = ref(false)
 
 function localTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', {
@@ -86,6 +93,63 @@ function closeCodes() {
   codes.value = []
 }
 
+async function toggleTOTP() {
+  totpOpen.value = !totpOpen.value
+  if (!totpOpen.value) {
+    totpSecret.value = ''
+    totpURI.value = ''
+    totpCode.value = ''
+    return
+  }
+  totpError.value = ''
+  try {
+    const response = await apiRequest<{ enabled: boolean }>('/api/v1/admin/totp')
+    totpEnabled.value = response.enabled
+  } catch (caught) {
+    totpError.value = errorText(caught)
+  }
+}
+async function enrollTOTP() {
+  totpBusy.value = true
+  totpError.value = ''
+  try {
+    const response = await apiRequest<{ secret: string; uri: string }>('/api/v1/admin/totp', { method: 'POST' })
+    totpSecret.value = response.secret
+    totpURI.value = response.uri
+  } catch (caught) {
+    totpError.value = errorText(caught)
+  } finally {
+    totpBusy.value = false
+  }
+}
+async function confirmTOTP() {
+  totpBusy.value = true
+  totpError.value = ''
+  try {
+    await apiRequest('/api/v1/admin/totp/confirm', { method: 'POST', body: JSON.stringify({ code: totpCode.value }) })
+    totpEnabled.value = true
+    totpSecret.value = ''
+    totpURI.value = ''
+    totpCode.value = ''
+  } catch (caught) {
+    totpError.value = errorText(caught)
+  } finally {
+    totpBusy.value = false
+  }
+}
+async function disableTOTP() {
+  totpBusy.value = true
+  totpError.value = ''
+  try {
+    await apiRequest('/api/v1/admin/totp', { method: 'DELETE' })
+    totpEnabled.value = false
+  } catch (caught) {
+    totpError.value = errorText(caught)
+  } finally {
+    totpBusy.value = false
+  }
+}
+
 onMounted(async () => {
   await load()
   loading.value = false
@@ -136,6 +200,32 @@ onMounted(async () => {
             </tbody>
           </table>
         </div>
+      </section>
+      <section class="panel" aria-labelledby="totp-title">
+        <header class="section-header"><div><p class="eyebrow">安全设置</p><h2 id="totp-title">两步验证</h2></div><KeyRound :size="20" /></header>
+        <div v-if="totpError" class="notice error" role="alert"><AlertCircle :size="17" />{{ totpError }}</div>
+        <template v-if="!totpOpen">
+          <p class="muted">为管理员登录启用基于时间的动态验证码。</p>
+          <button class="button secondary" type="button" @click="toggleTOTP">管理两步验证</button>
+        </template>
+        <template v-else>
+          <template v-if="!totpEnabled && !totpSecret">
+            <p class="muted">当前未启用。</p>
+            <button class="button primary" type="button" :disabled="totpBusy" @click="enrollTOTP">启用两步验证</button>
+          </template>
+          <template v-else-if="!totpEnabled">
+            <p class="notice warning">请在认证器中添加以下账户，然后输入当前验证码完成启用。密钥仅本次显示。</p>
+            <label>账户密钥<input readonly :value="totpSecret" @focus="$event.target.select()"></label>
+            <label>otpauth URI<textarea readonly rows="2" :value="totpURI"></textarea></label>
+            <label for="totp-code">验证码<input id="totp-code" v-model="totpCode" inputmode="numeric" placeholder="6 位数字"></label>
+            <button class="button primary" type="button" :disabled="totpBusy || totpCode.length !== 6" @click="confirmTOTP">确认启用</button>
+          </template>
+          <template v-else>
+            <p class="muted">已启用。登录时需要输入认证器中的 6 位验证码。</p>
+            <button class="button secondary" type="button" :disabled="totpBusy" @click="disableTOTP">关闭两步验证</button>
+          </template>
+          <button class="button secondary" type="button" @click="totpOpen = false; totpSecret = ''; totpURI = ''; totpCode = ''">收起</button>
+        </template>
       </section>
     </template>
 

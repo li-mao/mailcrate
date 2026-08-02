@@ -188,4 +188,26 @@ describe('AdminDashboard', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('复制兑换码失败，请检查浏览器权限。')
   })
+
+  it('enrolls and confirms two-factor authentication', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ enabled: false }))
+      .mockResolvedValueOnce(jsonResponse({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/MailSendBox:admin?secret=ABCDEFGHIJKLMNOP' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+
+    await screen.findByText('operator')
+    await userEvent.click(screen.getByRole('button', { name: '管理两步验证' }))
+    await screen.findByText('当前未启用。')
+    await userEvent.click(screen.getByRole('button', { name: '启用两步验证' }))
+    await screen.findByDisplayValue('ABCDEFGHIJKLMNOP')
+    await userEvent.type(screen.getByLabelText('验证码'), '123456')
+    await userEvent.click(screen.getByRole('button', { name: '确认启用' }))
+
+    expect(await screen.findByText(/已启用/)).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/totp/confirm', expect.objectContaining({ method: 'POST' }))
+  })
 })

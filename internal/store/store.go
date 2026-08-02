@@ -48,6 +48,9 @@ type Store interface {
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
 	ListAdminUsers(context.Context) ([]AdminUserMetadata, error)
+	SetTOTPSecret(context.Context, string, string, bool, time.Time) error
+	GetTOTPSecret(context.Context, string) (string, bool, error)
+	DeleteTOTPSecret(context.Context, string) error
 }
 
 // Tx is the transaction boundary needed by assignment, lifecycle, and
