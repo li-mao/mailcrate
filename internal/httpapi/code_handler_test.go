@@ -91,6 +91,44 @@ func TestFormalActivationHTTPReturnsBatchWithoutLegacyCredentialsAndForbidsAdmin
 	}
 }
 
+func TestFormalUpgradeHTTPReplacesTrialWithoutCode(t *testing.T) {
+	harness := newCodeAPIHarness(t)
+	userSession := codeAPILogin(t, harness.router, "user-1", "user-password")
+	response := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/formal-upgrade", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("upgrade status = %d, want 200; body = %s", response.Code, response.Body.String())
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	var batch service.BatchView
+	if err := json.Unmarshal(raw["batch"], &batch); err != nil {
+		t.Fatal(err)
+	}
+	if batch.Kind != domain.BatchFormal || len(batch.Mailboxes) != 5 {
+		t.Fatalf("upgrade batch = %#v", batch)
+	}
+}
+
+func TestFormalUpgradeHTTPRejectsSecondUpgradeAndForbidsAdmin(t *testing.T) {
+	harness := newCodeAPIHarness(t)
+	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
+	forbidden := codeAPIJSONRequest(t, harness.router, adminSession, http.MethodPost, "/api/v1/formal-upgrade", "")
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("admin upgrade status = %d, want 403; body = %s", forbidden.Code, forbidden.Body.String())
+	}
+	userSession := codeAPILogin(t, harness.router, "user-1", "user-password")
+	first := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/formal-upgrade", "")
+	if first.Code != http.StatusOK {
+		t.Fatalf("first upgrade status = %d; body = %s", first.Code, first.Body.String())
+	}
+	second := codeAPIJSONRequest(t, harness.router, userSession, http.MethodPost, "/api/v1/formal-upgrade", "")
+	if second.Code != http.StatusConflict {
+		t.Fatalf("second upgrade status = %d, want 409; body = %s", second.Code, second.Body.String())
+	}
+}
+
 func TestFormalActivationHTTPDoesNotEnumerateUsedOrInvalidCodesOrChangeTrial(t *testing.T) {
 	harness := newCodeAPIHarness(t)
 	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")

@@ -20,7 +20,7 @@ interface AuditEvent {
 
 const users = ref<AdminUser[]>([])
 const codes = ref<PlainCode[]>([])
-const codeKind = ref<CodeKind>('formal')
+const codeKind = ref<CodeKind>('unit')
 const codeCount = ref(1)
 const generatedCodeKind = ref<CodeKind>('formal')
 const loading = ref(true)
@@ -219,7 +219,6 @@ onMounted(async () => {
         <form class="activation-code-form" @submit.prevent="generateCodes">
           <label>兑换码类型
             <select v-model="codeKind">
-              <option value="formal">正式兑换码</option>
               <option value="unit">单元兑换码</option>
             </select>
           </label>

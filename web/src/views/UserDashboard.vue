@@ -14,7 +14,6 @@ interface CurrentMailboxCredential { mailbox_id: string; password: string }
 const batch = ref<BatchView | null>(null)
 const loading = ref(true)
 const refreshing = ref(false)
-const activationCode = ref('')
 const error = ref('')
 const success = ref('')
 type MutationKind = 'activation' | 'capacity' | 'password'
@@ -121,19 +120,16 @@ async function resetPassword(mailbox: MailboxView) {
   }
 }
 
-async function activate() {
+async function upgradeFormal() {
   const mutation = beginMutation('activation')
   if (!mutation) return
   error.value = ''
   success.value = ''
   try {
-    const response = await apiRequest<{ batch: BatchView }>('/api/v1/formal-activation', {
-      method: 'POST', body: JSON.stringify({ code: activationCode.value }),
-    })
+    const response = await apiRequest<{ batch: BatchView }>('/api/v1/formal-upgrade', { method: 'POST' })
     if (isCurrent(mutation.version)) {
       batch.value = response.batch
-      activationCode.value = ''
-      success.value = '正式版批次已开通。'
+      success.value = '已升级为正式版批次。'
     }
   } catch (caught) {
     if (isCurrent(mutation.version)) showError(errorText(caught))
@@ -227,12 +223,8 @@ onMounted(async () => {
       <CapacityManager v-if="batch.kind === 'formal'" :batch="batch" :busy="mutationBusy" :redeem="redeemCapacity" />
 
       <section v-if="batch.kind === 'trial'" class="panel activation" aria-labelledby="activation-title">
-        <div><p class="eyebrow">批次升级</p><h2 id="activation-title">开通正式版</h2><p class="muted">兑换后当前试用批次将被正式版批次替换。</p></div>
-        <form @submit.prevent="activate">
-          <label for="activation-code">正式版开通码</label>
-          <input id="activation-code" v-model="activationCode" required autocomplete="off" spellcheck="false">
-          <button class="button primary" type="submit" :disabled="mutationBusy"><ShieldCheck :size="17" />开通正式版</button>
-        </form>
+        <div><p class="eyebrow">批次升级</p><h2 id="activation-title">升级正式版</h2><p class="muted">升级后当前试用批次立即失效，正式版有效期固定为 7 个自然日，到期后回到试用流程。</p></div>
+        <button class="button primary" type="button" :disabled="mutationBusy" @click="upgradeFormal"><ShieldCheck :size="17" />升级正式版（免费）</button>
       </section>
     </template>
   </main>

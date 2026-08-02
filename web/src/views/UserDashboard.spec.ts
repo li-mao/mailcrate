@@ -65,7 +65,7 @@ describe('UserDashboard', () => {
     expect(screen.getByRole('button', { name: `重置 ${currentTrial.mailboxes[0].address} 的密码` })).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByRole('button', { name: `重置 ${currentTrial.mailboxes[1].address} 的密码` })).toBeDisabled()
     expect(screen.getByRole('button', { name: '刷新批次' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '开通正式版' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '升级正式版（免费）' })).toBeDisabled()
 
     resolveReset(jsonResponse({ credential: reset }))
 
@@ -114,7 +114,7 @@ describe('UserDashboard', () => {
     expect(await screen.findByRole('heading', { name: '容量管理' })).toBeVisible()
   })
 
-  it('ignores an older refresh after a newer formal activation response', async () => {
+  it('ignores an older refresh after a newer formal upgrade response', async () => {
     const user = userEvent.setup()
     let resolveRefresh!: (response: Response) => void
     const refreshResponse = new Promise<Response>((resolve) => { resolveRefresh = resolve })
@@ -128,8 +128,7 @@ describe('UserDashboard', () => {
     await screen.findByText(currentTrial.mailboxes[0].address)
     await user.click(screen.getByRole('button', { name: '刷新批次' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    await user.type(screen.getByLabelText('正式版开通码'), 'FORMAL-CODE')
-    await user.click(screen.getByRole('button', { name: '开通正式版' }))
+    await user.click(screen.getByRole('button', { name: '升级正式版（免费）' }))
     expect(await screen.findByText('正式版')).toBeVisible()
 
     resolveRefresh(jsonResponse({ batch: currentTrial }))

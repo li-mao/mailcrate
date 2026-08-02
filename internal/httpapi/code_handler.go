@@ -137,6 +137,40 @@ func (h *codeHandler) activate(response http.ResponseWriter, request *http.Reque
 	writeJSON(response, http.StatusOK, map[string]any{"batch": batch})
 }
 
+func (h *codeHandler) upgrade(response http.ResponseWriter, request *http.Request) {
+	user, ok := h.authenticate(response, request)
+	if !ok {
+		return
+	}
+	if user.Role != domain.RoleUser {
+		writeAPIError(response, request, http.StatusForbidden, "forbidden", "formal upgrade is unavailable to administrators")
+		return
+	}
+	if request.Method != http.MethodPost {
+		response.Header().Set("Allow", "POST")
+		writeAPIError(response, request, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		return
+	}
+	if h.codes == nil {
+		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
+		return
+	}
+	batch, err := h.codes.UpgradeToFormal(request.Context(), user.ID)
+	if errors.Is(err, service.ErrActivationRejected) {
+		writeAPIError(response, request, http.StatusConflict, "formal_upgrade_unavailable", "formal upgrade requires a live trial batch")
+		return
+	}
+	if errors.Is(err, service.ErrActivationForbidden) {
+		writeAPIError(response, request, http.StatusForbidden, "forbidden", "formal upgrade is unavailable to administrators")
+		return
+	}
+	if err != nil {
+		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
+		return
+	}
+	writeJSON(response, http.StatusOK, map[string]any{"batch": batch})
+}
+
 func (h *codeHandler) authenticate(response http.ResponseWriter, request *http.Request) (domain.User, bool) {
 	cookie, err := request.Cookie(SessionCookieName)
 	if err != nil {

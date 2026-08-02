@@ -66,7 +66,6 @@ describe('AdminDashboard', () => {
   })
 
   it.each([
-    { kind: 'formal', count: 1, kindLabel: '正式兑换码' },
     { kind: 'unit', count: 3, kindLabel: '单元兑换码' },
   ])('generates $kindLabel with the selected kind and count', async ({ kind, count, kindLabel }) => {
     const code = { id: `code-${kind}`, code: `${kind.toUpperCase()}-CODE`, created_at: '2026-07-28T00:00:00Z' }
@@ -106,7 +105,7 @@ describe('AdminDashboard', () => {
   })
 
   it('labels delayed results with the submitted kind when controls change during the request', async () => {
-    const code = { id: 'code-formal', code: 'FORMAL-DELAYED-CODE', created_at: '2026-07-28T00:00:00Z' }
+    const code = { id: 'code-unit', code: 'UNIT-DELAYED-CODE', created_at: '2026-07-28T00:00:00Z' }
     let resolveGeneration!: (response: Response) => void
     const generationResponse = new Promise<Response>((resolve) => { resolveGeneration = resolve })
     const fetchMock = vi.fn()
@@ -117,7 +116,7 @@ describe('AdminDashboard', () => {
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
     await screen.findByText('operator')
-    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'formal')
+    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), '2')
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))
@@ -128,10 +127,10 @@ describe('AdminDashboard', () => {
     await user.type(screen.getByLabelText('生成数量'), '3')
     resolveGeneration(jsonResponse({ codes: [code] }, 201))
 
-    expect(await screen.findByText('FORMAL-DELAYED-CODE')).toBeVisible()
-    expect(screen.getByRole('dialog', { name: '正式兑换码' })).toBeVisible()
+    expect(await screen.findByText('UNIT-DELAYED-CODE')).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '单元兑换码' })).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/activation-codes', expect.objectContaining({
-      body: JSON.stringify({ kind: 'formal', count: 2 }),
+      body: JSON.stringify({ kind: 'unit', count: 2 }),
     }))
   })
 

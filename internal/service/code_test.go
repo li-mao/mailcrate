@@ -119,6 +119,65 @@ func TestActivationAtomicallyReplacesTrialWithFiveFormalMailboxes(t *testing.T) 
 	}
 }
 
+func TestUpgradeToFormalReplacesTrialWithoutCode(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 59, 0, time.UTC))
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := harness.codes.UpgradeToFormal(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Kind != domain.BatchFormal || len(view.Mailboxes) != 5 || view.Mailboxes[0].Password == nil {
+		t.Fatalf("upgrade view = %#v", view)
+	}
+	current, err := harness.batches.Current(context.Background(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Kind != domain.BatchFormal {
+		t.Fatalf("current kind = %q, want formal", current.Kind)
+	}
+	_, expiresAt, _ := formalWindow(harness.now)
+	if !current.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("current expiry = %v, want fixed window %v", current.ExpiresAt, expiresAt)
+	}
+}
+
+func TestUpgradeToFormalRejectsWithoutLiveTrial(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 59, 0, time.UTC))
+	if _, err := harness.codes.UpgradeToFormal(context.Background(), "user-1"); !errors.Is(err, ErrActivationRejected) {
+		t.Fatalf("upgrade without trial = %v, want rejected", err)
+	}
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := harness.codes.UpgradeToFormal(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := harness.codes.UpgradeToFormal(context.Background(), "user-1"); !errors.Is(err, ErrActivationRejected) {
+		t.Fatalf("second upgrade = %v, want rejected", err)
+	}
+}
+
+func TestUpgradeToFormalIsRepeatableAfterFormalExpiry(t *testing.T) {
+	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 59, 0, time.UTC))
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := harness.codes.UpgradeToFormal(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	harness.clock.Set(harness.now.AddDate(0, 0, 10))
+	if _, err := harness.batches.EnsureTrial(context.Background(), "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := harness.codes.UpgradeToFormal(context.Background(), "user-1")
+	if err != nil || view.Kind != domain.BatchFormal {
+		t.Fatalf("repeat upgrade = %#v, %v", view, err)
+	}
+}
+
 func TestActivationCodeCanBeConsumedOnlyOnceConcurrently(t *testing.T) {
 	harness := newCodeServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
 	for index := 2; index <= 6; index++ {

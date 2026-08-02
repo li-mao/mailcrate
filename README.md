@@ -49,5 +49,6 @@ SMTP/IMAP 流程，改动协议相关代码后务必跑 `go test ./tests/interop
   `internal/httpapi`（Web API）、`internal/protocol/*`（SMTP/IMAP 适配）。
 - 数据库变更：在 `internal/store/libsql/migrations/` 新增下一个版本号 SQL，
   并在 `migrate.go` 注册；迁移文件不可修改历史版本。
-- 盈利点仅两项：管理员在控制台生成正式版/加量“包”的兑换码线下售卖；
-  以及向需要长期邮箱的用户推荐商业邮箱服务。相关操作都记录在审计事件中。
+- 正式版可免费一键升级；盈利点是加量单位兑换码（管理员生成后线下售卖）的
+  销售收入，以及向需要长期邮箱的用户推荐商业邮箱服务。相关操作都记录在
+  审计事件中。

@@ -94,14 +94,16 @@ tests. Test rollback and incompatible historical data explicitly. Back up a
 real deployment before releasing a new migration and never edit the migration
 ledger manually.
 
-## Activation-Code Kinds
+## Formal Upgrade and Activation-Code Kinds
 
-Administrators can generate exactly two current code kinds through the Web
-console or `POST /api/v1/admin/activation-codes`:
+A user with a live trial batch can upgrade to a formal batch for free through
+the Web console (`POST /api/v1/formal-upgrade`). The upgrade replaces the trial
+immediately and is repeatable whenever a live trial exists; the seven-date
+lifetime in `Asia/Shanghai` stays fixed. No formal activation codes are issued.
 
-- `formal` creates a formal batch with five mailboxes and a fixed seven-date
-  lifetime calculated in `Asia/Shanghai`;
-- `unit` adds mailbox capacity or sending capacity to a current formal batch.
+Administrators generate unit codes through the Web console or
+`POST /api/v1/admin/activation-codes`; `unit` adds mailbox capacity or sending
+capacity to a current formal batch.
 
 Generated plaintext codes are shown only in the generation response. The
 database stores their hashes. Copy the result into an approved secret-delivery

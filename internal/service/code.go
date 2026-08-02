@@ -184,25 +184,12 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if user.Role != domain.RoleUser {
 			return ErrActivationForbidden
 		}
-		trial, err := tx.GetActiveBatch(ctx, userID, now)
-		if err != nil {
-			return err
-		}
-		if trial == nil || trial.Kind != domain.BatchTrial {
-			return ErrActivationRejected
-		}
-		if trial.UserID != user.ID {
-			return fmt.Errorf("trial ownership metadata is inconsistent")
-		}
 		if _, err := tx.ConsumeActivationCode(ctx, codeHash, userID, now); errors.Is(err, store.ErrNotFound) {
 			return ErrActivationRejected
 		} else if err != nil {
 			return err
 		}
-		if err := tx.DeleteBatchData(ctx, trial.ID); err != nil {
-			return err
-		}
-		batch, mailboxes, err := s.createFormal(ctx, tx, user, now)
+		batch, mailboxes, err := s.replaceTrialWithFormal(ctx, tx, user, now)
 		if err != nil {
 			return err
 		}
@@ -223,6 +210,62 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		_ = s.audit.Record(ctx, userID, "formal_activated", "user", userID, nil)
 	}
 	return pendingView, nil
+}
+
+// UpgradeToFormal replaces the current live trial with a formal batch without
+// requiring an activation code. It is free and repeatable whenever a live
+// trial exists; the formal expiry window stays fixed.
+func (s *CodeService) UpgradeToFormal(ctx context.Context, userID string) (BatchView, error) {
+	now := s.clock.Now().UTC()
+	var pendingView BatchView
+	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
+		user, err := tx.GetUserForUpdate(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if user.Role != domain.RoleUser {
+			return ErrActivationForbidden
+		}
+		batch, mailboxes, err := s.replaceTrialWithFormal(ctx, tx, user, now)
+		if err != nil {
+			return err
+		}
+		view, err := batchView(batch, user, mailboxes, 0, nil, now, s.protocol)
+		if err != nil {
+			return err
+		}
+		pendingView = view
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrActivationForbidden) || errors.Is(err, ErrActivationRejected) {
+			return BatchView{}, err
+		}
+		return BatchView{}, fmt.Errorf("upgrade to formal batch: %w", err)
+	}
+	if s.audit != nil {
+		_ = s.audit.Record(ctx, userID, "formal_activated", "user", userID, nil)
+	}
+	return pendingView, nil
+}
+
+// replaceTrialWithFormal deletes the user's live trial batch and creates the
+// fixed seven-day formal batch with five mailboxes.
+func (s *CodeService) replaceTrialWithFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []domain.Mailbox, error) {
+	trial, err := tx.GetActiveBatch(ctx, user.ID, now)
+	if err != nil {
+		return domain.Batch{}, nil, err
+	}
+	if trial == nil || trial.Kind != domain.BatchTrial {
+		return domain.Batch{}, nil, ErrActivationRejected
+	}
+	if trial.UserID != user.ID {
+		return domain.Batch{}, nil, fmt.Errorf("trial ownership metadata is inconsistent")
+	}
+	if err := tx.DeleteBatchData(ctx, trial.ID); err != nil {
+		return domain.Batch{}, nil, err
+	}
+	return s.createFormal(ctx, tx, user, now)
 }
 
 func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []domain.Mailbox, error) {

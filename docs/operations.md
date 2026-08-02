@@ -89,7 +89,7 @@ At least quarterly and before schema changes:
    redemptions including their batch, purpose, and target date.
 5. Confirm each formal batch expires at the start of the eighth Shanghai date
    after covering its activation date and the following six dates.
-6. Exercise login, disposable trial creation, formal activation, and one unit
+6. Exercise login, disposable trial creation, a free formal upgrade, and one unit
    redemption, then verify that the transaction affected only the intended
    user and batch.
 7. Destroy the isolated restore through the provider's approved process and
@@ -105,7 +105,7 @@ Turso/Redis credentials, or mail data.
   bounded `session:*` keys from the dedicated Redis namespace; never flush a
   shared Redis database.
 - Activation-code pepper: changing `ACTIVATION_CODE_PEPPER` makes every
-  outstanding formal and unit code unverifiable. Disable or abandon old codes,
+  outstanding unit code unverifiable. Disable or abandon old codes,
   rotate during a maintenance window, and issue replacements. Already recorded
   redemptions remain durable.
 - Turso token and Redis credentials: create least-privilege replacements,
@@ -138,11 +138,10 @@ that changes it. Expired batches are unavailable and cannot be restored to
 active service; a background cleanup worker deletes expired batches and their
 messages, after which they are permanently gone.
 
-Administrators generate two code kinds:
-
-- formal codes activate a new formal batch;
-- unit codes add five mailboxes or add one sending layer for one selected
-  Shanghai date in the current formal batch.
+Formal batches are obtained by a free, code-less upgrade from a live trial;
+the upgrade repeats whenever a live trial exists. Administrators generate unit
+codes, which add five mailboxes or add one sending layer for one selected
+Shanghai date in the current formal batch.
 
 Unit codes are all-or-nothing inputs to a redemption transaction. Validate the
 current formal batch, exact code count, code state, purpose, date range, and
