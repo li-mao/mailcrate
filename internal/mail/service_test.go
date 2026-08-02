@@ -74,7 +74,7 @@ func TestDeliverRejectsAttachments(t *testing.T) {
 		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
 	}}
 	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
-	raw := []byte("Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhello\r\n--x--\r\n")
+	raw := []byte("Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhello\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\n\r\nPDF\r\n--x--\r\n")
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test"}, raw)
 	if !errors.Is(err, ErrInvalidMessage) || len(repository.deliveries) != 0 {

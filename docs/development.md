@@ -146,9 +146,12 @@ sanitized dependency labels when either shared dependency is unavailable.
 
 The protocol layer authenticates current mailbox credentials, rejects expired
 batches, restricts SMTP recipients to the sender's batch, limits messages to
-16 KiB and four recipients, and accepts only `text/plain` or `text/html`.
-IMAP currently lists `INBOX`, `Sent`, and `Trash`, fetches messages, searches,
-and appends client-side sent copies. Flag updates, copy/move, expunge, runtime
-quotas, cleanup workers, production TOTP, metrics, alerts, and full Thunderbird
+16 KiB and four recipients, and rejects any part that carries an attachment
+disposition or a filename/name parameter while accepting arbitrary MIME
+structure including `multipart/alternative`. IMAP lists `INBOX`, `Sent`, and
+`Trash`, fetches messages, searches, appends client-side sent copies, updates
+flags, copies and moves, and expunges. Runtime SMTP quotas are enforced through
+Redis and expired batches are cleaned by a background worker. Production TOTP,
+metrics, alerts, quota reconciliation, connection limits, and full Thunderbird
 interoperability verification remain separate work.
 See `docs/operations.md` before exposing any deployment.

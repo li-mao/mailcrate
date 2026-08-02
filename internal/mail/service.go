@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	netmail "net/mail"
 	"strings"
 	"time"
@@ -186,13 +188,64 @@ func validMIME(raw []byte) bool {
 	if err != nil {
 		return false
 	}
-	contentType := strings.TrimSpace(message.Header.Get("Content-Type"))
-	if contentType == "" {
+	return !hasAttachment(message.Header, message.Body)
+}
+
+// headerReader is satisfied by both net/mail.Header and textproto.MIMEHeader.
+type headerReader interface {
+	Get(string) string
+}
+
+// hasAttachment reports whether the MIME tree contains an attachment: a part
+// with an attachment disposition or a filename/name parameter. The message
+// structure itself is not restricted; any multipart nesting is allowed as long
+// as no part is an attachment.
+func hasAttachment(header headerReader, body io.Reader) bool {
+	if isAttachmentHeader(header) {
 		return true
 	}
-	mediaType, _, err := mime.ParseMediaType(contentType)
+	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "multipart/") {
+		return false
+	}
+	boundary := params["boundary"]
+	if boundary == "" {
+		return true
+	}
+	reader := multipart.NewReader(body, boundary)
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			return false
+		}
+		if err != nil {
+			return true
+		}
+		if hasAttachment(part.Header, part) {
+			return true
+		}
+	}
+}
+
+func isAttachmentHeader(header headerReader) bool {
+	disposition := strings.ToLower(strings.TrimSpace(header.Get("Content-Disposition")))
+	if disposition == "attachment" || strings.HasPrefix(disposition, "attachment;") {
+		return true
+	}
+	if _, params, err := mime.ParseMediaType(disposition); err == nil {
+		if _, ok := params["filename"]; ok {
+			return true
+		}
+	}
+	_, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil {
 		return false
 	}
-	return mediaType == "text/plain" || mediaType == "text/html"
+	if _, ok := params["filename"]; ok {
+		return true
+	}
+	if _, ok := params["name"]; ok {
+		return true
+	}
+	return false
 }
