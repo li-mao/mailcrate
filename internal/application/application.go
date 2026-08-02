@@ -38,6 +38,7 @@ type Application struct {
 	smtpMaxConnections int
 	imapMaxConnections int
 	cleanup            func(context.Context)
+	reconcile          func(context.Context)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -131,7 +132,8 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
 		protocolTLS: protocolTLS, smtpMaxConnections: configuration.SMTPMaxConnections,
 		imapMaxConnections: configuration.IMAPMaxConnections,
-		cleanup:            newBatchCleanupWorker(database, timeSource.Now, time.Minute)}, nil
+		cleanup:            newBatchCleanupWorker(database, timeSource.Now, time.Minute),
+		reconcile:          newQuotaReconcilerWorker(mailService, 5*time.Minute)}, nil
 }
 
 // configureProtocolTLS enables TLS on both protocol servers whenever
@@ -174,6 +176,9 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 	}()
 	if a.cleanup != nil {
 		go a.cleanup(ctx)
+	}
+	if a.reconcile != nil {
+		go a.reconcile(ctx)
 	}
 	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
 }
@@ -223,18 +228,44 @@ func newBatchCleanupWorker(cleaner batchCleaner, now func() time.Time, interval 
 		interval = time.Minute
 	}
 	return func(ctx context.Context) {
-		timer := time.NewTimer(0)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-				if _, err := cleaner.CleanupExpiredBatches(ctx, now().UTC(), 50); err != nil && !errors.Is(err, context.Canceled) {
-					log.Printf("batch cleanup: %v", err)
-				}
-				timer.Reset(interval)
+		runPeriodically(ctx, interval, func(ctx context.Context) {
+			if _, err := cleaner.CleanupExpiredBatches(ctx, now().UTC(), 50); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("batch cleanup: %v", err)
 			}
+		})
+	}
+}
+
+type quotaReconciler interface {
+	ReconcileQuota(context.Context) error
+}
+
+// newQuotaReconcilerWorker returns a function that periodically lowers quota
+// counters to database usage until the context is canceled. It runs once
+// immediately, then on every interval.
+func newQuotaReconcilerWorker(reconciler quotaReconciler, interval time.Duration) func(context.Context) {
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	return func(ctx context.Context) {
+		runPeriodically(ctx, interval, func(ctx context.Context) {
+			if err := reconciler.ReconcileQuota(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("quota reconciliation: %v", err)
+			}
+		})
+	}
+}
+
+func runPeriodically(ctx context.Context, interval time.Duration, fn func(context.Context)) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			fn(ctx)
+			timer.Reset(interval)
 		}
 	}
 }

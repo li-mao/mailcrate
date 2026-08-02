@@ -369,6 +369,54 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string) (mailservice.Bat
 	return quota, nil
 }
 
+// ListLiveBatches returns the quota-relevant state of every batch that is not
+// expired and not cleaned.
+func (s *Store) ListLiveBatches(ctx context.Context, now time.Time) ([]mailservice.BatchQuota, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, kind, expires_at FROM batches
+		WHERE cleaned_at IS NULL AND expires_at > ?
+	`, unixNano(now))
+	if err != nil {
+		return nil, fmt.Errorf("list live batches: %w", err)
+	}
+	defer rows.Close()
+	batches := make([]mailservice.BatchQuota, 0)
+	for rows.Next() {
+		var quota mailservice.BatchQuota
+		var kind string
+		var expiresAt int64
+		if err := rows.Scan(&quota.ID, &kind, &expiresAt); err != nil {
+			return nil, fmt.Errorf("scan live batch: %w", err)
+		}
+		quota.Kind = domain.BatchKind(kind)
+		quota.ExpiresAt = fromUnixNano(expiresAt)
+		batches = append(batches, quota)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate live batches: %w", err)
+	}
+	return batches, nil
+}
+
+// QuotaUsage counts successful deliveries for a batch: INBOX copies over the
+// whole batch lifetime and since dayStart.
+func (s *Store) QuotaUsage(ctx context.Context, batchID string, dayStart time.Time) (int, int, error) {
+	var lifetime, day int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*) AS lifetime,
+			COALESCE(SUM(CASE WHEN m.created_at >= ? THEN 1 ELSE 0 END), 0) AS day
+		FROM mailbox_messages mm
+		JOIN messages m ON m.id = mm.message_id
+		JOIN mailboxes mb ON mb.id = mm.mailbox_id
+		WHERE mb.batch_id = ? AND mm.folder = 'INBOX'
+	`, unixNano(dayStart), batchID).Scan(&lifetime, &day)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count batch quota usage: %w", err)
+	}
+	return lifetime, day, nil
+}
+
 // CleanupExpiredBatches deletes expired and uncleaned batches and their
 // cascade data, returning the number cleaned. The delete claim is atomic per
 // batch, so concurrent application instances cannot double-clean.

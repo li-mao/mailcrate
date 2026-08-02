@@ -42,6 +42,7 @@ type Delivery struct {
 
 // BatchQuota is the quota-relevant state of a live batch.
 type BatchQuota struct {
+	ID           string
 	Kind         domain.BatchKind
 	MailboxCount int
 	ExpiresAt    time.Time
@@ -52,12 +53,15 @@ type BatchQuota struct {
 type QuotaStore interface {
 	ReserveQuota(context.Context, []string, []int64, int64, []time.Duration) (bool, error)
 	ReleaseQuota(context.Context, []string, int64) error
+	RepairQuota(context.Context, string, int64, time.Duration) error
 }
 
 type Repository interface {
 	LookupMailbox(context.Context, string, time.Time) (Account, error)
 	StoreDelivery(context.Context, Delivery) error
 	BatchQuota(context.Context, string) (BatchQuota, error)
+	ListLiveBatches(context.Context, time.Time) ([]BatchQuota, error)
+	QuotaUsage(context.Context, string, time.Time) (int, int, error)
 }
 
 type Service struct {
@@ -124,6 +128,47 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 	return nil
 }
 
+// ReconcileQuota lowers each live batch's Redis counters to the usage recorded
+// in the database, repairing reservations that were never compensated after a
+// crash. It never raises a counter, so real usage is never forgiven.
+func (s *Service) ReconcileQuota(ctx context.Context) error {
+	if s.quota == nil {
+		return ErrQuotaUnavailable
+	}
+	now := s.now().UTC()
+	batches, err := s.repository.ListLiveBatches(ctx, now)
+	if err != nil {
+		return fmt.Errorf("list live batches for quota reconciliation: %w", err)
+	}
+	dayStart := shanghaiDayStart(now)
+	for _, batch := range batches {
+		lifetime, usageDay, err := s.repository.QuotaUsage(ctx, batch.ID, dayStart)
+		if err != nil {
+			return fmt.Errorf("load quota usage for batch %s: %w", batch.ID, err)
+		}
+		switch batch.Kind {
+		case domain.BatchTrial:
+			ttl := batch.ExpiresAt.Sub(now)
+			if ttl <= 0 {
+				continue
+			}
+			if err := s.quota.RepairQuota(ctx, fmt.Sprintf("quota:batch:%s:lifetime", batch.ID), int64(lifetime), ttl); err != nil {
+				return fmt.Errorf("repair lifetime quota for batch %s: %w", batch.ID, err)
+			}
+		case domain.BatchFormal:
+			dayLabel := shanghaiDate(now)
+			ttl := shanghaiDayEnd(now).Sub(now)
+			if ttl <= 0 {
+				continue
+			}
+			if err := s.quota.RepairQuota(ctx, fmt.Sprintf("quota:batch:%s:day:%s", batch.ID, dayLabel), int64(usageDay), ttl); err != nil {
+				return fmt.Errorf("repair day quota for batch %s: %w", batch.ID, err)
+			}
+		}
+	}
+	return nil
+}
+
 // quotaPlan builds the Redis counters, limits and TTLs for one delivery,
 // following the documented trial and formal quota formulas.
 func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) ([]string, []int64, []time.Duration, error) {
@@ -136,7 +181,7 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 	}
 	now := s.now().UTC()
 	hourKey := fmt.Sprintf("quota:mailbox:%s:hour:%s", account.MailboxID, now.Format("2006010215"))
-	hourTTL := time.Until(now.Add(time.Hour).Truncate(time.Hour)) + time.Second
+	hourTTL := now.Add(time.Hour).Truncate(time.Hour).Sub(now) + time.Second
 	switch quota.Kind {
 	case domain.BatchTrial:
 		return []string{
@@ -144,7 +189,7 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 				fmt.Sprintf("quota:batch:%s:lifetime", account.BatchID),
 			},
 			[]int64{5, 20},
-			[]time.Duration{hourTTL, time.Until(quota.ExpiresAt)},
+			[]time.Duration{hourTTL, quota.ExpiresAt.Sub(now)},
 			nil
 	case domain.BatchFormal:
 		day := shanghaiDate(now)
@@ -155,7 +200,7 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 				fmt.Sprintf("quota:batch:%s:day:%s", account.BatchID, day),
 			},
 			[]int64{15 * multiplier, 100 * mailboxUnits * multiplier},
-			[]time.Duration{hourTTL, time.Until(shanghaiDayEnd(now))},
+			[]time.Duration{hourTTL, shanghaiDayEnd(now).Sub(now)},
 			nil
 	default:
 		return nil, nil, nil, ErrInvalidMessage
@@ -176,9 +221,13 @@ func shanghaiDate(instant time.Time) string {
 	return instant.In(shanghaiLocation).Format("2006-01-02")
 }
 
-func shanghaiDayEnd(instant time.Time) time.Time {
+func shanghaiDayStart(instant time.Time) time.Time {
 	local := instant.In(shanghaiLocation)
-	return time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, shanghaiLocation)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, shanghaiLocation)
+}
+
+func shanghaiDayEnd(instant time.Time) time.Time {
+	return shanghaiDayStart(instant).AddDate(0, 0, 1)
 }
 
 func normalizeAddress(address string) string { return strings.ToLower(strings.TrimSpace(address)) }

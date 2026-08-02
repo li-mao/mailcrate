@@ -155,7 +155,9 @@ Redis and expired batches are cleaned by a background worker. Each process
 caps concurrent SMTP and IMAP connections (`SMTP_MAX_CONNECTIONS`,
 `IMAP_MAX_CONNECTIONS`; zero disables the cap); over-capacity connections are
 rejected with `421` on SMTP and closed on IMAP, and total capacity scales
-horizontally with the number of instances. Production TOTP, metrics, alerts,
-quota reconciliation, and full Thunderbird interoperability verification
-remain separate work.
+horizontally with the number of instances. A quota reconciliation worker runs
+every five minutes and lowers Redis batch counters to database usage (never
+raises them), repairing reservations lost to crashes. Production TOTP, metrics,
+alerts, and full Thunderbird interoperability verification remain separate
+work.
 See `docs/operations.md` before exposing any deployment.

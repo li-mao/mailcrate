@@ -49,6 +49,13 @@ for i = 1, #KEYS do
   redis.call('DECRBY', KEYS[i], amount)
 end
 return 1`
+	repairQuotaScript = `
+local current = redis.call('GET', KEYS[1])
+if current and tonumber(current) > tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+  return 1
+end
+return 0`
 )
 
 // Cache uses go-redis's concurrency-safe connection pool for one endpoint.
@@ -165,6 +172,19 @@ func (c *Cache) ReleaseQuota(ctx context.Context, keys []string, amount int64) e
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
 	_, err := c.client.Eval(commandContext, releaseQuotaScript, keys, amount).Result()
+	return mapCommandError(ctx, err)
+}
+
+// RepairQuota lowers a quota counter to expected when it has drifted above it
+// (for example after an uncompensated crash), resetting the window TTL. It
+// never raises a counter, so recorded usage is never forgiven.
+func (c *Cache) RepairQuota(ctx context.Context, key string, expected int64, ttl time.Duration) error {
+	if key == "" || ttl <= 0 {
+		return errInvalidQuota
+	}
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	_, err := c.client.Eval(commandContext, repairQuotaScript, []string{key}, expected, ttl.Milliseconds()).Result()
 	return mapCommandError(ctx, err)
 }
 

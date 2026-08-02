@@ -67,6 +67,40 @@ func TestBatchCleanupWorkerRunsUntilContextCanceled(t *testing.T) {
 	}
 }
 
+type fakeQuotaReconciler struct {
+	calls atomic.Int32
+}
+
+func (f *fakeQuotaReconciler) ReconcileQuota(_ context.Context) error {
+	f.calls.Add(1)
+	return nil
+}
+
+func TestQuotaReconcilerWorkerRunsUntilContextCanceled(t *testing.T) {
+	reconciler := &fakeQuotaReconciler{}
+	ctx, cancel := context.WithCancel(context.Background())
+	worker := newQuotaReconcilerWorker(reconciler, 10*time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		worker(ctx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for reconciler.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if reconciler.calls.Load() == 0 {
+		t.Fatal("quota reconciler worker did not run")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("quota reconciler worker did not stop after context cancel")
+	}
+}
+
 func TestConfigureProtocolTLSEnablesTLSWhenCertificatesAreConfigured(t *testing.T) {
 	certFile, keyFile := writeProtocolTLSCertificate(t, t.TempDir())
 	smtp := smtpserver.NewServer(nil)

@@ -81,3 +81,44 @@ func TestReleaseQuotaDecrementsReservedUnits(t *testing.T) {
 		t.Fatalf("reserve beyond limit = %t, %v, want false", ok, err)
 	}
 }
+
+func TestRepairQuotaLowersInflatedCounter(t *testing.T) {
+	c, _ := newTestCache(t)
+	ctx := context.Background()
+	key := "quota:batch:b1:lifetime"
+	keys := []string{key}
+	limits := []int64{10}
+	ttls := []time.Duration{24 * time.Hour}
+
+	if ok, err := c.ReserveQuota(ctx, keys, limits, 5, ttls); err != nil || !ok {
+		t.Fatalf("reserve = %t, %v", ok, err)
+	}
+	if err := c.RepairQuota(ctx, key, 3, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := c.client.Get(ctx, key).Int64(); err != nil || value != 3 {
+		t.Fatalf("counter after repair = %d, %v, want 3", value, err)
+	}
+	if ok, err := c.ReserveQuota(ctx, keys, limits, 7, ttls); err != nil || !ok {
+		t.Fatalf("reserve after repair = %t, %v, want true", ok, err)
+	}
+}
+
+func TestRepairQuotaLeavesCounterAtOrBelowExpected(t *testing.T) {
+	c, _ := newTestCache(t)
+	ctx := context.Background()
+	key := "quota:batch:b1:lifetime"
+	keys := []string{key}
+	limits := []int64{5}
+	ttls := []time.Duration{24 * time.Hour}
+
+	if ok, err := c.ReserveQuota(ctx, keys, limits, 2, ttls); err != nil || !ok {
+		t.Fatalf("reserve = %t, %v", ok, err)
+	}
+	if err := c.RepairQuota(ctx, key, 5, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := c.client.Get(ctx, key).Int64(); err != nil || value != 2 {
+		t.Fatalf("counter after non-lowering repair = %d, %v, want 2", value, err)
+	}
+}
