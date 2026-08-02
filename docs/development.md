@@ -151,7 +151,11 @@ disposition or a filename/name parameter while accepting arbitrary MIME
 structure including `multipart/alternative`. IMAP lists `INBOX`, `Sent`, and
 `Trash`, fetches messages, searches, appends client-side sent copies, updates
 flags, copies and moves, and expunges. Runtime SMTP quotas are enforced through
-Redis and expired batches are cleaned by a background worker. Production TOTP,
-metrics, alerts, quota reconciliation, connection limits, and full Thunderbird
-interoperability verification remain separate work.
+Redis and expired batches are cleaned by a background worker. Each process
+caps concurrent SMTP and IMAP connections (`SMTP_MAX_CONNECTIONS`,
+`IMAP_MAX_CONNECTIONS`; zero disables the cap); over-capacity connections are
+rejected with `421` on SMTP and closed on IMAP, and total capacity scales
+horizontally with the number of instances. Production TOTP, metrics, alerts,
+quota reconciliation, and full Thunderbird interoperability verification
+remain separate work.
 See `docs/operations.md` before exposing any deployment.

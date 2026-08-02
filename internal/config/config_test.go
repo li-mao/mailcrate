@@ -14,6 +14,38 @@ func TestLoadRejectsMissingSecrets(t *testing.T) {
 	}
 }
 
+func TestLoadDefaultsProtocolConnectionLimits(t *testing.T) {
+	setValidEnv(t)
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.SMTPMaxConnections != 32 || config.IMAPMaxConnections != 64 {
+		t.Fatalf("connection limits = %d/%d, want 32/64", config.SMTPMaxConnections, config.IMAPMaxConnections)
+	}
+}
+
+func TestLoadReadsProtocolConnectionLimits(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("SMTP_MAX_CONNECTIONS", "8")
+	t.Setenv("IMAP_MAX_CONNECTIONS", "16")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.SMTPMaxConnections != 8 || config.IMAPMaxConnections != 16 {
+		t.Fatalf("connection limits = %d/%d, want 8/16", config.SMTPMaxConnections, config.IMAPMaxConnections)
+	}
+}
+
+func TestLoadRejectsOutOfRangeProtocolConnectionLimits(t *testing.T) {
+	setValidEnv(t)
+	t.Setenv("SMTP_MAX_CONNECTIONS", "2048")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected out-of-range SMTP connection limit to be rejected")
+	}
+}
+
 func TestLoadRejectsMissingActivationCodePepper(t *testing.T) {
 	setValidEnv(t)
 	t.Setenv("ACTIVATION_CODE_PEPPER", "")

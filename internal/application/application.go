@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/limao/mailsendbox/internal/httpapi"
 	"github.com/limao/mailsendbox/internal/mail"
 	imapserver "github.com/limao/mailsendbox/internal/protocol/imapserver"
+	"github.com/limao/mailsendbox/internal/protocol/limits"
 	smtpserver "github.com/limao/mailsendbox/internal/protocol/smtpserver"
 	"github.com/limao/mailsendbox/internal/service"
 	"github.com/limao/mailsendbox/internal/store/libsql"
@@ -26,14 +28,16 @@ import (
 // Application owns the HTTP handler and the durable and ephemeral clients it
 // depends on. Construction succeeds only after migrations and bootstrap do.
 type Application struct {
-	handler     http.Handler
-	database    resourceCloser
-	cache       resourceCloser
-	smtp        *smtpserver.Server
-	imap        *imapserver.Server
-	imapAddr    string
-	protocolTLS bool
-	cleanup     func(context.Context)
+	handler            http.Handler
+	database           resourceCloser
+	cache              resourceCloser
+	smtp               *smtpserver.Server
+	imap               *imapserver.Server
+	imapAddr           string
+	protocolTLS        bool
+	smtpMaxConnections int
+	imapMaxConnections int
+	cleanup            func(context.Context)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -104,6 +108,10 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	smtpProtocol.Domain = configuration.SMTPHostname
 	smtpProtocol.MaxMessageBytes = 16 * 1024
 	smtpProtocol.MaxRecipients = 4
+	smtpProtocol.ReadTimeout = 5 * time.Minute
+	smtpProtocol.WriteTimeout = 5 * time.Minute
+	imapProtocol.AutoLogout = 30 * time.Minute
+	imapProtocol.MaxLiteralSize = 16 * 1024
 	protocolTLS, err := configureProtocolTLS(configuration, smtpProtocol, imapProtocol)
 	if err != nil {
 		return fail(err)
@@ -121,7 +129,9 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	})
 	return &Application{handler: handler, database: database, cache: sessionCache,
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
-		protocolTLS: protocolTLS, cleanup: newBatchCleanupWorker(database, timeSource.Now, time.Minute)}, nil
+		protocolTLS: protocolTLS, smtpMaxConnections: configuration.SMTPMaxConnections,
+		imapMaxConnections: configuration.IMAPMaxConnections,
+		cleanup:            newBatchCleanupWorker(database, timeSource.Now, time.Minute)}, nil
 }
 
 // configureProtocolTLS enables TLS on both protocol servers whenever
@@ -152,21 +162,13 @@ func (a *Application) Handler() http.Handler { return a.handler }
 // forcibly closed.
 func (a *Application) Run(ctx context.Context, address string, shutdownTimeout time.Duration) error {
 	go func() {
-		err := a.smtp.ListenAndServe()
+		err := a.serveSMTP()
 		if err != nil && !errors.Is(err, gosmtp.ErrServerClosed) {
 			log.Printf("SMTP server stopped: %v", err)
 		}
 	}()
 	go func() {
-		server := a.imap
-		server.Addr = a.imapAddr
-		var err error
-		if a.protocolTLS {
-			err = server.ListenAndServeTLS()
-		} else {
-			err = server.ListenAndServe()
-		}
-		if err != nil {
+		if err := a.serveIMAP(); err != nil {
 			log.Printf("IMAP server stopped: %v", err)
 		}
 	}()
@@ -174,6 +176,36 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 		go a.cleanup(ctx)
 	}
 	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
+}
+
+// serveSMTP listens on the configured address with a per-process connection
+// cap and hands accepted connections to the SMTP server.
+func (a *Application) serveSMTP() error {
+	raw, err := net.Listen("tcp", a.smtp.Addr)
+	if err != nil {
+		return err
+	}
+	listener := limits.NewListener(raw, a.smtpMaxConnections, rejectSMTPConnection)
+	return a.smtp.Serve(listener)
+}
+
+// serveIMAP listens on the configured address with a per-process connection
+// cap, serving implicit TLS when protocol TLS is enabled.
+func (a *Application) serveIMAP() error {
+	raw, err := net.Listen("tcp", a.imapAddr)
+	if err != nil {
+		return err
+	}
+	listener := limits.NewListener(raw, a.imapMaxConnections, func(net.Conn) {})
+	if a.protocolTLS {
+		listener = tls.NewListener(listener, a.imap.TLSConfig)
+	}
+	return a.imap.Serve(listener)
+}
+
+func rejectSMTPConnection(conn net.Conn) {
+	_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+	_, _ = conn.Write([]byte("421 4.7.0 Too many connections\r\n"))
 }
 
 type batchCleaner interface {
