@@ -192,6 +192,10 @@ function auditActionLabel(action: string) {
   }
   return labels[action] ?? action
 }
+function selectSecret(event: Event) {
+  const input = event.target
+  if (input instanceof HTMLInputElement) input.select()
+}
 
 onMounted(async () => {
   await load()
@@ -258,7 +262,7 @@ onMounted(async () => {
           </template>
           <template v-else-if="!totpEnabled">
             <p class="notice warning">请在认证器中添加以下账户，然后输入当前验证码完成启用。密钥仅本次显示。</p>
-            <label>账户密钥<input readonly :value="totpSecret" @focus="$event.target.select()"></label>
+            <label>账户密钥<input readonly :value="totpSecret" @focus="selectSecret"></label>
             <label>otpauth URI<textarea readonly rows="2" :value="totpURI"></textarea></label>
             <label for="totp-code">验证码<input id="totp-code" v-model="totpCode" inputmode="numeric" placeholder="6 位数字"></label>
             <button class="button primary" type="button" :disabled="totpBusy || totpCode.length !== 6" @click="confirmTOTP">确认启用</button>
