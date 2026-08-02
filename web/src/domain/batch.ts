@@ -1,6 +1,7 @@
 export interface MailboxView {
   id: string
   address: string
+  nickname?: string
   password?: string
 }
 

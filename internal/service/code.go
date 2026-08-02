@@ -283,10 +283,6 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 	}
 	mailboxes := make([]domain.Mailbox, 0, formalMailboxCount)
 	for range formalMailboxCount {
-		localPart, err := randomUUID()
-		if err != nil {
-			return domain.Batch{}, nil, err
-		}
 		mailboxID, err := randomUUID()
 		if err != nil {
 			return domain.Batch{}, nil, err
@@ -300,8 +296,8 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 			return domain.Batch{}, nil, err
 		}
 		mailbox := domain.Mailbox{
-			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
-			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: createdAt,
+			ID: mailboxID, BatchID: batch.ID, LocalPart: mailboxID,
+			Address: mailboxID + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: createdAt,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, err

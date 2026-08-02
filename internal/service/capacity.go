@@ -352,10 +352,6 @@ func (defaultMailboxPreparer) Prepare(ctx context.Context, mailDomain string, no
 	if err := ctx.Err(); err != nil {
 		return domain.Mailbox{}, err
 	}
-	localPart, err := randomUUID()
-	if err != nil {
-		return domain.Mailbox{}, err
-	}
 	mailboxID, err := randomUUID()
 	if err != nil {
 		return domain.Mailbox{}, err
@@ -371,7 +367,7 @@ func (defaultMailboxPreparer) Prepare(ctx context.Context, mailDomain string, no
 	if err != nil {
 		return domain.Mailbox{}, err
 	}
-	return domain.Mailbox{ID: mailboxID, LocalPart: localPart, Address: localPart + "@" + mailDomain,
+	return domain.Mailbox{ID: mailboxID, LocalPart: mailboxID, Address: mailboxID + "@" + mailDomain,
 		PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now}, nil
 }
 

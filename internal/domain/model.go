@@ -63,6 +63,7 @@ type Mailbox struct {
 	PasswordHash string
 	// PasswordPlaintext is nil for mailboxes migrated from hash-only storage.
 	PasswordPlaintext *string
+	Nickname          string
 	CreatedAt         time.Time
 }
 

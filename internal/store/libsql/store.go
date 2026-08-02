@@ -798,10 +798,10 @@ func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) 
 	_, err := t.tx.ExecContext(ctx, `
 		INSERT INTO mailboxes (
 			id, batch_id, local_part, address, password_hash,
-			password_plaintext, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?)
+			password_plaintext, nickname, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`, mailbox.ID, mailbox.BatchID, mailbox.LocalPart, mailbox.Address,
-		mailbox.PasswordHash, optionalString(mailbox.PasswordPlaintext), unixNano(mailbox.CreatedAt))
+		mailbox.PasswordHash, optionalString(mailbox.PasswordPlaintext), mailbox.Nickname, unixNano(mailbox.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("insert mailbox: %w", err)
 	}
@@ -810,7 +810,7 @@ func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) 
 
 func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domain.Mailbox, error) {
 	rows, err := t.tx.QueryContext(ctx, `
-		SELECT id, batch_id, local_part, address, password_hash, password_plaintext, created_at
+		SELECT id, batch_id, local_part, address, password_hash, password_plaintext, nickname, created_at
 		FROM mailboxes WHERE batch_id = ? ORDER BY address, id
 	`, batchID)
 	if err != nil {
@@ -834,7 +834,7 @@ func (t transaction) ListMailboxes(ctx context.Context, batchID string) ([]domai
 func (t transaction) GetMailboxForUpdate(ctx context.Context, userID, mailboxID string, now time.Time) (domain.Mailbox, error) {
 	return scanMailbox(t.tx.QueryRowContext(ctx, `
 		SELECT m.id, m.batch_id, m.local_part, m.address, m.password_hash,
-		       m.password_plaintext, m.created_at
+		       m.password_plaintext, m.nickname, m.created_at
 		FROM mailboxes m
 		JOIN batches b ON b.id = m.batch_id
 		WHERE m.id = ? AND b.user_id = ? AND b.cleaned_at IS NULL AND b.expires_at > ?
@@ -989,7 +989,7 @@ func scanMailbox(row rowScanner) (domain.Mailbox, error) {
 	var createdAt int64
 	err := row.Scan(
 		&mailbox.ID, &mailbox.BatchID, &mailbox.LocalPart, &mailbox.Address,
-		&mailbox.PasswordHash, &mailbox.PasswordPlaintext, &createdAt,
+		&mailbox.PasswordHash, &mailbox.PasswordPlaintext, &mailbox.Nickname, &createdAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Mailbox{}, store.ErrNotFound

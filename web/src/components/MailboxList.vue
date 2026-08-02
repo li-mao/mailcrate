@@ -68,7 +68,7 @@ async function copyPassword(mailbox: MailboxView) {
       <li v-for="mailbox in mailboxes" :key="mailbox.id">
         <div class="mailbox-details">
           <span class="breakable">{{ mailbox.address }}</span>
-          <small class="mono breakable">{{ mailbox.id }}</small>
+          <small v-if="mailbox.nickname" class="breakable">{{ mailbox.nickname }}</small>
           <template v-if="mailbox.password">
             <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
             <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>

@@ -30,6 +30,8 @@ const mailMessagesMigrationVersion = "008_mail_messages"
 
 const totpMigrationVersion = "009_user_totp"
 
+const mailboxNicknameMigrationVersion = "010_mailbox_nickname"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
@@ -57,6 +59,9 @@ var mailMessagesMigration string
 //go:embed migrations/009_user_totp.sql
 var totpMigration string
 
+//go:embed migrations/010_mailbox_nickname.sql
+var mailboxNicknameMigration string
+
 type migration struct {
 	version string
 	sql     string
@@ -72,6 +77,7 @@ var migrations = []migration{
 	{version: removeNodesMigrationVersion, sql: removeNodesMigration},
 	{version: mailMessagesMigrationVersion, sql: mailMessagesMigration},
 	{version: totpMigrationVersion, sql: totpMigration},
+	{version: mailboxNicknameMigrationVersion, sql: mailboxNicknameMigration},
 }
 
 // Migrate applies the versioned control-plane schema. Each attempt obtains an

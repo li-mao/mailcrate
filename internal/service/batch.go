@@ -36,6 +36,7 @@ type BatchStore interface {
 type MailboxView struct {
 	ID       string  `json:"id"`
 	Address  string  `json:"address"`
+	Nickname string  `json:"nickname"`
 	Password *string `json:"password,omitempty"`
 }
 
@@ -280,10 +281,6 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 	}
 	mailboxes := make([]domain.Mailbox, 0, trialMailboxCount)
 	for range trialMailboxCount {
-		localPart, err := randomUUID()
-		if err != nil {
-			return domain.Batch{}, nil, err
-		}
 		mailboxID, err := randomUUID()
 		if err != nil {
 			return domain.Batch{}, nil, err
@@ -297,8 +294,8 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 			return domain.Batch{}, nil, err
 		}
 		mailbox := domain.Mailbox{
-			ID: mailboxID, BatchID: batch.ID, LocalPart: localPart,
-			Address: localPart + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
+			ID: mailboxID, BatchID: batch.ID, LocalPart: mailboxID,
+			Address: mailboxID + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, err
@@ -325,7 +322,7 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		if mailbox.BatchID != batch.ID {
 			return BatchView{}, fmt.Errorf("mailbox ownership metadata is inconsistent")
 		}
-		view := MailboxView{ID: mailbox.ID, Address: mailbox.Address}
+		view := MailboxView{ID: mailbox.ID, Address: mailbox.Address, Nickname: mailbox.Nickname}
 		if mailbox.PasswordPlaintext != nil {
 			if strings.TrimSpace(*mailbox.PasswordPlaintext) == "" {
 				return BatchView{}, fmt.Errorf("mailbox password plaintext is invalid")
