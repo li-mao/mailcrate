@@ -1,17 +1,17 @@
 groups:
-  - name: mailsendbox
+  - name: mailcrate
     rules:
-      - alert: MailSendBoxInstanceDown
-        expr: up{job="mailsendbox"} == 0
+      - alert: MailCrateInstanceDown
+        expr: up{job="mailcrate"} == 0
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "MailSendBox 实例不可达"
+          summary: "mailcrate.dev 实例不可达"
           description: "Prometheus 已连续 5 分钟无法抓取 {{ $labels.instance }}。"
 
-      - alert: MailSendBoxHTTP5xxRateHigh
-        expr: sum(rate(mailsendbox_http_requests_total{status=~"5.."}[5m])) / sum(rate(mailsendbox_http_requests_total[5m])) > 0.2
+      - alert: MailCrateHTTP5xxRateHigh
+        expr: sum(rate(mailcrate_http_requests_total{status=~"5.."}[5m])) / sum(rate(mailcrate_http_requests_total[5m])) > 0.2
         for: 10m
         labels:
           severity: warning
@@ -19,8 +19,8 @@ groups:
           summary: "HTTP 5xx 比例偏高"
           description: "最近 10 分钟内 5xx 响应占比超过 20%，请检查数据库/Redis 与应用日志。"
 
-      - alert: MailSendBoxConnectionCapPressure
-        expr: sum(rate(mailsendbox_smtp_connections_rejected_total[5m])) + sum(rate(mailsendbox_imap_connections_rejected_total[5m])) > 0
+      - alert: MailCrateConnectionCapPressure
+        expr: sum(rate(mailcrate_smtp_connections_rejected_total[5m])) + sum(rate(mailcrate_imap_connections_rejected_total[5m])) > 0
         for: 10m
         labels:
           severity: warning

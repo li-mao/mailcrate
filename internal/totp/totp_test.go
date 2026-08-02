@@ -71,11 +71,11 @@ func TestNewSecretIsBase32AndUnique(t *testing.T) {
 }
 
 func TestURIEncodesEnrollmentDetails(t *testing.T) {
-	uri := URI("MailSendBox", "admin", "SECRETVALUE")
+	uri := URI("mailcrate.dev", "admin", "SECRETVALUE")
 	for _, part := range []string{
-		"otpauth://totp/MailSendBox:admin",
+		"otpauth://totp/mailcrate.dev:admin",
 		"secret=SECRETVALUE",
-		"issuer=MailSendBox",
+		"issuer=mailcrate.dev",
 		"algorithm=SHA1",
 		"digits=6",
 		"period=30",

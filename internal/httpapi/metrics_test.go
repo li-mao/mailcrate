@@ -30,7 +30,7 @@ func TestMetricsEndpointReportsRequestCounts(t *testing.T) {
 	if metricsResponse.Code != http.StatusOK {
 		t.Fatalf("metrics status = %d, body = %s", metricsResponse.Code, body)
 	}
-	if !strings.Contains(body, `mailsendbox_http_requests_total{method="GET",status="404"} 1`) {
+	if !strings.Contains(body, `mailcrate_http_requests_total{method="GET",status="404"} 1`) {
 		t.Fatalf("metrics body missing request counter:\n%s", body)
 	}
 }

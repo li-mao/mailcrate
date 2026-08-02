@@ -1,6 +1,6 @@
 .PHONY: test test-go test-web build build-go build-web run
 
-BINARY ?= build/mailsendbox
+BINARY ?= build/mailcrate
 GO_BUILD_CACHE ?= $(CURDIR)/.cache/go-build
 
 test: test-go test-web

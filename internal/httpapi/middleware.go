@@ -33,7 +33,7 @@ func countRequests(registry *metrics.Metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		recorder := &statusRecorder{ResponseWriter: response, status: http.StatusOK}
 		next.ServeHTTP(recorder, request)
-		registry.Inc("mailsendbox_http_requests_total",
+		registry.Inc("mailcrate_http_requests_total",
 			"method", request.Method,
 			"status", strconv.Itoa(recorder.status))
 	})

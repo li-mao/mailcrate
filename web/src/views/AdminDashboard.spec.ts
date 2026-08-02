@@ -192,7 +192,7 @@ describe('AdminDashboard', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users }))
       .mockResolvedValueOnce(jsonResponse({ enabled: false }))
-      .mockResolvedValueOnce(jsonResponse({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/MailSendBox:admin?secret=ABCDEFGHIJKLMNOP' }))
+      .mockResolvedValueOnce(jsonResponse({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/mailcrate.dev:admin?secret=ABCDEFGHIJKLMNOP' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetchMock)
 

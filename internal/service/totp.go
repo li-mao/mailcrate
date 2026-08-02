@@ -22,7 +22,7 @@ var (
 	ErrTOTPForbidden = errors.New("two-factor authentication forbidden")
 )
 
-const totpIssuer = "MailSendBox"
+const totpIssuer = "mailcrate.dev"
 
 // TOTPStore persists administrator two-factor enrollments.
 type TOTPStore interface {

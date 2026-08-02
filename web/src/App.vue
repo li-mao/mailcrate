@@ -23,9 +23,9 @@ async function logout() {
 <template>
   <div class="app-shell">
     <header v-if="authenticated" class="app-header">
-      <a class="brand" href="/" aria-label="MailSendBox 控制台首页">
+      <a class="brand" href="/" aria-label="mailcrate.dev 控制台首页">
         <span class="brand-mark"><MailCheck :size="20" /></span>
-        <span><strong>MailSendBox</strong><small>控制台</small></span>
+        <span><strong>mailcrate.dev</strong><small>控制台</small></span>
       </a>
       <div class="account-nav">
         <span class="account"><Settings :size="16" /><span class="breakable">{{ session.user?.username }}</span><small>{{ session.user?.role === 'admin' ? '管理员' : '普通用户' }}</small></span>

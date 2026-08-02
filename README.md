@@ -1,4 +1,4 @@
-# MailSendBox
+# mailcrate.dev
 
 面向开发与软件测试的短期邮件沙箱：用户领取一批临时邮箱，通过 Thunderbird
 等客户端在同一批次的邮箱之间使用 SMTP/IMAP 受限收发。Web 控制台只管理
@@ -28,7 +28,7 @@ make run                    # 构建 Vue 并启动 Web/SMTP/IMAP
 
 ```sh
 make test                   # Go 全包 + Vue 测试
-make build                  # 产物 build/mailsendbox + web/dist
+make build                  # 产物 build/mailcrate + web/dist
 ```
 
 `tests/interop` 用真实协议客户端按 Thunderbird 行为完整走一遍

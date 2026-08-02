@@ -1,15 +1,15 @@
 [Unit]
-Description=MailSendBox control plane
+Description=mailcrate.dev control plane
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=mailsendbox
-Group=mailsendbox
-WorkingDirectory=/opt/mailsendbox
-EnvironmentFile=/etc/mailsendbox.env
-ExecStart=/opt/mailsendbox/mailsendbox
+User=mailcrate
+Group=mailcrate
+WorkingDirectory=/opt/mailcrate
+EnvironmentFile=/etc/mailcrate.env
+ExecStart=/opt/mailcrate/mailcrate
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

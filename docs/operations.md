@@ -8,7 +8,7 @@ trusted-proxy client-IP handling, and encrypted TOTP storage remain open items.
 
 ## Deployment Boundary
 
-Build with `make build`. Deploy `build/mailsendbox` together with the complete
+Build with `make build`. Deploy `build/mailcrate` together with the complete
 `web/dist` directory and set `WEB_DIST_DIR` to that directory. Startup must
 fail when the bundle, database, bootstrap accounts, or security configuration
 cannot be initialized. Redis client construction is lazy: an unreachable

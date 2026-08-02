@@ -1,6 +1,6 @@
 # Development Guide
 
-MailSendBox delivers a Web control plane plus an SMTP Submission and IMAP
+mailcrate.dev delivers a Web control plane plus an SMTP Submission and IMAP
 implementation for short-lived test mailbox batches. Protocol messages are
 stored in libSQL/Turso. The IMAP service supports reading, flags, COPY/MOVE and
 EXPUNGE. SMTP delivery quotas are enforced atomically through Redis, and a
@@ -121,7 +121,7 @@ make run
 ```
 
 `make test` runs all Go tests and the Vue test suite. `make build` writes the
-Vue bundle to `web/dist` and the Go executable to `build/mailsendbox`.
+Vue bundle to `web/dist` and the Go executable to `build/mailcrate`.
 `make run` rebuilds the Vue bundle and starts the Go server with the exported
 environment.
 

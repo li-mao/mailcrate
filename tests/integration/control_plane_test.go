@@ -157,7 +157,7 @@ func TestHealthUsesRealApplicationDependencies(t *testing.T) {
 func TestTwoApplicationsShareSessionAndTrialWithoutNodeAffinity(t *testing.T) {
 	redisServer := miniredis.RunT(t)
 	staticDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>MailSendBox</title><div id=app></div>"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>mailcrate.dev</title><div id=app></div>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	configuration := testApplicationConfig(
@@ -192,7 +192,7 @@ func startTestApplication(t *testing.T) *application.Application {
 	t.Helper()
 	redisServer := miniredis.RunT(t)
 	staticDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>MailSendBox</title><div id=app></div>"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>mailcrate.dev</title><div id=app></div>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	databaseURL := "file:" + filepath.Join(t.TempDir(), "control-plane.db")

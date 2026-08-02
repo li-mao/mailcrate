@@ -211,12 +211,12 @@ func (a *Application) serveSMTP() error {
 	}
 	listener := limits.NewListener(raw, a.smtpMaxConnections, func(conn net.Conn) {
 		if a.metrics != nil {
-			a.metrics.Inc("mailsendbox_smtp_connections_rejected_total")
+			a.metrics.Inc("mailcrate_smtp_connections_rejected_total")
 		}
 		rejectSMTPConnection(conn)
 	})
 	if a.metrics != nil {
-		listener = a.metrics.TrackListener(listener, "mailsendbox_smtp_connections_total", "mailsendbox_smtp_active_connections")
+		listener = a.metrics.TrackListener(listener, "mailcrate_smtp_connections_total", "mailcrate_smtp_active_connections")
 	}
 	return a.smtp.Serve(listener)
 }
@@ -230,12 +230,12 @@ func (a *Application) serveIMAP() error {
 	}
 	listener := limits.NewListener(raw, a.imapMaxConnections, func(conn net.Conn) {
 		if a.metrics != nil {
-			a.metrics.Inc("mailsendbox_imap_connections_rejected_total")
+			a.metrics.Inc("mailcrate_imap_connections_rejected_total")
 		}
 		_ = conn.Close()
 	})
 	if a.metrics != nil {
-		listener = a.metrics.TrackListener(listener, "mailsendbox_imap_connections_total", "mailsendbox_imap_active_connections")
+		listener = a.metrics.TrackListener(listener, "mailcrate_imap_connections_total", "mailcrate_imap_active_connections")
 	}
 	if a.protocolTLS {
 		listener = tls.NewListener(listener, a.imap.TLSConfig)

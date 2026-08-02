@@ -43,7 +43,7 @@ export function downloadMailboxExport(batch: BatchView, exportedAt = new Date())
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `mailsendbox-${batch.id}.json`
+  anchor.download = `mailcrate-${batch.id}.json`
   anchor.style.display = 'none'
 
   document.body.append(anchor)
