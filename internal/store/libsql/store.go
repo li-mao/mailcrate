@@ -63,8 +63,8 @@ func (s *Store) LookupMailbox(ctx context.Context, address string, now time.Time
 		SELECT m.id, b.id, m.address, m.password_hash
 		FROM mailboxes m
 		JOIN batches b ON b.id = m.batch_id
-		WHERE lower(m.address) = lower(?) AND b.cleaned_at IS NULL AND b.expires_at > ?
-	`, address, unixNano(now)).Scan(&account.MailboxID, &account.BatchID, &normalizedAddress, &account.PasswordHash)
+		WHERE lower(m.address) = lower(?) AND b.cleaned_at IS NULL AND b.expires_at > ? AND m.expires_at > ?
+	`, address, unixNano(now), unixNano(now)).Scan(&account.MailboxID, &account.BatchID, &normalizedAddress, &account.PasswordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return mailservice.Account{}, store.ErrNotFound
 	}
@@ -798,10 +798,11 @@ func (t transaction) InsertMailbox(ctx context.Context, mailbox domain.Mailbox) 
 	_, err := t.tx.ExecContext(ctx, `
 		INSERT INTO mailboxes (
 			id, batch_id, local_part, address, password_hash,
-			password_plaintext, nickname, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			password_plaintext, nickname, created_at, expires_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, 0), (SELECT expires_at FROM batches WHERE id = ?)))
 	`, mailbox.ID, mailbox.BatchID, mailbox.LocalPart, mailbox.Address,
-		mailbox.PasswordHash, optionalString(mailbox.PasswordPlaintext), mailbox.Nickname, unixNano(mailbox.CreatedAt))
+		mailbox.PasswordHash, optionalString(mailbox.PasswordPlaintext), mailbox.Nickname, unixNano(mailbox.CreatedAt),
+		unixNano(mailbox.ExpiresAt), mailbox.BatchID)
 	if err != nil {
 		return fmt.Errorf("insert mailbox: %w", err)
 	}
@@ -1229,6 +1230,88 @@ func (t transaction) insertUnitRedemption(ctx context.Context, redemption domain
 		return fmt.Errorf("read %s result: %w", operation, err)
 	}
 	if changed != 1 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// InsertUnitRedemption records one consumed unit code for a redemption group.
+// The row's window and units describe the rented capacity; every code of one
+// redemption action shares the same group and window.
+func (t transaction) InsertUnitRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
+	if redemption.RedemptionGroup == "" || redemption.Units < 1 ||
+		redemption.StartDate == nil || redemption.EndDate == nil ||
+		!canonicalTargetDate(redemption.StartDate) || !canonicalTargetDate(redemption.EndDate) {
+		return store.ErrConflict
+	}
+	targetDate := optionalString(redemption.StartDate)
+	if redemption.Purpose == domain.UnitPurposeMailbox {
+		targetDate = nil
+	}
+	result, err := t.tx.ExecContext(ctx, `
+		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redemption_group, start_date, end_date, units, redeemed_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		FROM activation_codes
+		WHERE id = ? AND kind = 'unit' AND redeemed_by_user_id = ? AND redeemed_at IS NOT NULL
+	`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
+		targetDate, redemption.RedemptionGroup, *redemption.StartDate, *redemption.EndDate,
+		redemption.Units, unixNano(redemption.RedeemedAt),
+		redemption.CodeID, redemption.UserID)
+	if err != nil {
+		return fmt.Errorf("insert unit redemption: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read insert unit redemption result: %w", err)
+	}
+	if changed != 1 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func (t transaction) ListRedemptions(ctx context.Context, batchID string) ([]domain.UnitRedemption, error) {
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT code_id, user_id, batch_id, purpose, redemption_group, start_date, end_date, units, redeemed_at
+		FROM unit_redemptions WHERE batch_id = ? ORDER BY redeemed_at, code_id
+	`, batchID)
+	if err != nil {
+		return nil, fmt.Errorf("list unit redemptions: %w", err)
+	}
+	defer rows.Close()
+	redemptions := make([]domain.UnitRedemption, 0)
+	for rows.Next() {
+		var redemption domain.UnitRedemption
+		var startDate, endDate string
+		var redeemedAt int64
+		if err := rows.Scan(&redemption.CodeID, &redemption.UserID, &redemption.BatchID,
+			&redemption.Purpose, &redemption.RedemptionGroup, &startDate, &endDate,
+			&redemption.Units, &redeemedAt); err != nil {
+			return nil, fmt.Errorf("scan unit redemption: %w", err)
+		}
+		redemption.StartDate = &startDate
+		redemption.EndDate = &endDate
+		redemption.RedeemedAt = fromUnixNano(redeemedAt)
+		redemptions = append(redemptions, redemption)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate unit redemptions: %w", err)
+	}
+	return redemptions, nil
+}
+
+func (t transaction) UpdateBatchExpiry(ctx context.Context, batchID string, expiresAt time.Time) error {
+	result, err := t.tx.ExecContext(ctx, `
+		UPDATE batches SET expires_at = ? WHERE id = ? AND cleaned_at IS NULL
+	`, unixNano(expiresAt), batchID)
+	if err != nil {
+		return fmt.Errorf("update batch expiry: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read update batch expiry result: %w", err)
+	}
+	if changed == 0 {
 		return store.ErrNotFound
 	}
 	return nil

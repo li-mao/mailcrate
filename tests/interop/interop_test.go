@@ -289,10 +289,10 @@ func seedInteropData(t *testing.T, dbPath string) {
 			[]any{"interop-user", "interop-user", "hash", domain.RoleUser, createdAt.UnixNano()}},
 		{`INSERT INTO batches (id, user_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
 			[]any{"interop-batch", "interop-user", domain.BatchTrial, createdAt.UnixNano(), expiresAt.UnixNano()}},
-		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			[]any{"sender-box", "interop-batch", "sender", senderAddress, hash, interopPassword, createdAt.UnixNano()}},
-		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			[]any{"recipient-box", "interop-batch", "recipient", recipientAddress, hash, interopPassword, createdAt.UnixNano()}},
+		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"sender-box", "interop-batch", "sender", senderAddress, hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
+		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"recipient-box", "interop-batch", "recipient", recipientAddress, hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
 	}
 	for _, statement := range statements {
 		if _, err := raw.Exec(statement.query, statement.args...); err != nil {

@@ -77,4 +77,7 @@ type Tx interface {
 	InsertMailboxUnitRedemption(context.Context, domain.UnitRedemption) error
 	SendingLayers(context.Context, string) (map[string]int, error)
 	InsertSendingRedemption(context.Context, domain.UnitRedemption) error
+	InsertUnitRedemption(context.Context, domain.UnitRedemption) error
+	ListRedemptions(context.Context, string) ([]domain.UnitRedemption, error)
+	UpdateBatchExpiry(context.Context, string, time.Time) error
 }

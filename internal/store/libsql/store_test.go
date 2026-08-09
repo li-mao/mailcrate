@@ -1637,3 +1637,72 @@ func insertBatch(db *Store, id, userID string, kind domain.BatchKind) error {
 		VALUES (?, ?, ?, ?, ?)
 	`, id, userID, kind, createdAt, createdAt.Add(24*time.Hour))
 }
+
+func TestInsertAndListRedemptions(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	if err := db.exec(context.Background(), `
+		INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at, redeemed_by_user_id, redeemed_at)
+		VALUES ('code-1', x'01', 'unit', 0, ?, ?, ?)
+	`, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC), user.ID,
+		time.Date(2026, time.July, 26, 1, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	start := "2026-08-10"
+	end := "2026-08-12"
+	group := "group-1"
+	redemption := domain.UnitRedemption{
+		CodeID: "code-1", UserID: user.ID, BatchID: "batch-1",
+		Purpose: domain.UnitPurposeSending, RedemptionGroup: group,
+		StartDate: &start, EndDate: &end, Units: 1,
+		RedeemedAt: time.Date(2026, time.July, 26, 1, 0, 0, 0, time.UTC),
+	}
+	err := db.WithTx(context.Background(), func(tx store.Tx) error {
+		return tx.InsertUnitRedemption(context.Background(), redemption)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.UnitRedemption
+	err = db.WithTx(context.Background(), func(tx store.Tx) error {
+		var listErr error
+		got, listErr = tx.ListRedemptions(context.Background(), "batch-1")
+		return listErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].RedemptionGroup != group || got[0].Units != 1 {
+		t.Fatalf("redemptions = %#v", got)
+	}
+}
+
+func TestLookupMailboxRejectsExpiredMailbox(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	for _, row := range []struct {
+		id        string
+		address   string
+		expiresAt time.Time
+	}{
+		{"mailbox-expired", "expired@mail.test", time.Date(2026, time.July, 26, 10, 0, 0, 0, time.UTC)},
+		{"mailbox-live", "live@mail.test", time.Date(2026, time.July, 26, 20, 0, 0, 0, time.UTC)},
+	} {
+		if err := db.exec(context.Background(), `
+			INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, created_at, expires_at)
+			VALUES (?, 'batch-1', ?, ?, 'hash', ?, ?)
+		`, row.id, row.id, row.address, createdAt, row.expiresAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Date(2026, time.July, 26, 12, 0, 0, 0, time.UTC)
+	if _, err := db.LookupMailbox(context.Background(), "live@mail.test", now); err != nil {
+		t.Fatalf("live mailbox lookup = %v", err)
+	}
+	if _, err := db.LookupMailbox(context.Background(), "expired@mail.test", now); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expired mailbox lookup = %v, want ErrNotFound", err)
+	}
+}

@@ -65,6 +65,9 @@ type Mailbox struct {
 	PasswordPlaintext *string
 	Nickname          string
 	CreatedAt         time.Time
+	// ExpiresAt is the time the mailbox stops being usable. Base mailboxes
+	// expire with their batch; redeemed mailboxes expire at their window end.
+	ExpiresAt time.Time
 }
 
 // ActivationCode stores only the hash of a one-time formal or unit code.
@@ -80,11 +83,19 @@ type ActivationCode struct {
 }
 
 // UnitRedemption records the single capacity purpose assigned to one code.
+// Every consumed code of one redemption action shares RedemptionGroup;
+// StartDate/EndDate define the rental window and Units the group size.
 type UnitRedemption struct {
-	CodeID     string
-	UserID     string
-	BatchID    string
-	Purpose    UnitPurpose
+	CodeID          string
+	UserID          string
+	BatchID         string
+	Purpose         UnitPurpose
+	RedemptionGroup string
+	StartDate       *string
+	EndDate         *string
+	Units           int
+	// TargetDate remains only for the legacy per-date redemption methods that
+	// Task 3 removes; new redemptions use StartDate/EndDate.
 	TargetDate *string
 	RedeemedAt time.Time
 }
