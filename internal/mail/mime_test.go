@@ -10,7 +10,7 @@ func deliverMIME(t *testing.T, raw string) error {
 	t.Helper()
 	repository := deliverAccounts()
 	repository.quota = trialQuota()
-	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 	return service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test"}, []byte(raw))
 }

@@ -924,104 +924,36 @@ func TestUnitRedemptionConcurrentConsumptionHasOneWinner(t *testing.T) {
 	}
 }
 
-func TestUnitRedemptionEnforcesPurposeAndAggregatesSendingLayers(t *testing.T) {
+func TestInsertUnitRedemptionRejectsInvalidWindowsAndGroups(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
 	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
 	now := time.Date(2026, time.July, 30, 3, 0, 0, 0, time.UTC)
-	codeIDs := []string{"mailbox-code", "sending-code-1", "sending-code-2", "sending-code-3"}
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		hashes := make([][]byte, len(codeIDs))
-		for index, codeID := range codeIDs {
-			hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
-			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
-				ID: codeID, CodeHash: hashes[index],
-				Kind: domain.ActivationCodeUnit, CreatedAt: now,
-			}); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ConsumeUnitCodes(context.Background(), hashes, user.ID, now); err != nil {
-			return err
-		}
-		mailboxRedemption := domain.UnitRedemption{
-			CodeID: codeIDs[0], UserID: user.ID, BatchID: "batch-1",
-			Purpose: domain.UnitPurposeMailbox, RedeemedAt: now,
-		}
-		if err := tx.InsertMailboxUnitRedemption(context.Background(), mailboxRedemption); err != nil {
-			return err
-		}
-		for index, codeID := range codeIDs[1:] {
-			date := "2026-08-01"
-			if index == 2 {
-				date = "2026-08-02"
-			}
-			if err := tx.InsertSendingRedemption(context.Background(), domain.UnitRedemption{
-				CodeID: codeID, UserID: user.ID, BatchID: "batch-1",
-				Purpose: domain.UnitPurposeSending, TargetDate: &date, RedeemedAt: now,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	start := "2026-07-30"
+	end := "2026-08-01"
+	redemption := domain.UnitRedemption{
+		CodeID: "code-1", UserID: user.ID, BatchID: "batch-1",
+		Purpose: domain.UnitPurposeSending, RedemptionGroup: "group-1",
+		StartDate: &start, EndDate: &end, Units: 1, RedeemedAt: now,
 	}
-
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		mailboxUnits, err := tx.CountMailboxUnits(context.Background(), "batch-1")
-		if err != nil {
-			return err
-		}
-		if mailboxUnits != 1 {
-			t.Fatalf("mailbox units = %d, want 1", mailboxUnits)
-		}
-		layers, err := tx.SendingLayers(context.Background(), "batch-1")
-		if err != nil {
-			return err
-		}
-		if len(layers) != 2 || layers["2026-08-01"] != 2 || layers["2026-08-02"] != 1 {
-			t.Fatalf("sending layers = %#v", layers)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.exec(context.Background(), `
-		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-		VALUES (?, ?, ?, 'mailbox', NULL, ?)
-	`, codeIDs[0], user.ID, "batch-1", now); err == nil {
-		t.Fatal("expected duplicate unit code redemption rejection")
-	}
-	for _, test := range []struct {
-		name       string
-		codeID     string
-		purpose    string
-		targetDate any
-	}{
-		{name: "unknown purpose", codeID: "invalid-purpose-code", purpose: "invalid", targetDate: nil},
-		{name: "mailbox target date", codeID: "invalid-mailbox-date-code", purpose: "mailbox", targetDate: "2026-08-01"},
-		{name: "sending without date", codeID: "invalid-sending-date-code", purpose: "sending", targetDate: nil},
+	for _, mutate := range []func(*domain.UnitRedemption){
+		func(r *domain.UnitRedemption) { r.RedemptionGroup = "" },
+		func(r *domain.UnitRedemption) { r.Units = 0 },
+		func(r *domain.UnitRedemption) { bad := "not-a-date"; r.StartDate = &bad },
+		func(r *domain.UnitRedemption) { r.EndDate = nil },
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			if err := db.exec(context.Background(), `
-				INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
-				VALUES (?, ?, 'unit', 0, ?)
-			`, test.codeID, []byte(test.codeID), now); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.exec(context.Background(), `
-				INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-				VALUES (?, ?, ?, ?, ?, ?)
-			`, test.codeID, user.ID, "batch-1", test.purpose, test.targetDate, now); err == nil {
-				t.Fatalf("expected %s constraint rejection", test.name)
-			}
+		broken := redemption
+		mutate(&broken)
+		err := db.WithTx(context.Background(), func(tx store.Tx) error {
+			return tx.InsertUnitRedemption(context.Background(), broken)
 		})
+		if !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("InsertUnitRedemption(%#v) error = %v, want ErrConflict", broken, err)
+		}
 	}
 }
 
-func TestUnitRedemptionRejectsCodesWithoutMatchingUnitConsumption(t *testing.T) {
+func TestUnitRedemptionRequiresConsumedUnitCode(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
 	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
@@ -1060,6 +992,8 @@ func TestUnitRedemptionRejectsCodesWithoutMatchingUnitConsumption(t *testing.T) 
 		t.Fatal(err)
 	}
 
+	start := "2026-07-30"
+	end := "2026-08-01"
 	for _, test := range []struct {
 		name   string
 		codeID string
@@ -1069,79 +1003,53 @@ func TestUnitRedemptionRejectsCodesWithoutMatchingUnitConsumption(t *testing.T) 
 		{name: "other user", codeID: "other-user-redemption-code"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			targetDate := "2026-08-01"
-			for _, redemption := range []domain.UnitRedemption{
-				{
+			err := db.WithTx(context.Background(), func(tx store.Tx) error {
+				return tx.InsertUnitRedemption(context.Background(), domain.UnitRedemption{
 					CodeID: test.codeID, UserID: user.ID, BatchID: "batch-1",
-					Purpose: domain.UnitPurposeMailbox, RedeemedAt: now,
-				},
-				{
-					CodeID: test.codeID, UserID: user.ID, BatchID: "batch-1",
-					Purpose: domain.UnitPurposeSending, TargetDate: &targetDate, RedeemedAt: now,
-				},
-			} {
-				err := db.WithTx(context.Background(), func(tx store.Tx) error {
-					if redemption.Purpose == domain.UnitPurposeMailbox {
-						return tx.InsertMailboxUnitRedemption(context.Background(), redemption)
-					}
-					return tx.InsertSendingRedemption(context.Background(), redemption)
+					Purpose: domain.UnitPurposeMailbox, RedemptionGroup: "group-1",
+					StartDate: &start, EndDate: &end, Units: 1, RedeemedAt: now,
 				})
-				if err == nil {
-					t.Fatalf("recorded ineligible %q code %q", redemption.Purpose, test.codeID)
-				}
+			})
+			if !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("ineligible %q code %q error = %v, want ErrNotFound", "mailbox", test.codeID, err)
 			}
 		})
 	}
 
 	redemption := domain.UnitRedemption{
 		CodeID: "eligible-redemption-code", UserID: user.ID, BatchID: "batch-1",
-		Purpose: domain.UnitPurposeMailbox, RedeemedAt: now,
+		Purpose: domain.UnitPurposeMailbox, RedemptionGroup: "group-2",
+		StartDate: &start, EndDate: &end, Units: 1, RedeemedAt: now,
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		return tx.InsertMailboxUnitRedemption(context.Background(), redemption)
+		return tx.InsertUnitRedemption(context.Background(), redemption)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		return tx.InsertMailboxUnitRedemption(context.Background(), redemption)
+		return tx.InsertUnitRedemption(context.Background(), redemption)
 	}); err == nil {
 		t.Fatal("recorded duplicate unit redemption")
 	}
 }
 
-func TestSendingRedemptionRejectsNonCanonicalTargetDates(t *testing.T) {
+func TestInsertUnitRedemptionRejectsNonCanonicalWindows(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
 	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
 	now := time.Date(2026, time.July, 30, 3, 45, 0, 0, time.UTC)
-	dates := []string{"2026-8-1", "2026-02-30", ""}
-	hashes := make([][]byte, len(dates))
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		for index := range hashes {
-			hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
-			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
-				ID: fmt.Sprintf("invalid-date-code-%d", index), CodeHash: hashes[index],
-				Kind: domain.ActivationCodeUnit, CreatedAt: now,
-			}); err != nil {
-				return err
-			}
-		}
-		_, err := tx.ConsumeUnitCodes(context.Background(), hashes, user.ID, now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	for index, targetDate := range dates {
+	end := "2026-08-01"
+	for index, startDate := range []string{"2026-8-1", "2026-02-30", ""} {
 		t.Run(fmt.Sprintf("date_%d", index), func(t *testing.T) {
 			err := db.WithTx(context.Background(), func(tx store.Tx) error {
-				return tx.InsertSendingRedemption(context.Background(), domain.UnitRedemption{
-					CodeID: fmt.Sprintf("invalid-date-code-%d", index), UserID: user.ID, BatchID: "batch-1",
-					Purpose: domain.UnitPurposeSending, TargetDate: &targetDate, RedeemedAt: now,
+				return tx.InsertUnitRedemption(context.Background(), domain.UnitRedemption{
+					CodeID: "unused-code", UserID: user.ID, BatchID: "batch-1",
+					Purpose: domain.UnitPurposeSending, RedemptionGroup: "group-1",
+					StartDate: &startDate, EndDate: &end, Units: 1, RedeemedAt: now,
 				})
 			})
 			if !errors.Is(err, store.ErrConflict) {
-				t.Fatalf("InsertSendingRedemption(%q) error = %v, want store.ErrConflict", targetDate, err)
+				t.Fatalf("InsertUnitRedemption(%q) error = %v, want store.ErrConflict", startDate, err)
 			}
 		})
 	}

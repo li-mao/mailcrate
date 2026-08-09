@@ -337,17 +337,18 @@ func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder st
 
 // BatchQuota returns the quota-relevant state of a batch for the mail
 // delivery policy.
-func (s *Store) BatchQuota(ctx context.Context, batchID string) (mailservice.BatchQuota, error) {
+func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (mailservice.BatchQuota, error) {
 	var quota mailservice.BatchQuota
 	var kind string
 	var expiresAt int64
 	var mailboxCount int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT b.kind, b.expires_at, COUNT(m.id)
+		SELECT b.kind, b.expires_at,
+			SUM(CASE WHEN m.expires_at > ? THEN 1 ELSE 0 END)
 		FROM batches b LEFT JOIN mailboxes m ON m.batch_id = b.id
 		WHERE b.id = ?
 		GROUP BY b.id
-	`, batchID).Scan(&kind, &expiresAt, &mailboxCount)
+	`, unixNano(now), batchID).Scan(&kind, &expiresAt, &mailboxCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return mailservice.BatchQuota{}, store.ErrNotFound
 	}
@@ -358,16 +359,49 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string) (mailservice.Bat
 	quota.MailboxCount = mailboxCount
 	quota.ExpiresAt = fromUnixNano(expiresAt)
 	if err := s.WithTx(ctx, func(tx store.Tx) error {
-		layers, err := tx.SendingLayers(ctx, batchID)
+		redemptions, err := tx.ListRedemptions(ctx, batchID)
 		if err != nil {
 			return err
 		}
-		quota.Layers = layers
+		today := now.In(shanghaiLocation).Format(shanghaiDateLayout)
+		quota.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
+		quota.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
 		return nil
 	}); err != nil {
-		return mailservice.BatchQuota{}, fmt.Errorf("load batch sending layers: %w", err)
+		return mailservice.BatchQuota{}, fmt.Errorf("load batch quota redemptions: %w", err)
 	}
 	return quota, nil
+}
+
+const shanghaiDateLayout = "2006-01-02"
+
+var shanghaiLocation = mustLoadShanghaiLocation()
+
+func mustLoadShanghaiLocation() *time.Location {
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		panic(fmt.Sprintf("load required Asia/Shanghai timezone: %v", err))
+	}
+	return location
+}
+
+// activeUnits sums the units of distinct redemption groups whose window
+// covers the given Shanghai calendar day. Calendar strings compare
+// lexicographically, so no timezone conversion is needed per row.
+func activeUnits(redemptions []domain.UnitRedemption, today string, purpose domain.UnitPurpose) int {
+	units := 0
+	seen := make(map[string]bool)
+	for _, redemption := range redemptions {
+		if redemption.Purpose != purpose || redemption.StartDate == nil || redemption.EndDate == nil ||
+			seen[redemption.RedemptionGroup] {
+			continue
+		}
+		seen[redemption.RedemptionGroup] = true
+		if today >= *redemption.StartDate && today < *redemption.EndDate {
+			units += redemption.Units
+		}
+	}
+	return units
 }
 
 // ListLiveBatches returns the quota-relevant state of every batch that is not
@@ -1164,78 +1198,6 @@ func (t transaction) rollbackConsumeCodes(ctx context.Context, cause error) erro
 		releaseErr = fmt.Errorf("release consume activation codes savepoint after rollback: %w", err)
 	}
 	return errors.Join(cause, rollbackErr, releaseErr)
-}
-
-func (t transaction) CountMailboxUnits(ctx context.Context, batchID string) (int, error) {
-	var count int
-	if err := t.tx.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM unit_redemptions WHERE batch_id = ? AND purpose = 'mailbox'
-	`, batchID).Scan(&count); err != nil {
-		return 0, fmt.Errorf("count mailbox unit redemptions: %w", err)
-	}
-	return count, nil
-}
-
-func (t transaction) InsertMailboxUnitRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
-	if redemption.Purpose != domain.UnitPurposeMailbox || redemption.TargetDate != nil {
-		return store.ErrConflict
-	}
-	return t.insertUnitRedemption(ctx, redemption, "insert mailbox unit redemption")
-}
-
-func (t transaction) SendingLayers(ctx context.Context, batchID string) (map[string]int, error) {
-	rows, err := t.tx.QueryContext(ctx, `
-		SELECT target_date, COUNT(*)
-		FROM unit_redemptions
-		WHERE batch_id = ? AND purpose = 'sending'
-		GROUP BY target_date
-	`, batchID)
-	if err != nil {
-		return nil, fmt.Errorf("query sending layers: %w", err)
-	}
-	defer rows.Close()
-	layers := make(map[string]int)
-	for rows.Next() {
-		var targetDate string
-		var count int
-		if err := rows.Scan(&targetDate, &count); err != nil {
-			return nil, fmt.Errorf("scan sending layers: %w", err)
-		}
-		layers[targetDate] = count
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("query sending layers: %w", err)
-	}
-	return layers, nil
-}
-
-func (t transaction) InsertSendingRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
-	if redemption.Purpose != domain.UnitPurposeSending || !canonicalTargetDate(redemption.TargetDate) {
-		return store.ErrConflict
-	}
-	return t.insertUnitRedemption(ctx, redemption, "insert sending redemption")
-}
-
-func (t transaction) insertUnitRedemption(ctx context.Context, redemption domain.UnitRedemption, operation string) error {
-	result, err := t.tx.ExecContext(ctx, `
-		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-		SELECT ?, ?, ?, ?, ?, ?
-		FROM activation_codes
-		WHERE id = ? AND kind = 'unit' AND redeemed_by_user_id = ? AND redeemed_at IS NOT NULL
-	`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
-		optionalString(redemption.TargetDate), unixNano(redemption.RedeemedAt),
-		redemption.CodeID, redemption.UserID)
-	if err != nil {
-		return fmt.Errorf("%s: %w", operation, err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read %s result: %w", operation, err)
-	}
-	if changed != 1 {
-		return store.ErrNotFound
-	}
-	return nil
 }
 
 // InsertUnitRedemption records one consumed unit code for a redemption group.

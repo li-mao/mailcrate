@@ -94,10 +94,7 @@ type UnitRedemption struct {
 	StartDate       *string
 	EndDate         *string
 	Units           int
-	// TargetDate remains only for the legacy per-date redemption methods that
-	// Task 3 removes; new redemptions use StartDate/EndDate.
-	TargetDate *string
-	RedeemedAt time.Time
+	RedeemedAt      time.Time
 }
 
 // QuotaPolicy carries the performance-tunable sending limits. Values must be

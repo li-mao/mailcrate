@@ -52,23 +52,22 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			start := "2026-07-30"
+			if index == 3 {
+				start = "2026-07-31"
+			}
+			end := "2026-08-01"
 			redemption := domain.UnitRedemption{
-				CodeID: codeID, UserID: "user-1", BatchID: "batch-1", RedeemedAt: now,
+				CodeID: codeID, UserID: "user-1", BatchID: "batch-1",
+				RedemptionGroup: fmt.Sprintf("group-%d", index),
+				StartDate:       &start, EndDate: &end, Units: 1, RedeemedAt: now,
 			}
 			if index == 0 {
 				redemption.Purpose = domain.UnitPurposeMailbox
-				if err := tx.InsertMailboxUnitRedemption(context.Background(), redemption); err != nil {
-					return err
-				}
-				continue
+			} else {
+				redemption.Purpose = domain.UnitPurposeSending
 			}
-			redemption.Purpose = domain.UnitPurposeSending
-			targetDate := "2026-07-30"
-			if index == 3 {
-				targetDate = "2026-07-31"
-			}
-			redemption.TargetDate = &targetDate
-			if err := tx.InsertSendingRedemption(context.Background(), redemption); err != nil {
+			if err := tx.InsertUnitRedemption(context.Background(), redemption); err != nil {
 				return err
 			}
 		}

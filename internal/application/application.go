@@ -124,7 +124,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(fmt.Errorf("construct capacity service"))
 	}
 	capacity.WithAudit(audit)
-	mailService := mail.NewService(database, sessionCache, timeSource.Now)
+	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy)
 	smtpProtocol := smtpserver.NewServer(mailService)
 	imapProtocol := imapserver.NewServer(mailService, database)
 	smtpProtocol.Addr = configuration.SMTPAddr

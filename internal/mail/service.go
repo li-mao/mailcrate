@@ -45,8 +45,9 @@ type BatchQuota struct {
 	ID           string
 	Kind         domain.BatchKind
 	MailboxCount int
+	MailboxUnits int
+	SendingUnits int
 	ExpiresAt    time.Time
-	Layers       map[string]int
 }
 
 // QuotaStore atomically reserves and releases delivery quota counters.
@@ -59,7 +60,7 @@ type QuotaStore interface {
 type Repository interface {
 	LookupMailbox(context.Context, string, time.Time) (Account, error)
 	StoreDelivery(context.Context, Delivery) error
-	BatchQuota(context.Context, string) (BatchQuota, error)
+	BatchQuota(context.Context, string, time.Time) (BatchQuota, error)
 	ListLiveBatches(context.Context, time.Time) ([]BatchQuota, error)
 	QuotaUsage(context.Context, string, time.Time) (int, int, error)
 }
@@ -68,10 +69,20 @@ type Service struct {
 	repository Repository
 	quota      QuotaStore
 	now        func() time.Time
+	policy     domain.QuotaPolicy
 }
 
-func NewService(repository Repository, quota QuotaStore, now func() time.Time) *Service {
-	return &Service{repository: repository, quota: quota, now: now}
+func NewService(repository Repository, quota QuotaStore, now func() time.Time, policy domain.QuotaPolicy) *Service {
+	if policy.MailboxHourlyBase <= 0 {
+		policy.MailboxHourlyBase = 15
+	}
+	if policy.MailboxDailyUnitBase <= 0 {
+		policy.MailboxDailyUnitBase = 100
+	}
+	if policy.MaxSendingMultiplier <= 0 {
+		policy.MaxSendingMultiplier = 3
+	}
+	return &Service{repository: repository, quota: quota, now: now, policy: policy}
 }
 
 func (s *Service) Authenticate(ctx context.Context, address, password string) (Account, error) {
@@ -175,11 +186,11 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 	if s.quota == nil {
 		return nil, nil, nil, ErrQuotaUnavailable
 	}
-	quota, err := s.repository.BatchQuota(ctx, account.BatchID)
+	now := s.now().UTC()
+	quota, err := s.repository.BatchQuota(ctx, account.BatchID, now)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load batch quota: %w", err)
 	}
-	now := s.now().UTC()
 	hourKey := fmt.Sprintf("quota:mailbox:%s:hour:%s", account.MailboxID, now.Format("2006010215"))
 	hourTTL := now.Add(time.Hour).Truncate(time.Hour).Sub(now) + time.Second
 	switch quota.Kind {
@@ -193,13 +204,16 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 			nil
 	case domain.BatchFormal:
 		day := shanghaiDate(now)
-		multiplier := int64(1 + quota.Layers[day])
-		mailboxUnits := int64(quota.MailboxCount / 5)
+		multiplier := int64(1 + quota.SendingUnits)
+		if multiplier > int64(s.policy.MaxSendingMultiplier) {
+			multiplier = int64(s.policy.MaxSendingMultiplier)
+		}
 		return []string{
 				hourKey,
 				fmt.Sprintf("quota:batch:%s:day:%s", account.BatchID, day),
 			},
-			[]int64{15 * multiplier, 100 * mailboxUnits * multiplier},
+			[]int64{int64(s.policy.MailboxHourlyBase) * multiplier,
+				int64(s.policy.MailboxDailyUnitBase) * int64(quota.MailboxUnits) * multiplier},
 			[]time.Duration{hourTTL, shanghaiDayEnd(now).Sub(now)},
 			nil
 	default:

@@ -9,6 +9,8 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 )
 
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+
 func TestAuthenticateRejectsWrongPassword(t *testing.T) {
 	hash, err := domain.Hash("correct-password")
 	if err != nil {
@@ -17,7 +19,7 @@ func TestAuthenticateRejectsWrongPassword(t *testing.T) {
 	repository := &memoryRepository{accounts: map[string]Account{
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test", PasswordHash: hash},
 	}}
-	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 
 	if _, err := service.Authenticate(context.Background(), "sender@mail.test", "wrong-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("Authenticate error = %v, want invalid credentials", err)
@@ -29,7 +31,7 @@ func TestDeliverRejectsEnvelopeSenderDifferentFromAuthenticatedMailbox(t *testin
 		"sender@mail.test":    {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"recipient@mail.test": {MailboxID: "recipient", BatchID: "batch-1", Address: "recipient@mail.test"},
 	}}
-	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "other@mail.test", []string{"recipient@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
 	if !errors.Is(err, ErrSenderMismatch) {
@@ -43,7 +45,7 @@ func TestDeliverStoresMessageForRecipientsInSameBatch(t *testing.T) {
 		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
 		"two@mail.test":    {MailboxID: "two", BatchID: "batch-1", Address: "two@mail.test"},
 	}, quota: trialQuota()}
-	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 	raw := []byte("Subject: test\r\n\r\nhello")
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test", "two@mail.test"}, raw)
@@ -60,7 +62,7 @@ func TestDeliverRejectsRecipientFromAnotherBatch(t *testing.T) {
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"other@mail.test":  {MailboxID: "other", BatchID: "batch-2", Address: "other@mail.test"},
 	}}
-	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"other@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
 	if !errors.Is(err, ErrRecipientNotAllowed) || len(repository.deliveries) != 0 {
@@ -73,7 +75,7 @@ func TestDeliverRejectsAttachments(t *testing.T) {
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
 	}}
-	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow())
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 	raw := []byte("Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhello\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\n\r\nPDF\r\n--x--\r\n")
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test"}, raw)
@@ -108,7 +110,7 @@ func (r *memoryRepository) StoreDelivery(_ context.Context, delivery Delivery) e
 	return nil
 }
 
-func (r *memoryRepository) BatchQuota(_ context.Context, _ string) (BatchQuota, error) {
+func (r *memoryRepository) BatchQuota(_ context.Context, _ string, _ time.Time) (BatchQuota, error) {
 	return r.quota, nil
 }
 

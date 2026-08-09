@@ -52,12 +52,13 @@ func trialQuota() BatchQuota {
 	}
 }
 
-func formalQuota(layers map[string]int) BatchQuota {
+func formalQuota(mailboxUnits, sendingUnits int) BatchQuota {
 	return BatchQuota{
 		Kind:         domain.BatchFormal,
 		MailboxCount: 5,
 		ExpiresAt:    time.Date(2026, time.August, 8, 0, 0, 0, 0, time.UTC),
-		Layers:       layers,
+		MailboxUnits: mailboxUnits,
+		SendingUnits: sendingUnits,
 	}
 }
 
@@ -76,7 +77,7 @@ func TestDeliverReservesTrialQuotaPerRecipient(t *testing.T) {
 	repository := deliverAccounts()
 	repository.quota = trialQuota()
 	quotaStore := &fakeQuotaStore{reserved: true}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test", "two@mail.test", "three@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
@@ -107,7 +108,7 @@ func TestDeliverRejectsWhenTrialLifetimeQuotaExceeded(t *testing.T) {
 	repository := deliverAccounts()
 	repository.quota = trialQuota()
 	quotaStore := &fakeQuotaStore{reserved: false}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
@@ -123,7 +124,7 @@ func TestDeliverRejectsWhenQuotaStoreUnavailable(t *testing.T) {
 	repository := deliverAccounts()
 	repository.quota = trialQuota()
 	quotaStore := &fakeQuotaStore{callErr: errors.New("redis down")}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
@@ -140,7 +141,7 @@ func TestDeliverCompensatesWhenStorageFails(t *testing.T) {
 	repository.quota = trialQuota()
 	repository.storeErr = errors.New("storage failed")
 	quotaStore := &fakeQuotaStore{reserved: true}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
@@ -155,11 +156,11 @@ func TestDeliverCompensatesWhenStorageFails(t *testing.T) {
 	}
 }
 
-func TestDeliverReservesFormalQuotaWithSendingLayers(t *testing.T) {
+func TestDeliverReservesFormalQuotaWithSendingUnits(t *testing.T) {
 	repository := deliverAccounts()
-	repository.quota = formalQuota(map[string]int{"2026-08-01": 2})
+	repository.quota = formalQuota(1, 2)
 	quotaStore := &fakeQuotaStore{reserved: true}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
@@ -174,11 +175,25 @@ func TestDeliverReservesFormalQuotaWithSendingLayers(t *testing.T) {
 	}
 }
 
+func TestQuotaPlanFormalUnitDay(t *testing.T) {
+	policy := domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+	service := NewService(&memoryRepository{quota: BatchQuota{
+		ID: "b", Kind: domain.BatchFormal, MailboxUnits: 2, SendingUnits: 1,
+	}}, &fakeQuotaStore{}, fixedNow(), policy)
+	keys, limits, _, err := service.quotaPlan(context.Background(), Account{MailboxID: "m", BatchID: "b"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || limits[0] != 30 || limits[1] != 400 {
+		t.Fatalf("keys=%v limits=%v", keys, limits)
+	}
+}
+
 func TestDeliverRejectsUnknownBatchKind(t *testing.T) {
 	repository := deliverAccounts()
 	repository.quota = BatchQuota{Kind: domain.BatchKind("unknown"), MailboxCount: 2, ExpiresAt: time.Now().Add(time.Hour)}
 	quotaStore := &fakeQuotaStore{reserved: true}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test",
 		[]string{"one@mail.test"}, []byte("Subject: test\r\n\r\nhello"))
@@ -200,7 +215,7 @@ func TestReconcileQuotaRepairsTrialLifetimeCounter(t *testing.T) {
 		usageLifetime: 3,
 	}
 	quotaStore := &fakeQuotaStore{}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	if err := service.ReconcileQuota(context.Background()); err != nil {
 		t.Fatal(err)
@@ -220,7 +235,7 @@ func TestReconcileQuotaRepairsFormalDayCounter(t *testing.T) {
 		usageDay: 2,
 	}
 	quotaStore := &fakeQuotaStore{}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	if err := service.ReconcileQuota(context.Background()); err != nil {
 		t.Fatal(err)
@@ -239,7 +254,7 @@ func TestReconcileQuotaSkipsBatchThatExpiredAfterListing(t *testing.T) {
 		}},
 	}
 	quotaStore := &fakeQuotaStore{}
-	service := NewService(repository, quotaStore, fixedNow())
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
 
 	if err := service.ReconcileQuota(context.Background()); err != nil {
 		t.Fatal(err)
@@ -251,7 +266,7 @@ func TestReconcileQuotaSkipsBatchThatExpiredAfterListing(t *testing.T) {
 
 func TestReconcileQuotaFailsWithoutQuotaStore(t *testing.T) {
 	repository := &memoryRepository{accounts: deliverAccounts().accounts}
-	service := NewService(repository, nil, fixedNow())
+	service := NewService(repository, nil, fixedNow(), testQuotaPolicy)
 
 	if err := service.ReconcileQuota(context.Background()); !errors.Is(err, ErrQuotaUnavailable) {
 		t.Fatalf("ReconcileQuota error = %v, want quota unavailable", err)

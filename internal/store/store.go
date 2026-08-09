@@ -73,10 +73,6 @@ type Tx interface {
 	DisableActivationCode(context.Context, string) error
 	ConsumeActivationCode(context.Context, []byte, string, time.Time) (domain.ActivationCode, error)
 	ConsumeUnitCodes(context.Context, [][]byte, string, time.Time) ([]domain.ActivationCode, error)
-	CountMailboxUnits(context.Context, string) (int, error)
-	InsertMailboxUnitRedemption(context.Context, domain.UnitRedemption) error
-	SendingLayers(context.Context, string) (map[string]int, error)
-	InsertSendingRedemption(context.Context, domain.UnitRedemption) error
 	InsertUnitRedemption(context.Context, domain.UnitRedemption) error
 	ListRedemptions(context.Context, string) ([]domain.UnitRedemption, error)
 	UpdateBatchExpiry(context.Context, string, time.Time) error

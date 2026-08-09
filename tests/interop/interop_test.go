@@ -38,7 +38,8 @@ func TestThunderbirdStyleProtocolSession(t *testing.T) {
 	redisCache, _ := openInteropRedis(t)
 	defer redisCache.Close()
 
-	mailService := mail.NewService(store, redisCache, time.Now)
+	mailService := mail.NewService(store, redisCache, time.Now,
+		domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3})
 	smtpAddr, imapAddr := serveInteropProtocols(t, mailService, store)
 
 	sendInteropMail(t, smtpAddr, true)
