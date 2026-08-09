@@ -256,6 +256,7 @@ func rejectSMTPConnection(conn net.Conn) {
 
 type maintenanceStore interface {
 	CleanupExpiredBatches(context.Context, time.Time, int) (int, error)
+	CleanupExpiredMailboxes(context.Context, time.Time, int) (int, error)
 	PruneAuditEvents(context.Context, time.Time) (int, error)
 }
 
@@ -273,6 +274,9 @@ func newBatchCleanupWorker(cleaner maintenanceStore, now func() time.Time, inter
 		runPeriodically(ctx, interval, func(ctx context.Context) {
 			if _, err := cleaner.CleanupExpiredBatches(ctx, now().UTC(), 50); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("batch cleanup: %v", err)
+			}
+			if _, err := cleaner.CleanupExpiredMailboxes(ctx, now().UTC(), 200); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("mailbox cleanup: %v", err)
 			}
 			if _, err := cleaner.PruneAuditEvents(ctx, now().UTC().Add(-90*24*time.Hour)); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("audit event prune: %v", err)

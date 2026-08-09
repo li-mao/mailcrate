@@ -1614,3 +1614,39 @@ func TestLookupMailboxRejectsExpiredMailbox(t *testing.T) {
 		t.Fatalf("expired mailbox lookup = %v, want ErrNotFound", err)
 	}
 }
+
+func TestCleanupExpiredMailboxes(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
+	for _, row := range []struct {
+		id        string
+		address   string
+		expiresAt time.Time
+	}{
+		{"mailbox-expired", "expired@mail.test", time.Date(2026, time.July, 26, 10, 0, 0, 0, time.UTC)},
+		{"mailbox-live", "live@mail.test", time.Date(2026, time.July, 26, 20, 0, 0, 0, time.UTC)},
+	} {
+		if err := db.exec(context.Background(), `
+			INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, created_at, expires_at)
+			VALUES (?, 'batch-1', ?, ?, 'hash', ?, ?)
+		`, row.id, row.id, row.address, createdAt, row.expiresAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleaned, err := db.CleanupExpiredMailboxes(context.Background(), time.Date(2026, time.July, 26, 12, 0, 0, 0, time.UTC), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleaned != 1 {
+		t.Fatalf("cleaned = %d, want 1", cleaned)
+	}
+	var remaining int
+	if err := db.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM mailboxes`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 1 {
+		t.Fatalf("remaining mailboxes = %d, want 1", remaining)
+	}
+}

@@ -511,6 +511,53 @@ func (s *Store) CleanupExpiredBatches(ctx context.Context, now time.Time, limit 
 	return cleaned, nil
 }
 
+// CleanupExpiredMailboxes deletes mailboxes whose rental window has ended in
+// batches that are still live. Message rows cascade with the mailbox.
+func (s *Store) CleanupExpiredMailboxes(ctx context.Context, now time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT m.id FROM mailboxes m
+		JOIN batches b ON b.id = m.batch_id
+		WHERE b.cleaned_at IS NULL AND m.expires_at <= ?
+		ORDER BY m.expires_at LIMIT ?
+	`, unixNano(now), limit)
+	if err != nil {
+		return 0, fmt.Errorf("list expired mailboxes: %w", err)
+	}
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan expired mailbox: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("close expired mailbox list: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate expired mailboxes: %w", err)
+	}
+	cleaned := 0
+	for _, id := range ids {
+		err := s.WithTx(ctx, func(tx store.Tx) error {
+			databaseTx := tx.(transaction)
+			if _, err := databaseTx.tx.ExecContext(ctx, `DELETE FROM mailboxes WHERE id = ?`, id); err != nil {
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			return cleaned, fmt.Errorf("cleanup expired mailbox %s: %w", id, err)
+		}
+		cleaned++
+	}
+	return cleaned, nil
+}
+
 func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
 	batchID, err := t.protocolBatchID(ctx, mailboxID, now)
 	if err != nil {
