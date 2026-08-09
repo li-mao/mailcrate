@@ -149,7 +149,7 @@ async function redeemCapacity(request: CapacityRedemptionRequest): Promise<boole
     })
     if (!isCurrent(mutation.version)) return false
     batch.value = response.batch
-    success.value = request.purpose === 'mailbox' ? '邮箱容量已更新。' : '发信容量已更新。'
+    success.value = '容量已更新。'
     return true
   } catch (caught) {
     if (isCurrent(mutation.version)) showError(errorText(caught))

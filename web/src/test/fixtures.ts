@@ -23,10 +23,10 @@ export const formalBatch = {
     { id: 'mailbox-a', address: 'alpha@mail.test', password: 'password-a' },
   ],
   quota: { mailbox_hourly_limit: 15, batch_lifetime_limit: 0, batch_daily_limit: 100 },
-  capacity: { mailbox_units: 0, max_mailbox_units: 99, earliest_redeemable_date: '2026-07-31' },
+  capacity: { mailbox_units: 0, max_mailbox_units: 99 },
   daily: Array.from({ length: 7 }, (_, index) => {
     const date = new Date(Date.UTC(2026, 6, 31 + index)).toISOString().slice(0, 10)
-    return { date, added_layers: 0, mail_multiplier: 1, mailbox_hourly_limit: 15, batch_daily_limit: 100 }
+    return { date, mailbox_units: 1, sending_units: 0, mailbox_hourly_limit: 15, batch_daily_limit: 100 }
   }),
   thunderbird: {
     smtp_hostname: 'smtp.mail.test', smtp_port: 587, smtp_encryption: 'starttls',

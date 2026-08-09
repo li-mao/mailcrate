@@ -158,8 +158,9 @@ describe('UserDashboard', () => {
     await screen.findByText(formalBatch.mailboxes[0].address)
     await user.click(screen.getByRole('button', { name: '刷新批次' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    await user.type(screen.getByLabelText('邮箱兑换码'), 'UNIT-CODE')
-    await user.click(screen.getByRole('button', { name: '兑换邮箱容量' }))
+    await user.type(screen.getByLabelText('邮箱单元（每单元 5 个邮箱）'), '1')
+    await user.type(screen.getByLabelText('兑换码（每行一个）'), 'UNIT-CODE')
+    await user.click(screen.getByRole('button', { name: '兑换容量' }))
     expect(await screen.findByText(addedMailbox.address)).toBeVisible()
 
     resolveRefresh(jsonResponse({ batch: formalBatch }))

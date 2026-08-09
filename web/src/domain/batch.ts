@@ -14,13 +14,12 @@ export interface QuotaSummary {
 export interface CapacitySummary {
   mailbox_units: number
   max_mailbox_units: number
-  earliest_redeemable_date: string
 }
 
 export interface DailyQuotaView {
   date: string
-  added_layers: number
-  mail_multiplier: number
+  mailbox_units: number
+  sending_units: number
   mailbox_hourly_limit: number
   batch_daily_limit: number
 }

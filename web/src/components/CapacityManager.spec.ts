@@ -5,59 +5,53 @@ import CapacityManager from './CapacityManager.vue'
 import { formalBatch } from '../test/fixtures'
 
 describe('CapacityManager', () => {
-  it('previews and redeems mailbox capacity with parsed codes', async () => {
+  it('previews and redeems unit-day capacity with parsed codes', async () => {
     const user = userEvent.setup()
     const redeem = vi.fn().mockResolvedValue(true)
     render(CapacityManager, { props: { batch: formalBatch, busy: false, redeem } })
 
     expect(screen.getByText('当前邮箱 2 个')).toBeVisible()
     expect(screen.getByText('邮箱加量单位 0 / 99')).toBeVisible()
-    await user.type(screen.getByLabelText('邮箱兑换码'), 'A\nB')
-    expect(screen.getByText('需要 2 个兑换码，价格 USD 1.00')).toBeVisible()
-    expect(screen.getByText('新增邮箱 10 个，总计 12 个')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '兑换邮箱容量' }))
+    await user.clear(screen.getByLabelText('天数（1–30）'))
+    await user.type(screen.getByLabelText('天数（1–30）'), '2')
+    await user.type(screen.getByLabelText('邮箱单元（每单元 5 个邮箱）'), '1')
+    await user.type(screen.getByLabelText('发件单元（最多 2，倍率 +1）'), '1')
+    await user.type(screen.getByLabelText('兑换码（每行一个）'), 'A\nB\nC\nD')
 
-    expect(redeem).toHaveBeenCalledWith({ purpose: 'mailbox', codes: ['A', 'B'] })
-    expect(screen.getByLabelText('邮箱兑换码')).toHaveValue('')
+    expect(screen.getByText('需要 4 个兑换码，价格 USD 2.00')).toBeVisible()
+    expect(screen.getByText('新增邮箱 5 个，总计 7 个')).toBeVisible()
+    expect(screen.getByText(/批次将于 .* 到期；开始兑换后免费 7 天窗口将被兑换窗口替换/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '兑换容量' }))
+
+    expect(redeem).toHaveBeenCalledWith({ days: 2, mailbox_units: 1, sending_units: 1, codes: ['A', 'B', 'C', 'D'] })
+    expect(screen.getByLabelText('兑换码（每行一个）')).toHaveValue('')
   })
 
-  it('previews and redeems sending capacity for the requested dates and layers', async () => {
+  it('requires the exact code count before enabling the submit button', async () => {
     const user = userEvent.setup()
     const redeem = vi.fn().mockResolvedValue(true)
     render(CapacityManager, { props: { batch: formalBatch, busy: false, redeem } })
 
-    await user.type(screen.getByLabelText('发信兑换码'), 'A\nB')
-    await user.clear(screen.getByLabelText('连续天数'))
-    await user.type(screen.getByLabelText('连续天数'), '2')
-    expect(screen.getByText('需要 2 个兑换码，价格 USD 1.00')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '兑换发信容量' }))
-
-    expect(redeem).toHaveBeenCalledWith({
-      purpose: 'sending', codes: ['A', 'B'], start_date: '2026-07-31', day_count: 2, layer_count: 1,
-    })
-    expect(screen.getByLabelText('发信兑换码')).toHaveValue('')
+    await user.type(screen.getByLabelText('邮箱单元（每单元 5 个邮箱）'), '1')
+    await user.type(screen.getByLabelText('兑换码（每行一个）'), 'A\nB')
+    expect(screen.getByRole('button', { name: '兑换容量' })).toBeDisabled()
+    expect(screen.getByText('需要 1 个兑换码，已输入 2 个')).toBeVisible()
   })
 
-  it('disables both capacity mutations while another mutation is active', async () => {
-    const redeem = vi.fn().mockResolvedValue(true)
-    render(CapacityManager, { props: { batch: formalBatch, busy: true, redeem } })
+  it('disables the form while another mutation is active', () => {
+    render(CapacityManager, { props: { batch: formalBatch, busy: true, redeem: vi.fn() } })
 
-    expect(screen.getByLabelText('邮箱兑换码')).toBeDisabled()
-    expect(screen.getByLabelText('发信兑换码')).toBeDisabled()
-    expect(screen.getByRole('button', { name: '兑换邮箱容量' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '兑换发信容量' })).toBeDisabled()
-    expect(redeem).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('天数（1–30）')).toBeDisabled()
+    expect(screen.getByLabelText('邮箱单元（每单元 5 个邮箱）')).toBeDisabled()
+    expect(screen.getByLabelText('发件单元（最多 2，倍率 +1）')).toBeDisabled()
+    expect(screen.getByLabelText('兑换码（每行一个）')).toBeDisabled()
+    expect(screen.getByRole('button', { name: '兑换容量' })).toBeDisabled()
   })
 
-  it('defaults and constrains sending dates from the server capacity window', () => {
-    const formalDayTwo = {
-      ...formalBatch,
-      capacity: { ...formalBatch.capacity, earliest_redeemable_date: '2026-08-01' },
-    }
-    render(CapacityManager, { props: { batch: formalDayTwo, busy: false, redeem: vi.fn().mockResolvedValue(true) } })
+  it('constrains days to the 30-day rental cap', () => {
+    render(CapacityManager, { props: { batch: formalBatch, busy: false, redeem: vi.fn() } })
 
-    expect(screen.getByLabelText('开始日期')).toHaveValue('2026-08-01')
-    expect(screen.getByLabelText('开始日期')).toHaveAttribute('min', '2026-08-01')
-    expect(screen.getByLabelText('开始日期')).toHaveAttribute('max', '2026-08-06')
+    expect(screen.getByLabelText('天数（1–30）')).toHaveAttribute('max', '30')
+    expect(screen.getByLabelText('发件单元（最多 2，倍率 +1）')).toHaveAttribute('max', '2')
   })
 })
