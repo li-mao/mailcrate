@@ -35,9 +35,12 @@
 ### 3.1 基本单位
 
 - 1 个兑换码 = 1 个单元 × 1 天。
+- 码数 =（新增邮箱单元 + 新增发件单元）× 天数，不随当前批次状态缩放，路径无关。
 - 邮箱单元：1 单元 = 5 个邮箱（沿用 `formalMailboxCount`）。
-- 发件单元：1 单元 = 该天整批每日上限 +100 封；每小时上限保持每邮箱 15 封，不受发件单元影响。
-- 某天整批每日上限 = 100 ×（当天生效邮箱单元数 + 当天生效发件单元数）。
+- 发件单元：+1 倍率（倍率 = 1 + 当天生效发件单元数），发件单元最多 2 个（倍率最多 3 倍）。
+- 每小时上限：每邮箱 15 × 倍率（基础 15，最多 45）；**不做单邮箱每天约束**。
+- 每天上限：按“5 邮箱单元”约束，每单元 100 × 倍率；
+  整批每天 = 100 × 当天生效邮箱单元数 × 倍率（5 邮箱最多 300、10 邮箱最多 600）。
 
 ### 3.2 兑换请求
 
@@ -55,7 +58,7 @@ POST /api/v1/capacity-redemptions
 - 仅正式批次可兑换；批次必须未过期（`cleaned_at IS NULL AND expires_at > now`）。
 - 窗口 = 兑换当天上海时区零点起，共 `days` 个自然日；结束时刻 = 当天零点 + `days` 天
   （与 `formalWindow` 的结束语义一致：兑换 2 天 = 今天、明天，第 3 天零点失效）。
-- 窗口内任一天并发邮箱单元数 ≤ 99、并发邮箱数 ≤ 500；窗口内任一天并发发件单元数 ≤ 99。
+- 窗口内任一天并发邮箱单元数 ≤ 99、并发邮箱数 ≤ 500；当天生效发件单元数 ≤ 2（倍率 ≤ 3）。
 - 兑换产生的邮箱在兑换时立即创建（沿用 `prepareMailboxes`），密码返回给用户，
   邮箱 `expires_at` = 本次窗口结束。
 - 兑换产生的发件单元仅在其窗口覆盖的每一天计入当日上限。
@@ -86,8 +89,9 @@ ALTER TABLE unit_redemptions ADD COLUMN units INTEGER NOT NULL DEFAULT 1;
   同一兑换动作的所有行共享 `redemption_group`（随机 UUID）；每行携带
   `purpose`（`mailbox`/`sending`）、`start_date`/`end_date`（该单元的生效窗口，上海日期）、
   `units`（当前恒为 1，一码一单元）。
-- 聚合口径：某天生效的邮箱单元数 = 覆盖该天的 `mailbox` 行按 `redemption_group` 去重计数；
-  发件单元数同理按 `sending` 行去重计数。
+- 行数 = 该组 `units × days`（每张码一行）；`units` 记录该兑换组的单元数（同组每行相同）。
+- 聚合口径：某天生效的邮箱单元数 = 基础 1 单元 + 覆盖该天的 `mailbox` 组 `units` 求和；
+  当天生效发件单元数 = 覆盖该天的 `sending` 组 `units` 求和。
 - 移除旧约束（`purpose = 'mailbox' AND target_date IS NULL` 等）与 `target_date` 语义；
   `target_date` 列可保留但不再使用，或在迁移中删除。
 - 存量 backfill：`mailboxes.expires_at` = 所属批次 `expires_at`；
@@ -104,10 +108,12 @@ ALTER TABLE unit_redemptions ADD COLUMN units INTEGER NOT NULL DEFAULT 1;
   `codes == (MailboxUnits + SendingUnits) * Days`、`1 <= Days <= 30`、
   单元数非负且至少一个 > 0。
 - `preflight`/`Redeem`：校验正式未过期批次；按天计算窗口内并发单元数并校验上限
-  （99 单元 / 500 邮箱 / 99 发件单元）；校验续兑后的批次到期日不超过创建后第 30 天。
+  （邮箱单元 99 / 邮箱数 500，发件单元 ≤ 2 即倍率 ≤ 3）；
+  校验续兑后的批次到期日不超过创建后第 30 天。
   超出返回 `ErrCapacityRejected`。
-- 兑换写入：每张被消耗的码落一行 `unit_redemptions`（目的、窗口、1 单元），
-  同一兑换动作共享一个 `redemption_group`；聚合按组去重。
+- 兑换写入：每张被消耗的码落一行 `unit_redemptions`（目的、窗口），
+  同一兑换动作共享一个 `redemption_group`，行数 = `units × days`，`units` 记录组单元数；
+  聚合按组求和。
   邮箱单元立即创建 5 个邮箱（`expires_at` = 窗口结束）。
 - 批次到期重算：`batch.expires_at = max(所有 redemptions 的 end_date 对应时刻)`；
   无兑换时维持 `formalWindow`。更新批次行。
@@ -117,8 +123,8 @@ ALTER TABLE unit_redemptions ADD COLUMN units INTEGER NOT NULL DEFAULT 1;
 
 - `BatchQuota` 增加当日生效单元数：`MailboxUnits`、`SendingUnits`（按当天日期聚合 redemptions）。
 - formal 分支：
-  - 小时 key/限制不变：每邮箱 15 封/小时。
-  - 天 key：`100 × (MailboxUnits + SendingUnits)`，TTL 到上海当天结束。
+  - 小时 key/限制：每邮箱 `15 × (1 + SendingUnits)` 封/小时（最多 45），TTL 一小时内。
+  - 天 key：`100 × MailboxUnits × (1 + SendingUnits)`，TTL 到上海当天结束。
 - `BatchQuota` 的邮箱计数只统计 `expires_at > now` 的邮箱。
 
 ### 5.3 邮箱到期（internal/store/libsql/store.go）
@@ -136,7 +142,8 @@ ALTER TABLE unit_redemptions ADD COLUMN units INTEGER NOT NULL DEFAULT 1;
 ### 5.5 批次视图与每日额度
 
 - `BatchView.Daily` 从旧“7 天固定加层表”改为按批次生命周期（激活日 → 到期日，上限 30 天）逐天生成：
-  每行 `date`、`mailbox_units`、`sending_units`、`mailbox_hourly_limit`（15）、`batch_daily_limit`。
+  每行 `date`、`mailbox_units`、`sending_units`、`mailbox_hourly_limit`（15 × 倍率）、`batch_daily_limit`
+  （100 × 邮箱单元 × 倍率）。
 - `QuotaSummary` 保留基础展示值（formal：15 小时 / 100 天）。
 - `CapacitySummary` 移除 `earliest_redeemable_date`（不再选择开始日期），或恒返回当天以兼容前端。
 
@@ -158,7 +165,8 @@ ALTER TABLE unit_redemptions ADD COLUMN units INTEGER NOT NULL DEFAULT 1;
   - 所需码数 = `(mailbox_units + sending_units) * days`；
   - 价格（沿用每码 USD 0.5）；
   - 新增邮箱 = `mailbox_units * 5`；
-  - 每日变化表：逐天显示生效邮箱单元、发件单元、每小时 15、每日上限；
+  - 每日变化表：逐天显示生效邮箱单元、发件单元、每小时上限（15 × 倍率，30 / 45）、
+    每日上限（100 × 邮箱单元 × 倍率）；
   - 醒目提示：“批次将于 X 到期；开始兑换后免费 7 天窗口将被兑换窗口替换”。
 - 提交校验：码数一致、单元/天数合法、未超上限、批次未过期。
 
@@ -172,7 +180,7 @@ ALTER TABLE unit_redemptions ADD COLUMN units INTEGER NOT NULL DEFAULT 1;
 - service：
   - 码数公式（含两种单元组合、days 边界 1/30、码数不符拒绝）。
   - 到期规则：首次兑换缩短免费窗口；续兑取最晚结束；无兑换保持 7 天。
-  - 按天并发上限校验（99 单元 / 500 邮箱 / 99 发件单元）。
+  - 按天并发上限校验（邮箱单元 99 / 邮箱数 500 / 发件单元 ≤ 2）。
 - store：迁移 backfill；`LookupMailbox` 拒绝过期邮箱；`CleanupExpiredMailboxes`。
 - mail：formal `quotaPlan` 新公式与按天聚合。
 - httpapi：新请求体解析与错误映射。
