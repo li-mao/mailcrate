@@ -69,6 +69,12 @@ must not have a trailing slash.
 formal and unit codes. Use independent random values and do not reuse a
 bootstrap password, Turso token, or Redis credential.
 
+Sending quotas are performance-tunable. `MAILBOX_HOURLY_BASE` (default 15) is
+the per-mailbox hourly base, `MAILBOX_DAILY_UNIT_BASE` (default 100) is the
+daily base per five-mailbox unit, and `MAX_SENDING_MULTIPLIER` (default 3)
+caps the sending multiplier (sending units are capped at multiplier minus
+one). Raise them as machine capacity grows.
+
 Exactly four initial accounts are configured with:
 
 - `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`;
