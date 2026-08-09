@@ -49,15 +49,14 @@ type QuotaSummary struct {
 }
 
 type CapacitySummary struct {
-	MailboxUnits           int          `json:"mailbox_units"`
-	MaxMailboxUnits        int          `json:"max_mailbox_units"`
-	EarliestRedeemableDate ShanghaiDate `json:"earliest_redeemable_date"`
+	MailboxUnits    int `json:"mailbox_units"`
+	MaxMailboxUnits int `json:"max_mailbox_units"`
 }
 
 type DailyQuotaView struct {
 	Date               ShanghaiDate `json:"date"`
-	AddedLayers        int          `json:"added_layers"`
-	MailMultiplier     int          `json:"mail_multiplier"`
+	MailboxUnits       int          `json:"mailbox_units"`
+	SendingUnits       int          `json:"sending_units"`
 	MailboxHourlyLimit int          `json:"mailbox_hourly_limit"`
 	BatchDailyLimit    int          `json:"batch_daily_limit"`
 }
@@ -98,6 +97,7 @@ type BatchService struct {
 	clock      clock.Clock
 	mailDomain string
 	protocol   ProtocolConfig
+	policy     domain.QuotaPolicy
 	audit      *AuditService
 }
 
@@ -107,9 +107,18 @@ func (s *BatchService) WithAudit(audit *AuditService) *BatchService {
 	return s
 }
 
-func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain string, protocol ProtocolConfig) (*BatchService, error) {
+func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain string, policy domain.QuotaPolicy, protocol ProtocolConfig) (*BatchService, error) {
 	if batches == nil || timeSource == nil {
 		return nil, fmt.Errorf("batch service dependencies are required")
+	}
+	if policy.MailboxHourlyBase <= 0 {
+		policy.MailboxHourlyBase = 15
+	}
+	if policy.MailboxDailyUnitBase <= 0 {
+		policy.MailboxDailyUnitBase = 100
+	}
+	if policy.MaxSendingMultiplier <= 0 {
+		policy.MaxSendingMultiplier = 3
 	}
 	mailDomain = strings.ToLower(strings.TrimSpace(mailDomain))
 	if mailDomain == "" {
@@ -121,7 +130,7 @@ func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain stri
 	if !validProtocolConfig(protocol) {
 		return nil, fmt.Errorf("protocol hostnames are invalid")
 	}
-	return &BatchService{batches: batches, clock: timeSource, mailDomain: mailDomain, protocol: protocol}, nil
+	return &BatchService{batches: batches, clock: timeSource, mailDomain: mailDomain, protocol: protocol, policy: policy}, nil
 }
 
 // EnsureTrial returns the current live batch, creating a trial only when none exists.
@@ -158,11 +167,11 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 			if err != nil {
 				return err
 			}
-			mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
+			redemptions, err := tx.ListRedemptions(ctx, batch.ID)
 			if err != nil {
 				return err
 			}
-			view, err = batchView(*batch, lockedUser, mailboxes, mailboxUnits, layers, now, s.protocol)
+			view, err = batchView(*batch, lockedUser, mailboxes, redemptions, s.policy, now, s.protocol)
 			return err
 		}
 
@@ -170,7 +179,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		if err != nil {
 			return err
 		}
-		view, err = batchView(created, lockedUser, mailboxes, 0, nil, now, s.protocol)
+		view, err = batchView(created, lockedUser, mailboxes, nil, s.policy, now, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -205,11 +214,11 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 		if err != nil {
 			return err
 		}
-		mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
+		redemptions, err := tx.ListRedemptions(ctx, batch.ID)
 		if err != nil {
 			return err
 		}
-		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, now, s.protocol)
+		view, err = batchView(*batch, user, mailboxes, redemptions, s.policy, now, s.protocol)
 		return err
 	})
 	if err != nil {
@@ -296,6 +305,7 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: mailboxID,
 			Address: mailboxID + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: now,
+			ExpiresAt: batch.ExpiresAt,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, err
@@ -313,14 +323,17 @@ func randomUUID() (string, error) {
 	return id.String(), nil
 }
 
-func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, mailboxUnits int, layers map[string]int, now time.Time, protocol ProtocolConfig) (BatchView, error) {
+func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, redemptions []domain.UnitRedemption, policy domain.QuotaPolicy, now time.Time, protocol ProtocolConfig) (BatchView, error) {
 	if batch.UserID != user.ID {
 		return BatchView{}, fmt.Errorf("batch ownership metadata is inconsistent")
 	}
-	mailboxViews := make([]MailboxView, len(mailboxes))
-	for index, mailbox := range mailboxes {
+	mailboxViews := make([]MailboxView, 0, len(mailboxes))
+	for _, mailbox := range mailboxes {
 		if mailbox.BatchID != batch.ID {
 			return BatchView{}, fmt.Errorf("mailbox ownership metadata is inconsistent")
+		}
+		if !mailbox.ExpiresAt.IsZero() && !mailbox.ExpiresAt.After(now) {
+			continue
 		}
 		view := MailboxView{ID: mailbox.ID, Address: mailbox.Address, Nickname: mailbox.Nickname}
 		if mailbox.PasswordPlaintext != nil {
@@ -330,7 +343,7 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 			password := *mailbox.PasswordPlaintext
 			view.Password = &password
 		}
-		mailboxViews[index] = view
+		mailboxViews = append(mailboxViews, view)
 	}
 	sort.Slice(mailboxViews, func(i, j int) bool { return mailboxViews[i].Address < mailboxViews[j].Address })
 	view := BatchView{
@@ -342,48 +355,69 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		},
 	}
 	if batch.Kind == domain.BatchFormal {
-		earliestRedeemableDate := shanghaiDate(now)
-		batchStartDate := shanghaiDate(batch.CreatedAt)
-		if earliestRedeemableDate < batchStartDate {
-			earliestRedeemableDate = batchStartDate
-		}
 		view.Capacity = &CapacitySummary{
-			MailboxUnits: mailboxUnits, MaxMailboxUnits: maxMailboxUnits,
-			EarliestRedeemableDate: earliestRedeemableDate,
+			MailboxUnits:    currentMailboxUnits(redemptions, now),
+			MaxMailboxUnits: maxMailboxUnits,
 		}
-		view.Daily = formalDailyQuotas(batch, len(mailboxes), layers)
+		view.Daily = dailyQuotas(batch, redemptions, policy)
 	}
 	return view, nil
 }
 
-func capacityState(ctx context.Context, tx store.Tx, batch domain.Batch) (int, map[string]int, error) {
-	if batch.Kind != domain.BatchFormal {
-		return 0, nil, nil
+// currentMailboxUnits returns the mailbox units active today: the base unit
+// plus every redeemed mailbox group whose window covers today.
+func currentMailboxUnits(redemptions []domain.UnitRedemption, now time.Time) int {
+	today := shanghaiDate(now)
+	units := 1
+	seen := make(map[string]bool)
+	for _, redemption := range redemptions {
+		if redemption.Purpose != domain.UnitPurposeMailbox || redemption.StartDate == nil || redemption.EndDate == nil {
+			continue
+		}
+		if seen[redemption.RedemptionGroup] {
+			continue
+		}
+		seen[redemption.RedemptionGroup] = true
+		start, err1 := parseShanghaiDate(*redemption.StartDate)
+		end, err2 := parseShanghaiDate(*redemption.EndDate)
+		day, err3 := parseShanghaiDate(string(today))
+		if err1 != nil || err2 != nil || err3 != nil {
+			continue
+		}
+		if !day.Before(start) && day.Before(end) {
+			units += redemption.Units
+		}
 	}
-	mailboxUnits, err := tx.CountMailboxUnits(ctx, batch.ID)
-	if err != nil {
-		return 0, nil, err
-	}
-	layers, err := tx.SendingLayers(ctx, batch.ID)
-	if err != nil {
-		return 0, nil, err
-	}
-	return mailboxUnits, layers, nil
+	return units
 }
 
-func formalDailyQuotas(batch domain.Batch, mailboxCount int, layers map[string]int) []DailyQuotaView {
+// dailyQuotas derives one row per Shanghai calendar day from batch creation to
+// batch expiry, using the active mailbox and sending units of each day.
+func dailyQuotas(batch domain.Batch, redemptions []domain.UnitRedemption, policy domain.QuotaPolicy) []DailyQuotaView {
 	firstDate := shanghaiDate(batch.CreatedAt)
 	firstMidnight, _ := parseShanghaiDate(string(firstDate))
-	mailboxShares := mailboxCount / formalMailboxCount
-	daily := make([]DailyQuotaView, 7)
-	for index := range daily {
-		date := shanghaiDate(firstMidnight.AddDate(0, 0, index))
-		addedLayers := layers[string(date)]
-		multiplier := 1 + addedLayers
+	expiryDate, _ := parseShanghaiDate(string(shanghaiDate(batch.ExpiresAt)))
+	if expiryDate.Before(firstMidnight) || expiryDate.Equal(firstMidnight) {
+		return nil
+	}
+	dayCount := int(expiryDate.Sub(firstMidnight).Hours() / 24)
+	dates := make([]ShanghaiDate, dayCount)
+	for index := range dates {
+		dates[index] = shanghaiDate(firstMidnight.AddDate(0, 0, index))
+	}
+	mailboxUnits, sendingUnits := perDayUnits(redemptions, dates)
+	daily := make([]DailyQuotaView, dayCount)
+	for index, date := range dates {
+		units := mailboxUnits[date]
+		sending := sendingUnits[date]
+		multiplier := 1 + sending
+		if multiplier > policy.MaxSendingMultiplier {
+			multiplier = policy.MaxSendingMultiplier
+		}
 		daily[index] = DailyQuotaView{
-			Date: date, AddedLayers: addedLayers, MailMultiplier: multiplier,
-			MailboxHourlyLimit: 15 * multiplier,
-			BatchDailyLimit:    100 * mailboxShares * multiplier,
+			Date: date, MailboxUnits: units, SendingUnits: sending,
+			MailboxHourlyLimit: policy.MailboxHourlyBase * multiplier,
+			BatchDailyLimit:    policy.MailboxDailyUnitBase * units * multiplier,
 		}
 	}
 	return daily

@@ -35,18 +35,16 @@ func (h *capacityHandler) redeem(response http.ResponseWriter, request *http.Req
 		return
 	}
 	var input struct {
-		Purpose    domain.UnitPurpose    `json:"purpose"`
-		Codes      []string              `json:"codes"`
-		StartDate  *service.ShanghaiDate `json:"start_date"`
-		DayCount   int                   `json:"day_count"`
-		LayerCount int                   `json:"layer_count"`
+		Days         int      `json:"days"`
+		MailboxUnits int      `json:"mailbox_units"`
+		SendingUnits int      `json:"sending_units"`
+		Codes        []string `json:"codes"`
 	}
 	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
 	batch, err := h.capacity.Redeem(request.Context(), user.ID, service.CapacityRequest{
-		Purpose: input.Purpose, Codes: input.Codes, StartDate: input.StartDate,
-		DayCount: input.DayCount, LayerCount: input.LayerCount,
+		Days: input.Days, MailboxUnits: input.MailboxUnits, SendingUnits: input.SendingUnits, Codes: input.Codes,
 	})
 	switch {
 	case errors.Is(err, service.ErrCapacityRequestInvalid):

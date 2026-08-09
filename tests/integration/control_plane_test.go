@@ -92,16 +92,16 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	generatedUnit := admin.request(t, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"unit","count":1}`, "application/json")
 	requireStatus(t, generatedUnit, http.StatusCreated)
 	unitCode := decodeGeneratedCode(t, generatedUnit)
-	capacityResponse := user.request(t, http.MethodPost, "/api/v1/capacity-redemptions", fmt.Sprintf(`{"purpose":"mailbox","codes":[%q]}`, unitCode), "application/json")
+	capacityResponse := user.request(t, http.MethodPost, "/api/v1/capacity-redemptions", fmt.Sprintf(`{"days":1,"mailbox_units":1,"codes":[%q]}`, unitCode), "application/json")
 	requireStatus(t, capacityResponse, http.StatusOK)
 	capacity := decodeBatchResponse(t, capacityResponse)
-	if capacity.Batch.ID != formal.Batch.ID || len(capacity.Batch.Mailboxes) != 10 || capacity.Batch.Capacity.MailboxUnits != 1 {
-		t.Fatalf("capacity response = %#v, want formal batch with 10 mailboxes and one mailbox unit", capacity.Batch)
+	if capacity.Batch.ID != formal.Batch.ID || len(capacity.Batch.Mailboxes) != 10 || capacity.Batch.Capacity.MailboxUnits != 2 {
+		t.Fatalf("capacity response = %#v, want formal batch with 10 mailboxes and two mailbox units", capacity.Batch)
 	}
 	capacityCurrentResponse := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, capacityCurrentResponse, http.StatusOK)
 	capacityCurrent := decodeBatchResponse(t, capacityCurrentResponse)
-	if capacityCurrent.Batch.ID != capacity.Batch.ID || len(capacityCurrent.Batch.Mailboxes) != 10 || capacityCurrent.Batch.Capacity.MailboxUnits != 1 {
+	if capacityCurrent.Batch.ID != capacity.Batch.ID || len(capacityCurrent.Batch.Mailboxes) != 10 || capacityCurrent.Batch.Capacity.MailboxUnits != 2 {
 		t.Fatalf("current capacity = %#v, want redeemed capacity facts", capacityCurrent.Batch)
 	}
 	assertCurrentMailboxPasswords(t, capacity, capacityCurrent)

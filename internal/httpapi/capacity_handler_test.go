@@ -27,7 +27,7 @@ func TestCapacityHTTPMaximumMailboxRedemptionReturnsDecodableResponse(t *testing
 	if response := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/formal-activation", `{"code":"`+formal.Code+`"}`); response.Code != http.StatusOK {
 		t.Fatal(response.Body.String())
 	}
-	generated := codeAPIJSONRequest(t, harness.router, admin, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"unit","count":99}`)
+	generated := codeAPIJSONRequest(t, harness.router, admin, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"unit","count":98}`)
 	if generated.Code != http.StatusCreated {
 		t.Fatal(generated.Body.String())
 	}
@@ -41,7 +41,7 @@ func TestCapacityHTTPMaximumMailboxRedemptionReturnsDecodableResponse(t *testing
 	for index := range generatedBody.Codes {
 		codes[index] = generatedBody.Codes[index].Code
 	}
-	payload, err := json.Marshal(map[string]any{"purpose": "mailbox", "codes": codes})
+	payload, err := json.Marshal(map[string]any{"days": 1, "mailbox_units": 98, "codes": codes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestCapacityHTTPMaximumMailboxRedemptionReturnsDecodableResponse(t *testing
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Batch.Mailboxes) != 500 || body.Batch.Capacity == nil || body.Batch.Capacity.MailboxUnits != 99 {
+	if len(body.Batch.Mailboxes) != 495 || body.Batch.Capacity == nil || body.Batch.Capacity.MailboxUnits != 99 {
 		t.Fatalf("maximum response = %d mailboxes, %#v", len(body.Batch.Mailboxes), body.Batch.Capacity)
 	}
 	if elapsed := time.Since(started); elapsed >= 5*time.Second {
@@ -73,7 +73,7 @@ func TestConcurrentCapacityHTTPSameCodeHasOneWinner(t *testing.T) {
 		t.Fatal(response.Body.String())
 	}
 	code := generateUnitCodeThroughAPI(t, harness.router, admin)
-	body := `{"purpose":"sending","codes":["` + code + `"],"start_date":"2026-07-28","day_count":1,"layer_count":1}`
+	body := `{"days":1,"sending_units":1,"codes":["` + code + `"]}`
 	start := make(chan struct{})
 	statuses := make(chan int, 2)
 	var workers sync.WaitGroup
@@ -118,7 +118,7 @@ func TestCapacityRedemptionHTTPReturnsUpdatedBatch(t *testing.T) {
 		t.Fatalf("formal activation = %d, %s", response.Code, response.Body.String())
 	}
 	unit := generateUnitCodeThroughAPI(t, harness.router, admin)
-	response := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+unit+`"]}`)
+	response := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+unit+`"]}`)
 	if response.Code != http.StatusOK {
 		t.Fatalf("capacity redemption = %d, want 200; body = %s", response.Code, response.Body.String())
 	}
@@ -128,7 +128,7 @@ func TestCapacityRedemptionHTTPReturnsUpdatedBatch(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Batch.Kind != domain.BatchFormal || len(body.Batch.Mailboxes) != 10 || body.Batch.Capacity.MailboxUnits != 1 || len(body.Batch.Daily) != 7 {
+	if body.Batch.Kind != domain.BatchFormal || len(body.Batch.Mailboxes) != 10 || body.Batch.Capacity.MailboxUnits != 2 || len(body.Batch.Daily) != 1 {
 		t.Fatalf("capacity response = %#v", body.Batch)
 	}
 }
@@ -143,8 +143,8 @@ func TestCapacityRedemptionHTTPMapsStableErrorsWithoutLeakingCodes(t *testing.T)
 		name, body, code string
 		wantStatus       int
 	}{
-		{name: "invalid request", body: `{"purpose":"mailbox","codes":["bad"]}`, code: "capacity_request_invalid", wantStatus: http.StatusBadRequest},
-		{name: "trial rejected", body: `{"purpose":"mailbox","codes":["` + unit + `"]}`, code: "capacity_rejected", wantStatus: http.StatusConflict},
+		{name: "invalid request", body: `{"days":1,"mailbox_units":1,"codes":["bad"]}`, code: "capacity_request_invalid", wantStatus: http.StatusBadRequest},
+		{name: "trial rejected", body: `{"days":1,"mailbox_units":1,"codes":["` + unit + `"]}`, code: "capacity_rejected", wantStatus: http.StatusConflict},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -157,7 +157,7 @@ func TestCapacityRedemptionHTTPMapsStableErrorsWithoutLeakingCodes(t *testing.T)
 			}
 		})
 	}
-	adminResponse := codeAPIJSONRequest(t, harness.router, admin, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+unit+`"]}`)
+	adminResponse := codeAPIJSONRequest(t, harness.router, admin, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+unit+`"]}`)
 	if adminResponse.Code != http.StatusForbidden || decodeAPIError(t, adminResponse).Code != "capacity_forbidden" {
 		t.Fatalf("admin response = %d, %s", adminResponse.Code, adminResponse.Body.String())
 	}
@@ -173,26 +173,26 @@ func TestCapacityHTTPAdversarialErrorsAreUniformAndSecret(t *testing.T) {
 	}
 
 	unit := generateCodeRecordOfKindThroughAPI(t, harness.router, admin, "unit")
-	unauthenticated := codeAPIJSONRequest(t, harness.router, nil, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+unit.Code+`"]}`)
+	unauthenticated := codeAPIJSONRequest(t, harness.router, nil, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+unit.Code+`"]}`)
 	if unauthenticated.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated = %d, %s", unauthenticated.Code, unauthenticated.Body.String())
 	}
 
-	invalid := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"sending","codes":["`+unit.Code+`"],"start_date":"2026-07-28","day_count":2,"layer_count":1}`)
+	invalid := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":2,"sending_units":1,"codes":["`+unit.Code+`"]}`)
 	assertCapacitySecretError(t, invalid, http.StatusBadRequest, "capacity_request_invalid", unit.Code)
 
-	forbidden := codeAPIJSONRequest(t, harness.router, admin, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+unit.Code+`"]}`)
+	forbidden := codeAPIJSONRequest(t, harness.router, admin, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+unit.Code+`"]}`)
 	assertCapacitySecretError(t, forbidden, http.StatusForbidden, "capacity_forbidden", unit.Code)
 
 	wrongKind := generateCodeRecordOfKindThroughAPI(t, harness.router, admin, "formal")
-	wrongKindResponse := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+wrongKind.Code+`"]}`)
+	wrongKindResponse := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+wrongKind.Code+`"]}`)
 	assertCapacitySecretError(t, wrongKindResponse, http.StatusConflict, "capacity_rejected", wrongKind.Code)
 
 	disabled := generateCodeRecordOfKindThroughAPI(t, harness.router, admin, "unit")
 	if response := codeAPIEmptyRequest(t, harness.router, admin, http.MethodDelete, "/api/v1/admin/activation-codes/"+disabled.ID); response.Code != http.StatusNoContent {
 		t.Fatal(response.Body.String())
 	}
-	disabledResponse := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+disabled.Code+`"]}`)
+	disabledResponse := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+disabled.Code+`"]}`)
 	assertCapacitySecretError(t, disabledResponse, http.StatusConflict, "capacity_rejected", disabled.Code)
 
 	expiredCode := "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA"
@@ -206,11 +206,11 @@ func TestCapacityHTTPAdversarialErrorsAreUniformAndSecret(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	expiredResponse := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"purpose":"mailbox","codes":["`+expiredCode+`"]}`)
+	expiredResponse := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", `{"days":1,"mailbox_units":1,"codes":["`+expiredCode+`"]}`)
 	assertCapacitySecretError(t, expiredResponse, http.StatusConflict, "capacity_rejected", expiredCode)
 
 	replay := generateCodeRecordOfKindThroughAPI(t, harness.router, admin, "unit")
-	body := `{"purpose":"sending","codes":["` + replay.Code + `"],"start_date":"2026-07-28","day_count":1,"layer_count":1}`
+	body := `{"days":1,"sending_units":1,"codes":["` + replay.Code + `"]}`
 	if response := codeAPIJSONRequest(t, harness.router, user, http.MethodPost, "/api/v1/capacity-redemptions", body); response.Code != http.StatusOK {
 		t.Fatal(response.Body.String())
 	}
@@ -255,7 +255,7 @@ func TestCapacityRedemptionHTTPEnforcesBoundaryBeforeConsumingCode(t *testing.T)
 		t.Fatal(response.Body.String())
 	}
 	unit := generateUnitCodeThroughAPI(t, harness.router, admin)
-	body := `{"purpose":"mailbox","codes":["` + unit + `"]}`
+	body := `{"days":1,"mailbox_units":1,"codes":["` + unit + `"]}`
 	tests := []struct {
 		name, method, body        string
 		contentType, origin, csrf bool
@@ -263,7 +263,7 @@ func TestCapacityRedemptionHTTPEnforcesBoundaryBeforeConsumingCode(t *testing.T)
 	}{
 		{name: "method", method: http.MethodGet, body: body, contentType: true, origin: true, csrf: true, want: http.StatusMethodNotAllowed},
 		{name: "content type", method: http.MethodPost, body: body, origin: true, csrf: true, want: http.StatusUnsupportedMediaType},
-		{name: "strict json", method: http.MethodPost, body: `{"purpose":"mailbox","codes":[],"extra":true}`, contentType: true, origin: true, csrf: true, want: http.StatusBadRequest},
+		{name: "strict json", method: http.MethodPost, body: `{"days":1,"mailbox_units":1,"codes":[],"extra":true}`, contentType: true, origin: true, csrf: true, want: http.StatusBadRequest},
 		{name: "origin", method: http.MethodPost, body: body, contentType: true, csrf: true, want: http.StatusForbidden},
 		{name: "csrf", method: http.MethodPost, body: body, contentType: true, origin: true, want: http.StatusForbidden},
 	}

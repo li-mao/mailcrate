@@ -52,6 +52,7 @@ type CodeService struct {
 	mailDomain string
 	pepper     []byte
 	protocol   ProtocolConfig
+	policy     domain.QuotaPolicy
 	audit      *AuditService
 }
 
@@ -61,9 +62,18 @@ func (s *CodeService) WithAudit(audit *AuditService) *CodeService {
 	return s
 }
 
-func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig) (*CodeService, error) {
+func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper string, policy domain.QuotaPolicy, protocol ProtocolConfig) (*CodeService, error) {
 	if codes == nil || timeSource == nil {
 		return nil, fmt.Errorf("activation code service dependencies are required")
+	}
+	if policy.MailboxHourlyBase <= 0 {
+		policy.MailboxHourlyBase = 15
+	}
+	if policy.MailboxDailyUnitBase <= 0 {
+		policy.MailboxDailyUnitBase = 100
+	}
+	if policy.MaxSendingMultiplier <= 0 {
+		policy.MaxSendingMultiplier = 3
 	}
 	if strings.TrimSpace(pepper) == "" {
 		return nil, fmt.Errorf("activation code pepper is required")
@@ -80,7 +90,7 @@ func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper 
 	}
 	return &CodeService{
 		codes: codes, clock: timeSource, mailDomain: mailDomain,
-		pepper: append([]byte(nil), pepper...), protocol: protocol,
+		pepper: append([]byte(nil), pepper...), protocol: protocol, policy: policy,
 	}, nil
 }
 
@@ -193,7 +203,7 @@ func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode stri
 		if err != nil {
 			return err
 		}
-		view, err := batchView(batch, user, mailboxes, 0, nil, now, s.protocol)
+		view, err := batchView(batch, user, mailboxes, nil, s.policy, now, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -230,7 +240,7 @@ func (s *CodeService) UpgradeToFormal(ctx context.Context, userID string) (Batch
 		if err != nil {
 			return err
 		}
-		view, err := batchView(batch, user, mailboxes, 0, nil, now, s.protocol)
+		view, err := batchView(batch, user, mailboxes, nil, s.policy, now, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -298,6 +308,7 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 		mailbox := domain.Mailbox{
 			ID: mailboxID, BatchID: batch.ID, LocalPart: mailboxID,
 			Address: mailboxID + "@" + s.mailDomain, PasswordHash: passwordHash, PasswordPlaintext: &password, CreatedAt: createdAt,
+			ExpiresAt: expiresAt,
 		}
 		if err := tx.InsertMailbox(ctx, mailbox); err != nil {
 			return domain.Batch{}, nil, err

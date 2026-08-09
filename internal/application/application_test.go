@@ -33,6 +33,8 @@ import (
 	"github.com/limao/mailcrate/internal/store/libsql"
 )
 
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+
 type fakeBatchCleaner struct {
 	calls atomic.Int32
 }
@@ -255,10 +257,10 @@ func TestHTTPServerCompletesMaximumArgon2MailboxRedemptionWithinCapacityWriteTim
 	} else {
 		_ = response.Body.Close()
 	}
-	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, "unit", 99)
+	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, "unit", 98)
 
 	started := time.Now()
-	response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/capacity-redemptions", map[string]any{"purpose": "mailbox", "codes": codes})
+	response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/capacity-redemptions", map[string]any{"days": 1, "mailbox_units": 98, "codes": codes})
 	elapsed := time.Since(started)
 	if response.StatusCode != http.StatusOK {
 		body := maximumCapacityResponseBody(t, response)
@@ -271,7 +273,7 @@ func TestHTTPServerCompletesMaximumArgon2MailboxRedemptionWithinCapacityWriteTim
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Batch.Mailboxes) != 500 || body.Batch.Capacity == nil || body.Batch.Capacity.MailboxUnits != 99 {
+	if len(body.Batch.Mailboxes) != 495 || body.Batch.Capacity == nil || body.Batch.Capacity.MailboxUnits != 99 {
 		t.Fatalf("maximum response = %d mailboxes, %#v", len(body.Batch.Mailboxes), body.Batch.Capacity)
 	}
 	if elapsed >= server.WriteTimeout {
@@ -425,18 +427,18 @@ func newMaximumCapacityHTTPHarness(t *testing.T) maximumCapacityHTTPHarness {
 		}
 	}
 	protocol := service.ProtocolConfig{SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test"}
-	batches, err := service.NewBatchService(database, timeSource, "mail.test", protocol)
+	batches, err := service.NewBatchService(database, timeSource, "mail.test", testQuotaPolicy, protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := batches.EnsureTrial(context.Background(), "user-1"); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := service.NewCodeService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", protocol)
+	codes, err := service.NewCodeService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", testQuotaPolicy, protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
-	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", protocol)
+	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "maximum-capacity-http-pepper", testQuotaPolicy, protocol)
 	if err != nil {
 		t.Fatal(err)
 	}

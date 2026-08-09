@@ -26,7 +26,7 @@ func TestTrialUsesGlobalProtocolConfiguration(t *testing.T) {
 	t.Cleanup(func() { _ = database.Close() })
 	createBatchUser(t, database, "user-1", domain.RoleUser)
 	timeSource := &batchTestClock{value: time.Date(2026, time.July, 30, 6, 0, 0, 0, time.UTC)}
-	service, err := NewBatchService(database, timeSource, "mail.test", ProtocolConfig{
+	service, err := NewBatchService(database, timeSource, "mail.test", testQuotaPolicy, ProtocolConfig{
 		SMTPHostname: "smtp.global.test",
 		IMAPHostname: "imap.global.test",
 	})
@@ -128,27 +128,6 @@ func TestCurrentReturnsPersistedMailboxPasswordsToOwner(t *testing.T) {
 	}
 }
 
-func TestCurrentFormalCapacityReportsServerComputedEarliestRedeemableShanghaiDate(t *testing.T) {
-	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
-	activateCapacityFormal(t, harness)
-	harness.clock.Set(time.Date(2026, time.July, 31, 16, 30, 0, 0, time.UTC))
-
-	view, err := harness.batches.Current(context.Background(), "user-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if view.Capacity == nil || view.Capacity.EarliestRedeemableDate != "2026-08-01" {
-		t.Fatalf("formal capacity = %#v, want earliest redeemable date 2026-08-01", view.Capacity)
-	}
-	encoded, err := json.Marshal(view)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(encoded), `"earliest_redeemable_date":"2026-08-01"`) {
-		t.Fatalf("formal JSON missing server-computed earliest redeemable date: %s", encoded)
-	}
-}
-
 func TestCurrentOmitsPasswordForMigratedHashOnlyMailbox(t *testing.T) {
 	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	harness := newBatchServiceHarness(t, now)
@@ -222,7 +201,7 @@ func TestEnsureTrialRollsBackMailboxWritesOnInsertFailure(t *testing.T) {
 			now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 			harness := newBatchServiceHarness(t, now)
 			failingStore := &mailboxWriteFailingStore{Store: harness.database, failInsertAt: failAt}
-			failingService, err := NewBatchService(failingStore, harness.clock, "mail.test", testProtocolConfig)
+			failingService, err := NewBatchService(failingStore, harness.clock, "mail.test", testQuotaPolicy, testProtocolConfig)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -451,7 +430,7 @@ func TestResetMailboxPasswordRollsBackWhenPasswordUpdateFails(t *testing.T) {
 	oldPlaintext := *before.PasswordPlaintext
 
 	failingStore := &mailboxWriteFailingStore{Store: harness.database, failPasswordUpdate: true}
-	failingService, err := NewBatchService(failingStore, harness.clock, "mail.test", testProtocolConfig)
+	failingService, err := NewBatchService(failingStore, harness.clock, "mail.test", testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +486,7 @@ func newBatchServiceHarnessForRole(t *testing.T, now time.Time, role domain.Role
 	})
 	timeSource := &batchTestClock{value: now}
 	createBatchUser(t, database, "user-1", role)
-	batchService, err := NewBatchService(database, timeSource, "mail.test", ProtocolConfig{
+	batchService, err := NewBatchService(database, timeSource, "mail.test", testQuotaPolicy, ProtocolConfig{
 		SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
 	})
 	if err != nil {

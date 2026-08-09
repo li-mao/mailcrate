@@ -17,6 +17,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+
 func TestAdminActivationCodeGenerationReturnsOneTimePlaintextAndEnforcesRole(t *testing.T) {
 	harness := newCodeAPIHarness(t)
 	adminSession := codeAPILogin(t, harness.router, "admin-1", "admin-password")
@@ -329,7 +331,7 @@ func newCodeAPIHarness(t *testing.T, preparers ...service.MailboxPreparer) codeA
 	addBatchAPIUser(t, database, "user-1", domain.RoleUser, "user-password")
 	addBatchAPIUser(t, database, "user-2", domain.RoleUser, "other-password")
 	protocol := service.ProtocolConfig{SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test"}
-	batches, err := service.NewBatchService(database, timeSource, "mail.test", protocol)
+	batches, err := service.NewBatchService(database, timeSource, "mail.test", testQuotaPolicy, protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,11 +340,11 @@ func newCodeAPIHarness(t *testing.T, preparers ...service.MailboxPreparer) codeA
 			t.Fatal(err)
 		}
 	}
-	codes, err := service.NewCodeService(database, timeSource, "mail.test", "http-test-activation-code-pepper", protocol)
+	codes, err := service.NewCodeService(database, timeSource, "mail.test", "http-test-activation-code-pepper", testQuotaPolicy, protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
-	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "http-test-activation-code-pepper", protocol, preparers...)
+	capacity, err := service.NewCapacityService(database, timeSource, "mail.test", "http-test-activation-code-pepper", testQuotaPolicy, protocol, preparers...)
 	if err != nil {
 		t.Fatal(err)
 	}

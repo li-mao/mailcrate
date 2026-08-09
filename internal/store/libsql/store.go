@@ -1073,7 +1073,10 @@ func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, user
 	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, now)
 }
 
-const maxCodesPerConsumption = 100
+// maxCodesPerConsumption bounds one redemption request. The unit-day model
+// allows up to (99 mailbox + 2 sending) units over 30 days, so the legacy
+// 100-code cap would reject valid redemptions.
+const maxCodesPerConsumption = 4000
 
 // ConsumeCodes redeems every requested code and returns them in input order.
 // A savepoint keeps the operation atomic even when its caller handles a

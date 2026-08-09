@@ -24,7 +24,7 @@ var testProtocolConfig = ProtocolConfig{SMTPHostname: "smtp.mail.test", IMAPHost
 
 func TestNewCodeServiceRejectsMissingPepper(t *testing.T) {
 	harness := newBatchServiceHarness(t, time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC))
-	if service, err := NewCodeService(harness.database, harness.clock, "mail.test", " \t ", testProtocolConfig); err == nil || service != nil {
+	if service, err := NewCodeService(harness.database, harness.clock, "mail.test", " 	 ", testQuotaPolicy, testProtocolConfig); err == nil || service != nil {
 		t.Fatalf("NewCodeService with blank pepper = %#v, %v", service, err)
 	}
 }
@@ -428,7 +428,7 @@ func TestActivationFailureRollsBackCodeAndTrialWithoutReturningPasswords(t *test
 		t.Fatal(err)
 	}
 	failingStore := &mailboxFailingStore{Store: harness.database, failAt: 3}
-	failingService, err := NewCodeService(failingStore, harness.clock, "mail.test", testActivationPepper, testProtocolConfig)
+	failingService, err := NewCodeService(failingStore, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,11 +526,11 @@ func newCodeServiceHarness(t *testing.T, now time.Time) codeServiceHarness {
 	timeSource := &batchTestClock{value: now}
 	createBatchUser(t, database, "user-1", domain.RoleUser)
 	createBatchUser(t, database, "admin-1", domain.RoleAdmin)
-	batches, err := NewBatchService(database, timeSource, "mail.test", testProtocolConfig)
+	batches, err := NewBatchService(database, timeSource, "mail.test", testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := NewCodeService(database, timeSource, "mail.test", testActivationPepper, testProtocolConfig)
+	codes, err := NewCodeService(database, timeSource, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

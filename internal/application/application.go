@@ -16,6 +16,7 @@ import (
 	rediscache "github.com/limao/mailcrate/internal/cache/redis"
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/config"
+	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/httpapi"
 	"github.com/limao/mailcrate/internal/mail"
 	"github.com/limao/mailcrate/internal/metrics"
@@ -103,17 +104,22 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		SMTPHostname: configuration.SMTPHostname, IMAPHostname: configuration.IMAPHostname,
 		SMTPPort: configuration.SMTPPort, IMAPPort: configuration.IMAPPort,
 	}
-	batches, err := service.NewBatchService(database, timeSource, configuration.MailDomain, protocol)
+	quotaPolicy := domain.QuotaPolicy{
+		MailboxHourlyBase:    configuration.MailboxHourlyBase,
+		MailboxDailyUnitBase: configuration.MailboxDailyUnitBase,
+		MaxSendingMultiplier: configuration.MaxSendingMultiplier,
+	}
+	batches, err := service.NewBatchService(database, timeSource, configuration.MailDomain, quotaPolicy, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct batch service"))
 	}
 	batches.WithAudit(audit)
-	codes, err := service.NewCodeService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, protocol)
+	codes, err := service.NewCodeService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, quotaPolicy, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct activation service"))
 	}
 	codes.WithAudit(audit)
-	capacity, err := service.NewCapacityService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, protocol)
+	capacity, err := service.NewCapacityService(database, timeSource, configuration.MailDomain, configuration.ActivationCodePepper, quotaPolicy, protocol)
 	if err != nil {
 		return fail(fmt.Errorf("construct capacity service"))
 	}

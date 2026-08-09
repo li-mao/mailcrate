@@ -15,6 +15,8 @@ import (
 	"github.com/limao/mailcrate/internal/store"
 )
 
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+
 func TestBatchViewJSONOmitsFormalCapacityFromTrial(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	trial, err := harness.batches.EnsureTrial(context.Background(), "user-1")
@@ -60,7 +62,7 @@ func TestCapacityPreflightRejectsTrialBeforePreparingMailboxes(t *testing.T) {
 		t.Fatal(err)
 	}
 	preparer := &countingMailboxPreparer{}
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, preparer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +72,7 @@ func TestCapacityPreflightRejectsTrialBeforePreparingMailboxes(t *testing.T) {
 		raw[len(raw)-1] = byte(index + 1)
 		codes[index] = formatActivationCode(activationCodeEncoding.EncodeToString(raw))
 	}
-	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: codes}); !errors.Is(err, ErrCapacityRejected) {
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 99, Codes: codes}); !errors.Is(err, ErrCapacityRejected) {
 		t.Fatalf("trial fake-code redemption error = %v, want ErrCapacityRejected", err)
 	}
 	if got := preparer.calls.Load(); got != 0 {
@@ -82,7 +84,7 @@ func TestCapacityPreflightRejectsNinetyNineNonexistentCodesBeforePreparingMailbo
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
 	preparer := &countingMailboxPreparer{}
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, preparer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,7 @@ func TestCapacityPreflightRejectsNinetyNineNonexistentCodesBeforePreparingMailbo
 		raw[len(raw)-1] = byte(index + 1)
 		codes[index] = formatActivationCode(activationCodeEncoding.EncodeToString(raw))
 	}
-	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: codes}); !errors.Is(err, ErrCapacityRejected) {
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 99, Codes: codes}); !errors.Is(err, ErrCapacityRejected) {
 		t.Fatalf("nonexistent-code redemption error = %v, want ErrCapacityRejected", err)
 	}
 	if got := preparer.calls.Load(); got != 0 {
@@ -112,7 +114,7 @@ func TestCapacityRejectsMalformedAndDuplicateCodesAsInvalidRequests(t *testing.T
 		{name: "duplicate canonical", codes: []string{valid, strings.ToLower(strings.ReplaceAll(valid, "-", ""))}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: test.codes}); !errors.Is(err, ErrCapacityRequestInvalid) {
+			if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: len(test.codes), Codes: test.codes}); !errors.Is(err, ErrCapacityRequestInvalid) {
 				t.Fatalf("error = %v, want ErrCapacityRequestInvalid", err)
 			}
 		})
@@ -142,9 +144,8 @@ func TestCapacityUniformlyRejectsDisabledExpiredAndReplayedCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	replayed := generateCapacityCodes(t, harness, 1)[0]
-	date := ShanghaiDate("2026-07-30")
 	request := func(code string) CapacityRequest {
-		return CapacityRequest{Purpose: domain.UnitPurposeSending, Codes: []string{code}, StartDate: &date, DayCount: 1, LayerCount: 1}
+		return CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{code}}
 	}
 	if _, err := harness.capacity.Redeem(context.Background(), "user-1", request(replayed)); err != nil {
 		t.Fatal(err)
@@ -161,27 +162,26 @@ func TestCapacityAcceptsEveryOneThroughSevenDayBoundary(t *testing.T) {
 		t.Run(fmt.Sprintf("%d days", dayCount), func(t *testing.T) {
 			harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 			activateCapacityFormal(t, harness)
-			start := ShanghaiDate("2026-07-30")
 			view, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-				Purpose: domain.UnitPurposeSending, Codes: generateCapacityCodes(t, harness, dayCount),
-				StartDate: &start, DayCount: dayCount, LayerCount: 1,
+				Days: dayCount, SendingUnits: 1, Codes: generateCapacityCodes(t, harness, dayCount),
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			for index := 0; index < dayCount; index++ {
 				date := ShanghaiDate(time.Date(2026, time.July, 30+index, 0, 0, 0, 0, shanghaiLocation).Format(shanghaiDateLayout))
-				if dailyQuotaForDate(t, view.Daily, date).AddedLayers != 1 {
-					t.Fatalf("date %s missing layer", date)
+				if dailyQuotaForDate(t, view.Daily, date).SendingUnits != 1 {
+					t.Fatalf("date %s missing sending unit", date)
 				}
 			}
 		})
 	}
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
-	start := ShanghaiDate("2026-08-05")
-	if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeSending, Codes: generateCapacityCodes(t, harness, 2), StartDate: &start, DayCount: 2, LayerCount: 1}); !errors.Is(err, ErrCapacityRequestInvalid) {
-		t.Fatalf("out-of-window error = %v, want ErrCapacityRequestInvalid", err)
+	if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
+		Days: 31, SendingUnits: 1, Codes: generateCapacityCodes(t, harness, 31),
+	}); !errors.Is(err, ErrCapacityRequestInvalid) {
+		t.Fatalf("31-day redemption error = %v, want ErrCapacityRequestInvalid", err)
 	}
 }
 
@@ -189,11 +189,11 @@ func TestCapacityPreparationIsBoundedToTwoWorkers(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
 	preparer := &concurrencyMailboxPreparer{delay: 10 * time.Millisecond}
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, preparer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: generateCapacityCodes(t, harness, 1)}); err != nil {
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: generateCapacityCodes(t, harness, 1)}); err != nil {
 		t.Fatal(err)
 	}
 	if maximum := preparer.maximum.Load(); maximum != 2 {
@@ -206,14 +206,14 @@ func TestCapacityCancellationStopsPreparationWithoutCommit(t *testing.T) {
 	activateCapacityFormal(t, harness)
 	code := generateCapacityCodes(t, harness, 1)[0]
 	preparer := &cancelingMailboxPreparer{started: make(chan struct{}, 2)}
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, preparer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
-		_, err := capacity.Redeem(ctx, "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: []string{code}})
+		_, err := capacity.Redeem(ctx, "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{code}})
 		result <- err
 	}()
 	<-preparer.started
@@ -225,14 +225,14 @@ func TestCapacityCancellationStopsPreparationWithoutCommit(t *testing.T) {
 		t.Fatalf("preparer calls after cancellation = %d, want at most 2", calls)
 	}
 	current, err := harness.batches.Current(context.Background(), "user-1")
-	if err != nil || len(current.Mailboxes) != 5 || current.Capacity.MailboxUnits != 0 {
+	if err != nil || len(current.Mailboxes) != 5 || current.Capacity.MailboxUnits != 1 {
 		t.Fatalf("current after cancellation = %#v, %v", current, err)
 	}
-	fast, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, &countingMailboxPreparer{})
+	fast, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, &countingMailboxPreparer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fast.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: []string{code}}); err != nil {
+	if _, err := fast.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{code}}); err != nil {
 		t.Fatalf("code burned by canceled preparation: %v", err)
 	}
 }
@@ -321,32 +321,28 @@ func TestMailboxAndSendingUnitsUseMultiplicativeQuota(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 59, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
 
-	mailboxCodes := generateCapacityCodes(t, harness, 19)
 	view, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeMailbox,
-		Codes:   mailboxCodes,
+		Days: 1, MailboxUnits: 19, Codes: generateCapacityCodes(t, harness, 19),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Mailboxes) != 100 || view.Capacity.MailboxUnits != 19 || view.Capacity.MaxMailboxUnits != 99 {
+	if len(view.Mailboxes) != 100 || view.Capacity.MailboxUnits != 20 || view.Capacity.MaxMailboxUnits != 99 {
 		t.Fatalf("mailbox capacity view = %d mailboxes, %#v", len(view.Mailboxes), view.Capacity)
 	}
 
-	startDate := ShanghaiDate("2026-08-01")
-	sendingCodes := generateCapacityCodes(t, harness, 6)
 	view, err = harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeSending,
-		Codes:   sendingCodes, StartDate: &startDate, DayCount: 3, LayerCount: 2,
+		Days: 3, SendingUnits: 2, Codes: generateCapacityCodes(t, harness, 6),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Daily) != 7 {
-		t.Fatalf("daily quotas = %d, want 7", len(view.Daily))
+	if len(view.Daily) != 3 {
+		t.Fatalf("daily quotas = %d, want 3", len(view.Daily))
 	}
+	startDate := ShanghaiDate("2026-07-30")
 	quota := dailyQuotaForDate(t, view.Daily, startDate)
-	if quota.AddedLayers != 2 || quota.MailMultiplier != 3 || quota.MailboxHourlyLimit != 45 || quota.BatchDailyLimit != 6000 {
+	if quota.SendingUnits != 2 || quota.MailboxHourlyLimit != 45 || quota.BatchDailyLimit != 6000 {
 		t.Fatalf("quota for %s = %#v", startDate, quota)
 	}
 }
@@ -361,13 +357,13 @@ func TestCapacityRejectsMixedWrongKindWithoutBurningValidCode(t *testing.T) {
 	}
 
 	view, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeMailbox, Codes: []string{unit, formal[0].Code},
+		Days: 1, MailboxUnits: 2, Codes: []string{unit, formal[0].Code},
 	})
 	if !errors.Is(err, ErrCapacityRejected) || view.ID != "" || len(view.Mailboxes) != 0 {
 		t.Fatalf("mixed-kind redemption = %#v, %v", view, err)
 	}
 	view, err = harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeMailbox, Codes: []string{unit},
+		Days: 1, MailboxUnits: 1, Codes: []string{unit},
 	})
 	if err != nil || len(view.Mailboxes) != 10 {
 		t.Fatalf("valid code after rejection = %d mailboxes, %v", len(view.Mailboxes), err)
@@ -378,23 +374,23 @@ func TestCapacityMailboxFailureRollsBackCodeAndMailboxes(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
 	code := generateCapacityCodes(t, harness, 1)[0]
-	failing, err := NewCapacityService(&mailboxFailingStore{Store: harness.database, failAt: 3}, harness.clock, "mail.test", testActivationPepper, testProtocolConfig)
+	failing, err := NewCapacityService(&mailboxFailingStore{Store: harness.database, failAt: 3}, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	view, err := failing.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeMailbox, Codes: []string{code},
+		Days: 1, MailboxUnits: 1, Codes: []string{code},
 	})
 	if err == nil || view.ID != "" || len(view.Mailboxes) != 0 {
 		t.Fatalf("failed mailbox redemption = %#v, %v", view, err)
 	}
 	current, err := harness.batches.Current(context.Background(), "user-1")
-	if err != nil || len(current.Mailboxes) != 5 || current.Capacity.MailboxUnits != 0 {
+	if err != nil || len(current.Mailboxes) != 5 || current.Capacity.MailboxUnits != 1 {
 		t.Fatalf("batch after injected failure = %#v, %v", current, err)
 	}
 	view, err = harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeMailbox, Codes: []string{code},
+		Days: 1, MailboxUnits: 1, Codes: []string{code},
 	})
 	if err != nil || len(view.Mailboxes) != 10 {
 		t.Fatalf("code after injected failure = %d mailboxes, %v", len(view.Mailboxes), err)
@@ -426,12 +422,12 @@ func TestCapacityRejectsMailboxGrowthPastFiveHundredActualMailboxes(t *testing.T
 	}
 	code := generateCapacityCodes(t, harness, 1)[0]
 	preparer := &countingMailboxPreparer{}
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, preparer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	view, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeMailbox, Codes: []string{code},
+		Days: 1, MailboxUnits: 1, Codes: []string{code},
 	})
 	if !errors.Is(err, ErrCapacityRejected) || view.ID != "" {
 		t.Fatalf("growth past 500 = %#v, %v, want ErrCapacityRejected", view, err)
@@ -465,16 +461,15 @@ func TestCapacityFinalTransactionRechecksCapAfterPreflight(t *testing.T) {
 			return nil
 		})
 	}
-	capacity, err := NewCapacityService(wrapped, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, &countingMailboxPreparer{})
+	capacity, err := NewCapacityService(wrapped, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, &countingMailboxPreparer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: []string{code}}); !errors.Is(err, ErrCapacityRejected) {
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{code}}); !errors.Is(err, ErrCapacityRejected) {
 		t.Fatalf("post-preflight cap change error = %v, want ErrCapacityRejected", err)
 	}
-	date := ShanghaiDate("2026-07-30")
 	if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeSending, Codes: []string{code}, StartDate: &date, DayCount: 1, LayerCount: 1,
+		Days: 1, SendingUnits: 1, Codes: []string{code},
 	}); err != nil {
 		t.Fatalf("code burned by final cap rejection: %v", err)
 	}
@@ -484,10 +479,8 @@ func TestConcurrentCapacitySameCodeHasOneWinner(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
 	code := generateCapacityCodes(t, harness, 1)[0]
-	date := ShanghaiDate("2026-07-30")
 	request := CapacityRequest{
-		Purpose: domain.UnitPurposeSending, Codes: []string{code},
-		StartDate: &date, DayCount: 1, LayerCount: 1,
+		Days: 1, SendingUnits: 1, Codes: []string{code},
 	}
 	start := make(chan struct{})
 	results := make(chan error, 2)
@@ -519,14 +512,12 @@ func TestConcurrentCapacitySameCodeHasOneWinner(t *testing.T) {
 	}
 }
 
-func TestConcurrentCapacityCannotExceedThreeSendingLayers(t *testing.T) {
+func TestConcurrentCapacityCannotExceedTwoSendingUnits(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
-	date := ShanghaiDate("2026-07-30")
-	initial := generateCapacityCodes(t, harness, 2)
+	initial := generateCapacityCodes(t, harness, 1)
 	if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-		Purpose: domain.UnitPurposeSending, Codes: initial,
-		StartDate: &date, DayCount: 1, LayerCount: 2,
+		Days: 1, SendingUnits: 1, Codes: initial,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -537,8 +528,7 @@ func TestConcurrentCapacityCannotExceedThreeSendingLayers(t *testing.T) {
 		go func(code string) {
 			<-start
 			_, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{
-				Purpose: domain.UnitPurposeSending, Codes: []string{code},
-				StartDate: &date, DayCount: 1, LayerCount: 1,
+				Days: 1, SendingUnits: 1, Codes: []string{code},
 			})
 			results <- err
 		}(code)
@@ -559,19 +549,19 @@ func TestConcurrentCapacityCannotExceedThreeSendingLayers(t *testing.T) {
 		t.Fatalf("layer outcomes = %d success, %d rejected", successes, rejected)
 	}
 	current, err := harness.batches.Current(context.Background(), "user-1")
-	if err != nil || dailyQuotaForDate(t, current.Daily, date).AddedLayers != 3 {
-		t.Fatalf("current layers = %#v, %v", current.Daily, err)
+	if err != nil || dailyQuotaForDate(t, current.Daily, ShanghaiDate("2026-07-30")).SendingUnits != 2 {
+		t.Fatalf("current sending units = %#v, %v", current.Daily, err)
 	}
 }
 
 func TestConcurrentCapacityMailboxCannotExceedNinetyNineUnitsOrFiveHundredMailboxes(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, &countingMailboxPreparer{})
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, &countingMailboxPreparer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: generateCapacityCodes(t, harness, 98)}); err != nil {
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 98, Codes: generateCapacityCodes(t, harness, 98)}); err != nil {
 		t.Fatal(err)
 	}
 	codes := generateCapacityCodes(t, harness, 2)
@@ -580,7 +570,7 @@ func TestConcurrentCapacityMailboxCannotExceedNinetyNineUnitsOrFiveHundredMailbo
 	for _, code := range codes {
 		go func(code string) {
 			<-start
-			_, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: []string{code}})
+			_, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{code}})
 			results <- err
 		}(code)
 	}
@@ -600,12 +590,12 @@ func TestConcurrentCapacityMailboxCannotExceedNinetyNineUnitsOrFiveHundredMailbo
 	if err != nil {
 		t.Fatal(err)
 	}
-	if successes != 1 || rejected != 1 || current.Capacity.MailboxUnits != 99 || len(current.Mailboxes) != 500 {
+	if successes != 0 || rejected != 2 || current.Capacity.MailboxUnits != 99 || len(current.Mailboxes) != 495 {
 		t.Fatalf("outcomes = %d/%d, capacity = %#v, mailboxes = %d", successes, rejected, current.Capacity, len(current.Mailboxes))
 	}
 }
 
-func TestCapacityMapsSendingCodesAcrossDatesThenLayers(t *testing.T) {
+func TestCapacityMapsSendingCodesToOneGroupAcrossWindow(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
 	generated, err := harness.codes.GenerateActivationCodes(context.Background(), "admin-1", domain.ActivationCodeUnit, 4)
@@ -617,21 +607,23 @@ func TestCapacityMapsSendingCodesAcrossDatesThenLayers(t *testing.T) {
 		codes[index] = generated[index].Code
 	}
 	recording := &recordingCapacityStore{store: harness.database}
-	capacity, err := NewCapacityService(recording, harness.clock, "mail.test", testActivationPepper, testProtocolConfig)
+	capacity, err := NewCapacityService(recording, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := ShanghaiDate("2026-07-31")
-	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeSending, Codes: codes, StartDate: &start, DayCount: 2, LayerCount: 2}); err != nil {
+	if _, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 2, SendingUnits: 2, Codes: codes}); err != nil {
 		t.Fatal(err)
 	}
-	wantDates := []string{"2026-07-31", "2026-07-31", "2026-08-01", "2026-08-01"}
 	if len(recording.redemptions) != 4 {
 		t.Fatalf("redemptions = %#v", recording.redemptions)
 	}
+	group := recording.redemptions[0].RedemptionGroup
 	for index, redemption := range recording.redemptions {
-		if redemption.CodeID != generated[index].ID || redemption.TargetDate == nil || *redemption.TargetDate != wantDates[index] {
-			t.Fatalf("redemption %d = %#v, want code %q date %q", index, redemption, generated[index].ID, wantDates[index])
+		if redemption.CodeID != generated[index].ID || redemption.RedemptionGroup != group ||
+			redemption.StartDate == nil || *redemption.StartDate != "2026-07-30" ||
+			redemption.EndDate == nil || *redemption.EndDate != "2026-08-01" ||
+			redemption.Units != 2 {
+			t.Fatalf("redemption %d = %#v, want code %q group %q window 2026-07-30..2026-08-01 units 2", index, redemption, generated[index].ID, group)
 		}
 	}
 }
@@ -642,9 +634,9 @@ func TestCapacityRejectsTrialAdministratorAndExpiredFormalBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	code := generateCapacityCodes(t, harness, 1)[0]
-	request := CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: []string{code}}
+	request := CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{code}}
 	preparer := &countingMailboxPreparer{}
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, preparer)
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, preparer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +663,7 @@ func TestCapacityRejectsTrialAdministratorAndExpiredFormalBatch(t *testing.T) {
 func TestCapacityMailboxPasswordsVerifyAndAddressesAreUnique(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
-	view, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: generateCapacityCodes(t, harness, 1)})
+	view, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: generateCapacityCodes(t, harness, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,10 +694,10 @@ func TestCapacityCurrentRefreshAndOperationOrderProduceSameQuota(t *testing.T) {
 	for index, mailboxFirst := range []bool{true, false} {
 		harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 		activateCapacityFormal(t, harness)
-		date := ShanghaiDate("2026-08-01")
+		date := ShanghaiDate("2026-07-30")
 		requests := []CapacityRequest{
-			{Purpose: domain.UnitPurposeMailbox, Codes: generateCapacityCodes(t, harness, 2)},
-			{Purpose: domain.UnitPurposeSending, Codes: generateCapacityCodes(t, harness, 2), StartDate: &date, DayCount: 1, LayerCount: 2},
+			{Days: 1, MailboxUnits: 2, Codes: generateCapacityCodes(t, harness, 2)},
+			{Days: 1, SendingUnits: 2, Codes: generateCapacityCodes(t, harness, 2)},
 		}
 		if !mailboxFirst {
 			requests[0], requests[1] = requests[1], requests[0]
@@ -720,7 +712,7 @@ func TestCapacityCurrentRefreshAndOperationOrderProduceSameQuota(t *testing.T) {
 			t.Fatal(err)
 		}
 		quota := dailyQuotaForDate(t, view.Daily, date)
-		if len(view.Mailboxes) != 15 || view.Capacity.MailboxUnits != 2 || quota.AddedLayers != 2 || quota.MailboxHourlyLimit != 45 || quota.BatchDailyLimit != 900 {
+		if len(view.Mailboxes) != 15 || view.Capacity.MailboxUnits != 3 || quota.SendingUnits != 2 || quota.MailboxHourlyLimit != 45 || quota.BatchDailyLimit != 900 {
 			t.Fatalf("order %d refreshed view = %d mailboxes, %#v, %#v", index, len(view.Mailboxes), view.Capacity, quota)
 		}
 	}
@@ -729,16 +721,16 @@ func TestCapacityCurrentRefreshAndOperationOrderProduceSameQuota(t *testing.T) {
 func TestCapacityAllowsExactlyNinetyNineMailboxUnits(t *testing.T) {
 	harness := newCapacityServiceHarness(t, time.Date(2026, time.July, 30, 15, 0, 0, 0, time.UTC))
 	activateCapacityFormal(t, harness)
-	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testProtocolConfig, &countingMailboxPreparer{})
+	capacity, err := NewCapacityService(harness.database, harness.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig, &countingMailboxPreparer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: generateCapacityCodes(t, harness, 99)})
-	if err != nil || len(view.Mailboxes) != 500 || view.Capacity.MailboxUnits != 99 {
+	view, err := capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 98, Codes: generateCapacityCodes(t, harness, 98)})
+	if err != nil || len(view.Mailboxes) != 495 || view.Capacity.MailboxUnits != 99 {
 		t.Fatalf("99-unit redemption = %d mailboxes, %#v, %v", len(view.Mailboxes), view.Capacity, err)
 	}
 	extra := generateCapacityCodes(t, harness, 1)[0]
-	if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Purpose: domain.UnitPurposeMailbox, Codes: []string{extra}}); !errors.Is(err, ErrCapacityRejected) {
+	if _, err := harness.capacity.Redeem(context.Background(), "user-1", CapacityRequest{Days: 1, MailboxUnits: 1, Codes: []string{extra}}); !errors.Is(err, ErrCapacityRejected) {
 		t.Fatalf("100th mailbox-unit error = %v, want ErrCapacityRejected", err)
 	}
 }
@@ -763,8 +755,8 @@ type recordingCapacityTx struct {
 	owner *recordingCapacityStore
 }
 
-func (t *recordingCapacityTx) InsertSendingRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
-	if err := t.Tx.InsertSendingRedemption(ctx, redemption); err != nil {
+func (t *recordingCapacityTx) InsertUnitRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
+	if err := t.Tx.InsertUnitRedemption(ctx, redemption); err != nil {
 		return err
 	}
 	t.owner.redemptions = append(t.owner.redemptions, redemption)
@@ -790,7 +782,7 @@ type capacityServiceHarness struct {
 func newCapacityServiceHarness(t *testing.T, now time.Time) capacityServiceHarness {
 	t.Helper()
 	codes := newCodeServiceHarness(t, now)
-	capacity, err := NewCapacityService(codes.database, codes.clock, "mail.test", testActivationPepper, testProtocolConfig)
+	capacity, err := NewCapacityService(codes.database, codes.clock, "mail.test", testActivationPepper, testQuotaPolicy, testProtocolConfig)
 	if err != nil {
 		t.Fatal(err)
 	}

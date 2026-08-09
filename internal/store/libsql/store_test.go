@@ -738,7 +738,7 @@ func TestConsumeUnitCodesRejectsInvalidInputBeforeBuildingSQL(t *testing.T) {
 		hashes [][]byte
 	}{
 		{name: "empty"},
-		{name: "too many", hashes: make([][]byte, 101)},
+		{name: "too many", hashes: make([][]byte, 4001)},
 		{name: "duplicate", hashes: [][]byte{bytes.Repeat([]byte{1}, sha256.Size), bytes.Repeat([]byte{1}, sha256.Size)}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -25,14 +25,14 @@ var (
 const (
 	maxMailboxUnits = 99
 	maxMailboxes    = 500
+	maxRentalDays   = 30
 )
 
 type CapacityRequest struct {
-	Purpose    domain.UnitPurpose
-	Codes      []string
-	StartDate  *ShanghaiDate
-	DayCount   int
-	LayerCount int
+	Days         int
+	MailboxUnits int
+	SendingUnits int
+	Codes        []string
 }
 
 type CapacityStore interface {
@@ -51,6 +51,7 @@ type CapacityService struct {
 	mailDomain string
 	pepper     []byte
 	protocol   ProtocolConfig
+	policy     domain.QuotaPolicy
 	preparer   MailboxPreparer
 	audit      *AuditService
 }
@@ -61,9 +62,18 @@ func (s *CapacityService) WithAudit(audit *AuditService) *CapacityService {
 	return s
 }
 
-func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mailDomain, pepper string, protocol ProtocolConfig, preparers ...MailboxPreparer) (*CapacityService, error) {
+func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mailDomain, pepper string, policy domain.QuotaPolicy, protocol ProtocolConfig, preparers ...MailboxPreparer) (*CapacityService, error) {
 	if capacityStore == nil || timeSource == nil || strings.TrimSpace(pepper) == "" {
 		return nil, fmt.Errorf("capacity service dependencies are required")
+	}
+	if policy.MailboxHourlyBase <= 0 {
+		policy.MailboxHourlyBase = 15
+	}
+	if policy.MailboxDailyUnitBase <= 0 {
+		policy.MailboxDailyUnitBase = 100
+	}
+	if policy.MaxSendingMultiplier <= 0 {
+		policy.MaxSendingMultiplier = 3
 	}
 	mailDomain = strings.ToLower(strings.TrimSpace(mailDomain))
 	if mailDomain == "" {
@@ -81,23 +91,29 @@ func NewCapacityService(capacityStore CapacityStore, timeSource clock.Clock, mai
 	}
 	return &CapacityService{
 		store: capacityStore, clock: timeSource, mailDomain: mailDomain,
-		pepper: append([]byte(nil), pepper...), protocol: protocol, preparer: preparer,
+		pepper: append([]byte(nil), pepper...), protocol: protocol, policy: policy, preparer: preparer,
 	}, nil
 }
 
 func (s *CapacityService) Redeem(ctx context.Context, userID string, request CapacityRequest) (BatchView, error) {
-	canonicalCodes, hashes, err := s.validateRequest(request)
+	_, hashes, err := s.validateRequest(request)
 	if err != nil {
 		return BatchView{}, err
 	}
 	now := s.clock.Now().UTC()
+	end, err := windowEnd(now, request.Days)
+	if err != nil {
+		return BatchView{}, ErrCapacityRequestInvalid
+	}
 	if err := s.preflight(ctx, userID, request, hashes, now); err != nil {
 		return BatchView{}, err
 	}
-	prepared, err := s.prepareMailboxes(ctx, request.Purpose, len(canonicalCodes), now)
+	prepared, err := s.prepareMailboxes(ctx, request.MailboxUnits*formalMailboxCount, end, now)
 	if err != nil {
 		return BatchView{}, fmt.Errorf("prepare capacity mailboxes: %w", err)
 	}
+	startDate := string(shanghaiDate(now))
+	endDate := string(shanghaiDate(end))
 
 	var view BatchView
 	err = s.store.WithTx(ctx, func(tx store.Tx) error {
@@ -115,15 +131,15 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 		if batch == nil || batch.Kind != domain.BatchFormal {
 			return ErrCapacityRejected
 		}
+		existing, err := tx.ListRedemptions(ctx, batch.ID)
+		if err != nil {
+			return err
+		}
 		mailboxes, err := tx.ListMailboxes(ctx, batch.ID)
 		if err != nil {
 			return err
 		}
-		mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
-		if err != nil {
-			return err
-		}
-		dates, err := validateCapacityLimits(request, now, *batch, len(mailboxes), mailboxUnits, layers)
+		newExpiry, err := s.validateWindowCapacity(existing, request, *batch, len(mailboxes), now)
 		if err != nil {
 			return err
 		}
@@ -134,48 +150,60 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 		if err != nil {
 			return err
 		}
-		switch request.Purpose {
-		case domain.UnitPurposeMailbox:
-			for index, code := range consumed {
-				if err := tx.InsertMailboxUnitRedemption(ctx, domain.UnitRedemption{
+		codeIndex := 0
+		if request.MailboxUnits > 0 {
+			group, err := randomUUID()
+			if err != nil {
+				return err
+			}
+			for range request.MailboxUnits * request.Days {
+				code := consumed[codeIndex]
+				codeIndex++
+				if err := tx.InsertUnitRedemption(ctx, domain.UnitRedemption{
 					CodeID: code.ID, UserID: userID, BatchID: batch.ID,
-					Purpose: domain.UnitPurposeMailbox, RedeemedAt: now,
+					Purpose: domain.UnitPurposeMailbox, RedemptionGroup: group,
+					StartDate: &startDate, EndDate: &endDate, Units: request.MailboxUnits, RedeemedAt: now,
 				}); err != nil {
 					return err
 				}
-				for mailboxIndex := 0; mailboxIndex < formalMailboxCount; mailboxIndex++ {
-					mailbox := prepared[index*formalMailboxCount+mailboxIndex]
-					mailbox.BatchID = batch.ID
-					if err := tx.InsertMailbox(ctx, mailbox); err != nil {
-						return err
-					}
-				}
 			}
-		case domain.UnitPurposeSending:
-			codeIndex := 0
-			for _, date := range dates {
-				dateValue := string(date)
-				for range request.LayerCount {
-					code := consumed[codeIndex]
-					codeIndex++
-					if err := tx.InsertSendingRedemption(ctx, domain.UnitRedemption{
-						CodeID: code.ID, UserID: userID, BatchID: batch.ID,
-						Purpose: domain.UnitPurposeSending, TargetDate: &dateValue, RedeemedAt: now,
-					}); err != nil {
-						return err
-					}
+			for _, mailbox := range prepared {
+				mailbox.BatchID = batch.ID
+				if err := tx.InsertMailbox(ctx, mailbox); err != nil {
+					return err
 				}
 			}
 		}
+		if request.SendingUnits > 0 {
+			group, err := randomUUID()
+			if err != nil {
+				return err
+			}
+			for range request.SendingUnits * request.Days {
+				code := consumed[codeIndex]
+				codeIndex++
+				if err := tx.InsertUnitRedemption(ctx, domain.UnitRedemption{
+					CodeID: code.ID, UserID: userID, BatchID: batch.ID,
+					Purpose: domain.UnitPurposeSending, RedemptionGroup: group,
+					StartDate: &startDate, EndDate: &endDate, Units: request.SendingUnits, RedeemedAt: now,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		if err := tx.UpdateBatchExpiry(ctx, batch.ID, newExpiry); err != nil {
+			return err
+		}
+		batch.ExpiresAt = newExpiry
 		mailboxes, err = tx.ListMailboxes(ctx, batch.ID)
 		if err != nil {
 			return err
 		}
-		mailboxUnits, layers, err = capacityState(ctx, tx, *batch)
+		redemptions, err := tx.ListRedemptions(ctx, batch.ID)
 		if err != nil {
 			return err
 		}
-		view, err = batchView(*batch, user, mailboxes, mailboxUnits, layers, now, s.protocol)
+		view, err = batchView(*batch, user, mailboxes, redemptions, s.policy, now, s.protocol)
 		return err
 	})
 	if err != nil {
@@ -186,7 +214,11 @@ func (s *CapacityService) Redeem(ctx context.Context, userID string, request Cap
 	}
 	if s.audit != nil {
 		_ = s.audit.Record(ctx, userID, "unit_redeemed", "user", userID,
-			map[string]string{"purpose": string(request.Purpose), "units": strconv.Itoa(len(canonicalCodes))})
+			map[string]string{
+				"days":          strconv.Itoa(request.Days),
+				"mailbox_units": strconv.Itoa(request.MailboxUnits),
+				"sending_units": strconv.Itoa(request.SendingUnits),
+			})
 	}
 	return view, nil
 }
@@ -207,15 +239,15 @@ func (s *CapacityService) preflight(ctx context.Context, userID string, request 
 		if batch == nil || batch.Kind != domain.BatchFormal {
 			return ErrCapacityRejected
 		}
+		existing, err := tx.ListRedemptions(ctx, batch.ID)
+		if err != nil {
+			return err
+		}
 		mailboxes, err := tx.ListMailboxes(ctx, batch.ID)
 		if err != nil {
 			return err
 		}
-		mailboxUnits, layers, err := capacityState(ctx, tx, *batch)
-		if err != nil {
-			return err
-		}
-		if _, err := validateCapacityLimits(request, now, *batch, len(mailboxes), mailboxUnits, layers); err != nil {
+		if _, err := s.validateWindowCapacity(existing, request, *batch, len(mailboxes), now); err != nil {
 			return err
 		}
 		if _, err := tx.ConsumeUnitCodes(ctx, hashes, userID, now); errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrConflict) {
@@ -235,22 +267,12 @@ func (s *CapacityService) preflight(ctx context.Context, userID string, request 
 }
 
 func (s *CapacityService) validateRequest(request CapacityRequest) ([]string, [][]byte, error) {
-	if len(request.Codes) == 0 || len(request.Codes) > 100 {
-		return nil, nil, ErrCapacityRequestInvalid
-	}
-	switch request.Purpose {
-	case domain.UnitPurposeMailbox:
-		if request.StartDate != nil || request.DayCount != 0 || request.LayerCount != 0 || len(request.Codes) > maxMailboxUnits {
-			return nil, nil, ErrCapacityRequestInvalid
-		}
-	case domain.UnitPurposeSending:
-		if request.StartDate == nil || request.DayCount < 1 || request.DayCount > 7 || request.LayerCount < 1 || request.LayerCount > 3 || len(request.Codes) != request.DayCount*request.LayerCount {
-			return nil, nil, ErrCapacityRequestInvalid
-		}
-		if _, err := parseShanghaiDate(string(*request.StartDate)); err != nil {
-			return nil, nil, ErrCapacityRequestInvalid
-		}
-	default:
+	maxSendingUnits := s.policy.MaxSendingMultiplier - 1
+	if request.Days < 1 || request.Days > maxRentalDays ||
+		request.MailboxUnits < 0 || request.SendingUnits < 0 ||
+		request.MailboxUnits+request.SendingUnits == 0 ||
+		request.SendingUnits > maxSendingUnits ||
+		len(request.Codes) != (request.MailboxUnits+request.SendingUnits)*request.Days {
 		return nil, nil, ErrCapacityRequestInvalid
 	}
 	canonicalCodes := make([]string, len(request.Codes))
@@ -271,36 +293,130 @@ func (s *CapacityService) validateRequest(request CapacityRequest) ([]string, []
 	return canonicalCodes, hashes, nil
 }
 
-func validateCapacityLimits(request CapacityRequest, now time.Time, batch domain.Batch, mailboxCount, mailboxUnits int, layers map[string]int) ([]ShanghaiDate, error) {
-	if request.Purpose == domain.UnitPurposeMailbox {
-		if mailboxUnits+len(request.Codes) > maxMailboxUnits || mailboxCount+formalMailboxCount*len(request.Codes) > maxMailboxes {
-			return nil, ErrCapacityRejected
-		}
-		return nil, nil
+func windowDates(now time.Time, days int) ([]ShanghaiDate, error) {
+	today, err := parseShanghaiDate(string(shanghaiDate(now)))
+	if err != nil {
+		return nil, err
 	}
-	start, _ := parseShanghaiDate(string(*request.StartDate))
-	today, _ := parseShanghaiDate(string(shanghaiDate(now)))
-	batchStart, _ := parseShanghaiDate(string(shanghaiDate(batch.CreatedAt)))
-	batchEnd := batchStart.AddDate(0, 0, 7)
-	if start.Before(today) || start.Before(batchStart) || !start.AddDate(0, 0, request.DayCount).Before(batchEnd.AddDate(0, 0, 1)) {
-		return nil, ErrCapacityRequestInvalid
-	}
-	dates := make([]ShanghaiDate, request.DayCount)
+	dates := make([]ShanghaiDate, days)
 	for index := range dates {
-		date := shanghaiDate(start.AddDate(0, 0, index))
-		if layers[string(date)]+request.LayerCount > 3 {
-			return nil, ErrCapacityRejected
-		}
-		dates[index] = date
+		dates[index] = shanghaiDate(today.AddDate(0, 0, index))
 	}
 	return dates, nil
 }
 
-func (s *CapacityService) prepareMailboxes(parent context.Context, purpose domain.UnitPurpose, units int, now time.Time) ([]domain.Mailbox, error) {
-	if purpose != domain.UnitPurposeMailbox {
+func windowEnd(now time.Time, days int) (time.Time, error) {
+	start, err := parseShanghaiDate(string(shanghaiDate(now)))
+	if err != nil {
+		return time.Time{}, err
+	}
+	return start.AddDate(0, 0, days).UTC(), nil
+}
+
+// perDayUnits returns, for each date, the active mailbox units (base 1 plus
+// redeemed mailbox groups) and sending units (redeemed sending groups). Every
+// code of one redemption action shares a group, so groups are counted once.
+func perDayUnits(redemptions []domain.UnitRedemption, dates []ShanghaiDate) (map[ShanghaiDate]int, map[ShanghaiDate]int) {
+	mailboxUnits := make(map[ShanghaiDate]int, len(dates))
+	sendingUnits := make(map[ShanghaiDate]int, len(dates))
+	for _, date := range dates {
+		mailboxUnits[date] = 1
+	}
+	seen := make(map[string]bool)
+	for _, redemption := range redemptions {
+		if seen[redemption.RedemptionGroup] {
+			continue
+		}
+		seen[redemption.RedemptionGroup] = true
+		if redemption.Units < 1 || redemption.StartDate == nil || redemption.EndDate == nil {
+			continue
+		}
+		startDate, err1 := parseShanghaiDate(*redemption.StartDate)
+		endDate, err2 := parseShanghaiDate(*redemption.EndDate)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		for date := range mailboxUnits {
+			day, err := parseShanghaiDate(string(date))
+			if err != nil {
+				continue
+			}
+			// The window covers [start, end): day >= start && day < end.
+			if !day.Before(startDate) && day.Before(endDate) {
+				if redemption.Purpose == domain.UnitPurposeMailbox {
+					mailboxUnits[date] += redemption.Units
+				} else {
+					sendingUnits[date] += redemption.Units
+				}
+			}
+		}
+	}
+	return mailboxUnits, sendingUnits
+}
+
+// validateWindowCapacity checks per-day concurrency caps for the redemption
+// window and that the batch expiry never exceeds the 30-day lifetime cap. It
+// returns the batch expiry after this redemption (the latest redemption
+// window end, or the window end for the first redemption).
+func (s *CapacityService) validateWindowCapacity(existing []domain.UnitRedemption, request CapacityRequest, batch domain.Batch, mailboxCount int, now time.Time) (time.Time, error) {
+	dates, err := windowDates(now, request.Days)
+	if err != nil {
+		return time.Time{}, ErrCapacityRequestInvalid
+	}
+	end, err := windowEnd(now, request.Days)
+	if err != nil {
+		return time.Time{}, ErrCapacityRequestInvalid
+	}
+	startDate := string(shanghaiDate(now))
+	endDate := string(shanghaiDate(end))
+	combined := make([]domain.UnitRedemption, 0, len(existing)+2)
+	combined = append(combined, existing...)
+	if request.MailboxUnits > 0 {
+		combined = append(combined, domain.UnitRedemption{
+			Purpose: domain.UnitPurposeMailbox, RedemptionGroup: "request-mailbox",
+			StartDate: &startDate, EndDate: &endDate, Units: request.MailboxUnits,
+		})
+	}
+	if request.SendingUnits > 0 {
+		combined = append(combined, domain.UnitRedemption{
+			Purpose: domain.UnitPurposeSending, RedemptionGroup: "request-sending",
+			StartDate: &startDate, EndDate: &endDate, Units: request.SendingUnits,
+		})
+	}
+	mailboxUnits, sendingUnits := perDayUnits(combined, dates)
+	for _, date := range dates {
+		if mailboxUnits[date] > maxMailboxUnits || mailboxUnits[date]*formalMailboxCount > maxMailboxes {
+			return time.Time{}, ErrCapacityRejected
+		}
+		if sendingUnits[date] > s.policy.MaxSendingMultiplier-1 {
+			return time.Time{}, ErrCapacityRejected
+		}
+	}
+	if mailboxCount+request.MailboxUnits*formalMailboxCount > maxMailboxes {
+		return time.Time{}, ErrCapacityRejected
+	}
+	newExpiry := end
+	for _, redemption := range existing {
+		if redemption.EndDate == nil {
+			continue
+		}
+		if parsed, err := parseShanghaiDate(*redemption.EndDate); err == nil {
+			if candidate := parsed.UTC(); candidate.After(newExpiry) {
+				newExpiry = candidate
+			}
+		}
+	}
+	if newExpiry.After(batch.CreatedAt.Add(maxRentalDays * 24 * time.Hour)) {
+		return time.Time{}, ErrCapacityRejected
+	}
+	return newExpiry, nil
+}
+
+func (s *CapacityService) prepareMailboxes(parent context.Context, count int, expiresAt, now time.Time) ([]domain.Mailbox, error) {
+	if count == 0 {
 		return nil, nil
 	}
-	mailboxes := make([]domain.Mailbox, units*formalMailboxCount)
+	mailboxes := make([]domain.Mailbox, count)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	jobs := make(chan int)
@@ -323,6 +439,7 @@ func (s *CapacityService) prepareMailboxes(parent context.Context, purpose domai
 					cancel()
 					return
 				}
+				mailbox.ExpiresAt = expiresAt
 				mailboxes[index] = mailbox
 			}
 		}()

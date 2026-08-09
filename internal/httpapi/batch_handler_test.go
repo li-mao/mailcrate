@@ -318,7 +318,7 @@ func newBatchAPIHarness(t *testing.T, role domain.Role) batchAPIHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batches, err := service.NewBatchService(database, timeSource, "mail.test", service.ProtocolConfig{
+	batches, err := service.NewBatchService(database, timeSource, "mail.test", testQuotaPolicy, service.ProtocolConfig{
 		SMTPHostname: "smtp.mail.test", IMAPHostname: "imap.mail.test",
 	})
 	if err != nil {
