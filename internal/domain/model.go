@@ -89,6 +89,14 @@ type UnitRedemption struct {
 	RedeemedAt time.Time
 }
 
+// QuotaPolicy carries the performance-tunable sending limits. Values must be
+// positive; MaxSendingMultiplier caps the daily/hourly multiplier (1 + units).
+type QuotaPolicy struct {
+	MailboxHourlyBase    int
+	MailboxDailyUnitBase int
+	MaxSendingMultiplier int
+}
+
 // AuditEvent records a security-relevant control-plane action. Metadata must
 // never contain credentials, plaintext codes, or message content.
 type AuditEvent struct {

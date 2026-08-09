@@ -341,3 +341,28 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("BOOTSTRAP_USER_3_USERNAME", "user-3")
 	t.Setenv("BOOTSTRAP_USER_3_PASSWORD", "user-3-password")
 }
+
+func TestLoadReadsQuotaPolicy(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("MAILBOX_HOURLY_BASE", "30")
+	t.Setenv("MAILBOX_DAILY_UNIT_BASE", "200")
+	t.Setenv("MAX_SENDING_MULTIPLIER", "5")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.MailboxHourlyBase != 30 || config.MailboxDailyUnitBase != 200 || config.MaxSendingMultiplier != 5 {
+		t.Fatalf("quota policy = %d/%d/%d", config.MailboxHourlyBase, config.MailboxDailyUnitBase, config.MaxSendingMultiplier)
+	}
+}
+
+func TestLoadDefaultsQuotaPolicy(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.MailboxHourlyBase != 15 || config.MailboxDailyUnitBase != 100 || config.MaxSendingMultiplier != 3 {
+		t.Fatalf("default quota policy = %d/%d/%d", config.MailboxHourlyBase, config.MailboxDailyUnitBase, config.MaxSendingMultiplier)
+	}
+}

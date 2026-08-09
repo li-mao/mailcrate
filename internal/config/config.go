@@ -25,6 +25,9 @@ type Config struct {
 	IMAPPort             int
 	SMTPMaxConnections   int
 	IMAPMaxConnections   int
+	MailboxHourlyBase    int
+	MailboxDailyUnitBase int
+	MaxSendingMultiplier int
 	ProtocolTLSCert      string
 	ProtocolTLSKey       string
 	TursoURL             string
@@ -64,6 +67,9 @@ func Load() (Config, error) {
 		IMAPPort:             envIntOr("IMAP_PORT", 993),
 		SMTPMaxConnections:   envIntOr("SMTP_MAX_CONNECTIONS", 32),
 		IMAPMaxConnections:   envIntOr("IMAP_MAX_CONNECTIONS", 64),
+		MailboxHourlyBase:    envIntOr("MAILBOX_HOURLY_BASE", 15),
+		MailboxDailyUnitBase: envIntOr("MAILBOX_DAILY_UNIT_BASE", 100),
+		MaxSendingMultiplier: envIntOr("MAX_SENDING_MULTIPLIER", 3),
 		ProtocolTLSCert:      os.Getenv("PROTOCOL_TLS_CERT"),
 		ProtocolTLSKey:       os.Getenv("PROTOCOL_TLS_KEY"),
 		TursoURL:             os.Getenv("TURSO_URL"),
@@ -81,6 +87,9 @@ func Load() (Config, error) {
 
 	if err := validateAppEnv(config.AppEnv); err != nil {
 		return Config{}, err
+	}
+	if config.MailboxHourlyBase < 1 || config.MailboxDailyUnitBase < 1 || config.MaxSendingMultiplier < 1 {
+		return Config{}, fmt.Errorf("MAILBOX_HOURLY_BASE, MAILBOX_DAILY_UNIT_BASE, MAX_SENDING_MULTIPLIER must be positive")
 	}
 	if config.AppEnv == "development" {
 		return config, nil
