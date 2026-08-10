@@ -55,7 +55,7 @@ func TestMigration010MergesMailboxIdentityWithLocalPart(t *testing.T) {
 			t.Fatalf("seed %q: %v", statement.query, err)
 		}
 	}
-	if err := Migrate(ctx, database); err != nil {
+	if err := Migrate(ctx, database, true); err != nil {
 		t.Fatal(err)
 	}
 	var id, nickname string

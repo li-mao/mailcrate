@@ -42,8 +42,9 @@ func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create libsql connector: %w", err)
 	}
-	db := sql.OpenDB(foreignKeyConnector{Connector: connector})
-	if err := Migrate(ctx, db); err != nil {
+	local := strings.HasPrefix(databaseURL, "file:")
+	db := sql.OpenDB(foreignKeyConnector{Connector: connector, local: local})
+	if err := Migrate(ctx, db, local); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -1411,6 +1412,7 @@ func optionalTime(value *time.Time) any {
 // than relying on one pooled connection remaining alive.
 type foreignKeyConnector struct {
 	driver.Connector
+	local bool
 }
 
 func (c foreignKeyConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -1418,14 +1420,17 @@ func (c foreignKeyConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := initializeConnection(ctx, conn); err != nil {
+	if err := initializeConnection(ctx, conn, c.local); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	return conn, nil
 }
 
-func initializeConnection(ctx context.Context, conn driver.Conn) error {
+func initializeConnection(ctx context.Context, conn driver.Conn, local bool) error {
+	if !local {
+		return nil
+	}
 	if err := executeDriverStatement(ctx, conn, `PRAGMA busy_timeout = 5000`); err != nil {
 		return fmt.Errorf("set busy timeout: %w", err)
 	}

@@ -257,7 +257,7 @@ func TestMigrateIsSafeWhenStoresStartConcurrently(t *testing.T) {
 		go func(database *sql.DB) {
 			defer workers.Done()
 			<-start
-			errs <- Migrate(context.Background(), database)
+			errs <- Migrate(context.Background(), database, true)
 		}(database)
 	}
 	close(start)
@@ -310,7 +310,7 @@ func TestFormalActivationMigrationsRepairLegacyDatabaseWithoutLifetimeIndex(t *t
 		t.Fatal(err)
 	}
 
-	if err := Migrate(ctx, database); err != nil {
+	if err := Migrate(ctx, database, true); err != nil {
 		t.Fatal(err)
 	}
 	var tableCount, indexCount int
@@ -362,7 +362,7 @@ func TestMigrationDropsFormalLifetimeIndexFromVersion004Database(t *testing.T) {
 		t.Fatalf("pre-upgrade lifetime indexes = %d, want 1", indexCount)
 	}
 
-	if err := Migrate(ctx, database); err != nil {
+	if err := Migrate(ctx, database, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.QueryRowContext(ctx, `
@@ -414,7 +414,7 @@ func TestMigration006RejectsLegacyExtensionWithoutChangingMeaning(t *testing.T) 
 	database := openDatabaseAtVersion005(t)
 	seedVersion005Lifecycle(t, database, "extension")
 
-	err := Migrate(context.Background(), database)
+	err := Migrate(context.Background(), database, true)
 	if err == nil {
 		t.Fatal("expected legacy extension migration rejection")
 	}
@@ -491,7 +491,7 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 		}
 	}
 
-	if err := Migrate(ctx, database); err != nil {
+	if err := Migrate(ctx, database, true); err != nil {
 		t.Fatal(err)
 	}
 

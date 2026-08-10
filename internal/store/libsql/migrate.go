@@ -89,9 +89,9 @@ var migrations = []migration{
 // Migrate applies the versioned control-plane schema. Each attempt obtains an
 // immediate SQLite write lock before it creates or reads the migration ledger,
 // so concurrent control-plane instances cannot observe an unrecorded schema.
-func Migrate(ctx context.Context, db *sql.DB) error {
+func Migrate(ctx context.Context, db *sql.DB, local bool) error {
 	for attempt := 0; attempt < 5; attempt++ {
-		err := migrateOnce(ctx, db)
+		err := migrateOnce(ctx, db, local)
 		if err == nil {
 			return nil
 		}
@@ -107,13 +107,13 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func migrateOnce(ctx context.Context, db *sql.DB) error {
+func migrateOnce(ctx context.Context, db *sql.DB, local bool) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("open migration connection: %w", err)
 	}
 	defer conn.Close()
-	if err := enableForeignKeys(ctx, conn); err != nil {
+	if err := enableForeignKeys(ctx, conn, local); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
@@ -174,7 +174,10 @@ func migrateOnce(ctx context.Context, db *sql.DB) error {
 func enableForeignKeys(ctx context.Context, conn interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) error {
+}, local bool) error {
+	if !local {
+		return nil
+	}
 	if _, err := conn.ExecContext(ctx, `PRAGMA busy_timeout = 5000`); err != nil {
 		return fmt.Errorf("set busy timeout: %w", err)
 	}
