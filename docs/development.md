@@ -75,6 +75,13 @@ daily base per five-mailbox unit, and `MAX_SENDING_MULTIPLIER` (default 3)
 caps the sending multiplier (sending units are capped at multiplier minus
 one). Raise them as machine capacity grows.
 
+`ADMIN_STATS_INTERVAL` (default `5m`) controls how often the admin runtime
+panel refreshes its snapshot (Redis/database counts, CPU, disk).
+
+Production requires `TURSO_URL` to be a remote `libsql://` (or `https://`)
+database and `REDIS_URL` to be `rediss://` with TLS; local `file:` databases
+and plain `redis://` are development-only.
+
 Exactly four initial accounts are configured with:
 
 - `BOOTSTRAP_ADMIN_USERNAME` and `BOOTSTRAP_ADMIN_PASSWORD`;

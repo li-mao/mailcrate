@@ -37,16 +37,40 @@ deploy/rollback.sh --list                        # 查看可用版本
 sudo deploy/rollback.sh 2026-08-09-0e28f9b       # 切回旧版本并重启
 ```
 
-首次部署步骤：
+首次部署（一键脚本，脚本幂等可重跑）：
 
-1. 创建专用用户与目录，初始化第一个 `releases/<版本>` 与 `current` 软链；
-2. 把环境变量写入 `/etc/mailcrate.env`（`APP_ENV=production`，生产校验要求
-   的全部变量，见 `docs/development.md`）；
-3. 安装并启动 `deploy/mailcrate.service`：
-   `sudo cp deploy/mailcrate.service /etc/systemd/system/ && sudo systemctl enable --now mailcrate`；
-4. 配置 Caddy（`deploy/Caddyfile`）并 `systemctl reload caddy`；
-5. 用 `curl https://mailcrate.dev/health/ready` 与
-   `openssl s_client -starttls smtp -connect smtp.mailcrate.dev:2525` 验证。
+1. 准备 stage 目录 `/home/<user>/mailcrate/stage/`，放入：
+   - 版本目录 `<releases>/<版本>/`（`mailcrate` 二进制 + `web/dist/`）；
+   - `env.prod`（生产环境变量，见 `docs/development.md`）；
+   - `deploy/setup.sh`、`deploy/Caddyfile`、`deploy/mailcrate.service`；
+2. 执行 `sudo bash /home/<user>/mailcrate/stage/setup.sh`，脚本会自动：
+   - 安装 certbot 与 Caddy（Debian 13 无 Caddy 软件源，使用 GitHub release 二进制）；
+   - 用 HTTP-01 为三个域名签发 Let's Encrypt 证书；
+   - 给服务用户开放证书读取权限并写入续期钩子；
+   - 建 `/opt/mailcrate/releases/<版本>` 与 `current` 软链、写 `/etc/mailcrate.env`；
+   - 安装并启动 Caddy 与 mailcrate（systemd）。
+
+验证：
+
+```sh
+curl https://mailcrate.dev/health/ready
+openssl s_client -starttls smtp -connect smtp.mailcrate.dev:2525 -servername smtp.mailcrate.dev
+openssl s_client -connect imap.mailcrate.dev:1143 -servername imap.mailcrate.dev
+```
+
+登录可用 `admin` 或 `user1` 从 `https://mailcrate.dev` 验证。
+
+更新与回退：
+
+```sh
+# 构建并同步到服务器 stage 的版本目录
+make build
+scp build/mailcrate <user>@<host>:mailcrate/stage/<版本>/mailcrate
+# 重跑一键脚本（重新复制并重启）
+sudo bash /home/<user>/mailcrate/stage/setup.sh
+```
+
+回退使用 `deploy/rollback.sh`（见上文）。
 
 说明与注意事项：
 
@@ -56,13 +80,19 @@ sudo deploy/rollback.sh 2026-08-09-0e28f9b       # 切回旧版本并重启
 - 回退只回退代码：迁移均为增量（加表/加列），旧代码可安全运行在新 schema 上。
   若某次发布包含破坏性/不可逆的数据改动，发布前先备份数据库
   （Turso 快照/导出），并谨慎评估“只回退代码”是否足够。
+- 服务用户必须能读取证书私钥：`deploy/setup.sh` 会把 `/etc/letsencrypt/archive/<域名>/`
+  目录设为 750、`.pem` 文件设为 640 且属组为 `mailcrate`，续期钩子会保持这些权限；
+  手动配置时不要漏掉这一项。
 
 ## 组件
 
 - **Caddy**（可选，负责 Web 反代与 HTTP 层安全头）。
 - **mailcrate.dev 进程**：监听 HTTP（默认 8080）、SMTP（2525 STARTTLS）、
   IMAP（1143 隐式 TLS）。
-- **Turso / Redis**：共享持久化与 Session/配额，与本地开发一致。
+- **Turso / Redis**：共享持久化与 Session/配额。生产校验要求
+  `TURSO_URL` 为远程 `libsql://`（或 `https://`）地址、`REDIS_URL` 为 `rediss://`
+  （TLS）；本地 `file:` 库与明文 `redis://` 仅限开发模式。
+  应用对远程 Turso 会自动跳过本地 SQLite 的 PRAGMA 初始化。
 
 ## DNS
 
@@ -74,36 +104,40 @@ sudo deploy/rollback.sh 2026-08-09-0e28f9b       # 切回旧版本并重启
 
 ## 证书
 
-使用 certbot 的 DNS-01 挑战签发通配符证书（一条 TXT 记录验证，覆盖
-`mailcrate.dev`、`smtp.`、`imap.` 三个主机名）：
+一键脚本使用 certbot 的 HTTP-01 挑战（standalone）为三个域名签发证书，
+需要 80 端口空闲且 DNS 已指向本机：
 
 ```sh
-sudo certbot certonly --manual --preferred-challenges dns \
-  -d mailcrate.dev -d '*.mailcrate.dev'
+sudo certbot certonly --standalone --non-interactive --agree-tos -m <邮箱> \
+  -d mailcrate.dev -d smtp.mailcrate.dev -d imap.mailcrate.dev
 ```
 
-证书位于 `/etc/letsencrypt/live/mailcrate.dev/`。应用环境变量：
+如需通配符（`*.mailcrate.dev`），可改用 DNS-01 挑战（一条 TXT 记录验证）。
+证书位于 `/etc/letsencrypt/live/mailcrate.dev/`（归档在
+`/etc/letsencrypt/archive/mailcrate.dev/`）。应用环境变量：
 
 ```sh
 PROTOCOL_TLS_CERT=/etc/letsencrypt/live/mailcrate.dev/fullchain.pem
 PROTOCOL_TLS_KEY=/etc/letsencrypt/live/mailcrate.dev/privkey.pem
 ```
 
-续期后需要重启应用加载新证书；可在 certbot renew hook 中加入
-`systemctl restart mailcrate`。
+续期后需要重启应用加载新证书；`deploy/setup.sh` 已配置 renew hook，
+它会先恢复证书文件权限，再重启 `mailcrate`、`caddy`（及本地 Redis）。
 
 ## Caddy（Web 反代）
 
 参考 `deploy/Caddyfile`：Caddy 复用同一份证书文件，把
 `https://mailcrate.dev` 转发到本机 8080。Caddy 只在证书文件变化时需要
-reload（`systemctl reload caddy`）。
+reload（`systemctl reload caddy`）。`deploy/setup.sh` 会在 Debian 13 上从
+GitHub release 安装 Caddy 二进制并注册 systemd 单元（官方 apt 仓库尚未覆盖 trixie）。
 
 ## systemd
 
-参考 `deploy/mailcrate.service`：以专用用户运行、限制系统调用。
-2525/1143 是非特权端口，无需 root 或 `CAP_NET_BIND_SERVICE`。环境变量放在
-`/etc/mailcrate.env`（参考 `docs/development.md` 的变量清单，`APP_ENV`
-必须为 `production`，并设置生产校验要求的全部变量）。
+参考 `deploy/mailcrate.service`：以专用用户 `mailcrate` 运行、限制系统调用。
+`WorkingDirectory=/opt/mailcrate/current`，2525/1143 是非特权端口，无需 root 或
+`CAP_NET_BIND_SERVICE`。环境变量放在 `/etc/mailcrate.env`（640 root:mailcrate，
+参考 `docs/development.md` 的变量清单，`APP_ENV` 必须为 `production`，
+并设置生产校验要求的全部变量）。
 
 ## 扩容
 
