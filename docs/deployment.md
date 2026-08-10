@@ -3,8 +3,8 @@
 ## 组件
 
 - **Caddy**（可选，负责 Web 反代与 HTTP 层安全头）。
-- **mailcrate.dev 进程**：监听 HTTP（默认 8080）、SMTP（587 STARTTLS）、
-  IMAP（993 隐式 TLS）。
+- **mailcrate.dev 进程**：监听 HTTP（默认 8080）、SMTP（2525 STARTTLS）、
+  IMAP（1143 隐式 TLS）。
 - **Turso / Redis**：共享持久化与 Session/配额，与本地开发一致。
 
 ## DNS
@@ -43,8 +43,8 @@ reload（`systemctl reload caddy`）。
 
 ## systemd
 
-参考 `deploy/mailcrate.service`：以专用用户运行、限制系统调用、授予
-`CAP_NET_BIND_SERVICE`（587/993 是特权端口）。环境变量放在
+参考 `deploy/mailcrate.service`：以专用用户运行、限制系统调用。
+2525/1143 是非特权端口，无需 root 或 `CAP_NET_BIND_SERVICE`。环境变量放在
 `/etc/mailcrate.env`（参考 `docs/development.md` 的变量清单，`APP_ENV`
 必须为 `production`，并设置生产校验要求的全部变量）。
 

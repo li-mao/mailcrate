@@ -95,8 +95,8 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 		ID: batch.ID, Kind: batch.Kind, CreatedAt: batch.CreatedAt.UTC(), ExpiresAt: batch.ExpiresAt.UTC(),
 		Mailboxes: mailboxViews, Quota: quotaFor(batch.Kind),
 		Thunderbird: ThunderbirdConfig{
-			SMTPHostname: protocol.SMTPHostname, SMTPPort: protocolPort(protocol.SMTPPort, 587), SMTPEncryption: "starttls",
-			IMAPHostname: protocol.IMAPHostname, IMAPPort: protocolPort(protocol.IMAPPort, 993), IMAPEncryption: "tls",
+			SMTPHostname: protocol.SMTPHostname, SMTPPort: protocolPort(protocol.SMTPPort, 2525), SMTPEncryption: "starttls",
+			IMAPHostname: protocol.IMAPHostname, IMAPPort: protocolPort(protocol.IMAPPort, 1143), IMAPEncryption: "tls",
 		},
 	}
 	if batch.Kind == domain.BatchFormal {

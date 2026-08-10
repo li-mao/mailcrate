@@ -64,9 +64,9 @@ func TestEnsureTrialCreatesExactlyTwoMailboxes(t *testing.T) {
 	if view.Quota.MailboxHourlyLimit != 5 || view.Quota.BatchLifetimeLimit != 20 || view.Quota.BatchDailyLimit != 0 {
 		t.Fatalf("trial quota = %#v", view.Quota)
 	}
-	if view.Thunderbird.SMTPHostname != "smtp.mail.test" || view.Thunderbird.SMTPPort != 587 ||
+	if view.Thunderbird.SMTPHostname != "smtp.mail.test" || view.Thunderbird.SMTPPort != 2525 ||
 		view.Thunderbird.SMTPEncryption != "starttls" || view.Thunderbird.IMAPHostname != "imap.mail.test" ||
-		view.Thunderbird.IMAPPort != 993 || view.Thunderbird.IMAPEncryption != "tls" {
+		view.Thunderbird.IMAPPort != 1143 || view.Thunderbird.IMAPEncryption != "tls" {
 		t.Fatalf("Thunderbird config = %#v", view.Thunderbird)
 	}
 

@@ -50,7 +50,7 @@ Set the application-wide mailbox connection metadata with:
 - `SMTP_ADDR` and `IMAP_ADDR`, for listener addresses (development defaults
   are `:2525` and `:1143`);
 - `SMTP_PORT` and `IMAP_PORT`, for the ports advertised to clients (defaults
-  are `587` and `993`).
+  are `2525` and `1143`).
 
 These hostnames are returned to every batch and are not tied to an application
 instance. DNS remains an operator responsibility. Production requires
