@@ -19,10 +19,18 @@ ENV_FILE=/etc/mailcrate.env
 
 echo "==> release: $RELEASE"
 
-# 1. Packages
+# 1. Packages. Local Redis is only needed when REDIS_URL targets mailcrate.dev.
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y redis-server certbot
+apt-get install -y certbot
+REDIS_URL_FROM_ENV=$(grep -E '^REDIS_URL=' "$STAGE/env.prod" | head -1 | cut -d= -f2- || true)
+NEED_LOCAL_REDIS=0
+case "$REDIS_URL_FROM_ENV" in
+  rediss://*@mailcrate.dev:*) NEED_LOCAL_REDIS=1 ;;
+esac
+if [[ $NEED_LOCAL_REDIS -eq 1 ]]; then
+  apt-get install -y redis-server
+fi
 
 # 2. Caddy binary (Cloudsmith repo does not cover trixie, so use the release tarball)
 if ! command -v caddy >/dev/null 2>&1; then
@@ -62,13 +70,15 @@ fi
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/mailcrate.sh <<'EOF'
 #!/usr/bin/env bash
-systemctl restart mailcrate redis-server caddy
+systemctl restart mailcrate caddy 2>/dev/null || true
+systemctl restart redis-server 2>/dev/null || true
 EOF
 chmod +x /etc/letsencrypt/renewal-hooks/deploy/mailcrate.sh
 
 # 4. Redis TLS on 6379 using the same certificate
-if ! grep -q "mailcrate TLS listener" /etc/redis/redis.conf; then
-  cat >> /etc/redis/redis.conf <<EOF
+if [[ $NEED_LOCAL_REDIS -eq 1 ]]; then
+  if ! grep -q "mailcrate TLS listener" /etc/redis/redis.conf; then
+    cat >> /etc/redis/redis.conf <<EOF
 
 # mailcrate TLS listener
 port 0
@@ -77,9 +87,10 @@ tls-cert-file /etc/letsencrypt/live/$DOMAIN/fullchain.pem
 tls-key-file /etc/letsencrypt/live/$DOMAIN/privkey.pem
 tls-auth-clients no
 EOF
+  fi
+  systemctl enable redis-server
+  systemctl restart redis-server
 fi
-systemctl enable redis-server
-systemctl restart redis-server
 
 # 5. App layout
 id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" "$APP_USER"
