@@ -26,6 +26,7 @@ type Config struct {
 	DatabaseReadiness ReadinessChecker
 	RedisReadiness    ReadinessChecker
 	ReadinessTimeout  time.Duration
+	Stats             AdminStatsProvider
 	Static            http.Handler
 }
 
@@ -54,6 +55,7 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 		redis:    configuration.RedisReadiness,
 		timeout:  configuration.ReadinessTimeout,
 	}
+	adminStats := &adminStatsHandler{auth: auth, stats: configuration.Stats}
 	webRoutes := http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/session":
@@ -66,6 +68,8 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 			codeHandler.generate(response, request)
 		case "/api/v1/admin/users":
 			adminUsers.collection(response, request)
+		case "/api/v1/admin/stats":
+			adminStats.snapshot(response, request)
 		case "/api/v1/admin/audit-events":
 			if audits == nil {
 				writeAPIError(response, request, http.StatusNotFound, "not_found", "resource not found")

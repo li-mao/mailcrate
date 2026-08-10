@@ -41,6 +41,23 @@ type AdminUserMetadata struct {
 	Batch     *AdminBatchMetadata
 }
 
+// DatabaseStats is a snapshot of row counts and physical database size used
+// by the admin runtime panel.
+type DatabaseStats struct {
+	SizeBytes       int64 `json:"size_bytes"`
+	Users           int64 `json:"users"`
+	Admins          int64 `json:"admins"`
+	Batches         int64 `json:"batches"`
+	FormalBatches   int64 `json:"formal_batches"`
+	TrialBatches    int64 `json:"trial_batches"`
+	Mailboxes       int64 `json:"mailboxes"`
+	Messages        int64 `json:"messages"`
+	ActivationCodes int64 `json:"activation_codes"`
+	RedeemedCodes   int64 `json:"redeemed_codes"`
+	UnitRedemptions int64 `json:"unit_redemptions"`
+	AuditEvents     int64 `json:"audit_events"`
+}
+
 // Store executes a function in one database transaction.
 type Store interface {
 	WithTx(context.Context, func(Tx) error) error
@@ -54,6 +71,7 @@ type Store interface {
 	InsertAuditEvent(context.Context, domain.AuditEvent) error
 	ListAuditEvents(context.Context, int, int) ([]domain.AuditEvent, int, error)
 	PruneAuditEvents(context.Context, time.Time) (int, error)
+	DatabaseStats(context.Context) (DatabaseStats, error)
 }
 
 // Tx is the transaction boundary needed by assignment, lifecycle, and

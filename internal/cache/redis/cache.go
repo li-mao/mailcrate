@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/limao/mailcrate/internal/cache"
@@ -64,6 +66,13 @@ type Cache struct {
 }
 
 var _ cache.Cache = (*Cache)(nil)
+
+// Stats is a lightweight Redis runtime snapshot used by the admin panel.
+type Stats struct {
+	UsedMemoryBytes  int64 `json:"used_memory_bytes"`
+	ConnectedClients int64 `json:"connected_clients"`
+	Keys             int64 `json:"keys"`
+}
 
 // New constructs a pooled cache client from redis:// or rediss://. It does not
 // connect until the first command; go-redis configures TLS 1.2+ for rediss.
@@ -198,6 +207,41 @@ func (c *Cache) Close() error {
 // or command error to the HTTP boundary.
 func (c *Cache) Ping(ctx context.Context) error {
 	return mapCommandError(ctx, c.client.Ping(ctx).Err())
+}
+
+// Stats samples Redis INFO and key count. Fields absent from the INFO reply
+// (for example on limited managed endpoints) are reported as zero.
+func (c *Cache) Stats(ctx context.Context) (Stats, error) {
+	info, err := c.client.Info(ctx).Result()
+	if err != nil {
+		return Stats{}, errCommand
+	}
+	keys, err := c.client.DBSize(ctx).Result()
+	if err != nil {
+		return Stats{}, errCommand
+	}
+	stats := Stats{Keys: keys}
+	for _, line := range strings.Split(info, "\n") {
+		key, value, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "used_memory":
+			stats.UsedMemoryBytes = parseInfoInt(value)
+		case "connected_clients":
+			stats.ConnectedClients = parseInfoInt(value)
+		}
+	}
+	return stats, nil
+}
+
+func parseInfoInt(value string) int64 {
+	parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return parsed
 }
 
 func mapCommandError(ctx context.Context, err error) error {

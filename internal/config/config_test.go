@@ -3,7 +3,31 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestLoadReadsAdminStatsInterval(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("ADMIN_STATS_INTERVAL", "2m")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.AdminStatsInterval != 2*time.Minute {
+		t.Fatalf("admin stats interval = %v, want 2m", config.AdminStatsInterval)
+	}
+}
+
+func TestLoadDefaultsAdminStatsInterval(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.AdminStatsInterval != 5*time.Minute {
+		t.Fatalf("default admin stats interval = %v, want 5m", config.AdminStatsInterval)
+	}
+}
 
 func TestLoadRejectsMissingSecrets(t *testing.T) {
 	t.Setenv("APP_ENV", "production")

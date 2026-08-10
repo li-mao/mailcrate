@@ -1683,3 +1683,23 @@ func TestCleanupExpiredMailboxes(t *testing.T) {
 		t.Fatalf("remaining mailboxes = %d, want 1", remaining)
 	}
 }
+
+func TestDatabaseStatsCountsRowsAndReportsSize(t *testing.T) {
+	db := openTestStore(t)
+	user := insertUser(t, db, domain.RoleUser)
+	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
+
+	stats, err := db.DatabaseStats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Users != 1 || stats.Admins != 0 || stats.Batches != 1 || stats.FormalBatches != 1 || stats.TrialBatches != 0 {
+		t.Fatalf("user/batch counts = %#v", stats)
+	}
+	if stats.Mailboxes != 0 || stats.Messages != 0 || stats.ActivationCodes != 0 || stats.RedeemedCodes != 0 || stats.UnitRedemptions != 0 || stats.AuditEvents != 0 {
+		t.Fatalf("unexpected non-zero counts = %#v", stats)
+	}
+	if stats.SizeBytes <= 0 {
+		t.Fatalf("database size = %d, want positive", stats.SizeBytes)
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +44,7 @@ type Application struct {
 	cleanup            func(context.Context)
 	reconcile          func(context.Context)
 	metrics            *metrics.Metrics
+	stats              *service.StatsService
 
 	closeOnce sync.Once
 	closeErr  error
@@ -124,6 +127,10 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(fmt.Errorf("construct capacity service"))
 	}
 	capacity.WithAudit(audit)
+	statsService, err := service.NewStatsService(database, sessionCache, configuration.AdminStatsInterval, statsDataDir(configuration.TursoURL))
+	if err != nil {
+		return fail(fmt.Errorf("construct stats service"))
+	}
 	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy)
 	smtpProtocol := smtpserver.NewServer(mailService)
 	imapProtocol := imapserver.NewServer(mailService, database)
@@ -150,7 +157,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 		TOTP: totps, Audit: audit, Metrics: registry,
 		DatabaseReadiness: database, RedisReadiness: sessionCache,
-		Static: static,
+		Stats: statsService, Static: static,
 	})
 	return &Application{handler: handler, database: database, cache: sessionCache,
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
@@ -158,7 +165,21 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		imapMaxConnections: configuration.IMAPMaxConnections,
 		cleanup:            newBatchCleanupWorker(database, timeSource.Now, time.Minute),
 		reconcile:          newQuotaReconcilerWorker(mailService, 5*time.Minute),
-		metrics:            registry}, nil
+		metrics:            registry, stats: statsService}, nil
+}
+
+func statsDataDir(tursoURL string) string {
+	if !strings.HasPrefix(tursoURL, "file:") {
+		return "."
+	}
+	path := strings.TrimPrefix(tursoURL, "file:")
+	if index := strings.IndexByte(path, '?'); index >= 0 {
+		path = path[:index]
+	}
+	if path == "" {
+		return "."
+	}
+	return filepath.Dir(path)
 }
 
 // configureProtocolTLS enables TLS on both protocol servers whenever
@@ -204,6 +225,9 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 	}
 	if a.reconcile != nil {
 		go a.reconcile(ctx)
+	}
+	if a.stats != nil {
+		go a.stats.Run(ctx)
 	}
 	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
 }

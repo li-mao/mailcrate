@@ -19,8 +19,23 @@ interface AuditEvent {
   id: string; actor_username?: string; action: string;
   subject_type: string; subject_id: string; created_at: string
 }
+interface AdminStats {
+  generated_at: string
+  interval_seconds: number
+  redis: { used_memory_bytes: number; connected_clients: number; keys: number }
+  database: {
+    size_bytes: number; users: number; admins: number; batches: number;
+    formal_batches: number; trial_batches: number; mailboxes: number; messages: number;
+    activation_codes: number; redeemed_codes: number; unit_redemptions: number; audit_events: number
+  }
+  runtime: { cpu_percent: number; cores: number; memory_bytes: number }
+  disk: { total_bytes: number; used_bytes: number; available_bytes: number }
+}
 
 const users = ref<AdminUser[]>([])
+const stats = ref<AdminStats | null>(null)
+const statsLoading = ref(false)
+const statsError = ref('')
 const userTotal = ref(0)
 const userOffset = ref(0)
 const userQuery = ref('')
@@ -69,6 +84,25 @@ function errorText(caught: unknown) {
 async function load() {
   error.value = ''
   await loadUsers()
+  await loadStats()
+}
+async function loadStats() {
+  statsLoading.value = true
+  statsError.value = ''
+  try {
+    const response = await apiRequest<{ stats: AdminStats }>('/api/v1/admin/stats')
+    stats.value = response.stats
+  } catch (caught) {
+    statsError.value = errorText(caught)
+  } finally {
+    statsLoading.value = false
+  }
+}
+function formatBytes(value: number): string {
+  if (value >= 1 << 30) return `${(value / (1 << 30)).toFixed(1)} GB`
+  if (value >= 1 << 20) return `${(value / (1 << 20)).toFixed(1)} MB`
+  if (value >= 1 << 10) return `${(value / (1 << 10)).toFixed(1)} KB`
+  return `${value} B`
 }
 async function loadUsers() {
   userBusy.value = true
@@ -260,6 +294,30 @@ onMounted(async () => {
     <div v-if="error" class="notice error" role="alert"><AlertCircle :size="17" />{{ error }}</div>
     <div v-if="loading" class="loading" role="status">正在读取运行数据...</div>
     <template v-else>
+      <section class="panel" aria-labelledby="stats-title">
+        <header class="section-header">
+          <div><p class="eyebrow">运行数据</p><h2 id="stats-title">系统资源与统计</h2></div>
+          <button class="button secondary" type="button" :disabled="statsLoading" @click="loadStats">刷新</button>
+        </header>
+        <template v-if="stats">
+          <div class="stats-grid">
+            <div class="stats-card"><span>CPU</span><strong>{{ stats.runtime.cpu_percent.toFixed(1) }}%</strong><small>{{ stats.runtime.cores }} 核 / 进程内存 {{ formatBytes(stats.runtime.memory_bytes) }}</small></div>
+            <div class="stats-card"><span>Redis</span><strong>{{ formatBytes(stats.redis.used_memory_bytes) }}</strong><small>{{ stats.redis.keys }} 键 / {{ stats.redis.connected_clients }} 连接</small></div>
+            <div class="stats-card"><span>磁盘</span><strong>{{ formatBytes(stats.disk.used_bytes) }} 已用</strong><small>可用 {{ formatBytes(stats.disk.available_bytes) }} / 共 {{ formatBytes(stats.disk.total_bytes) }}</small></div>
+            <div class="stats-card"><span>数据库</span><strong>{{ formatBytes(stats.database.size_bytes) }}</strong><small>{{ stats.database.batches }} 批次 / {{ stats.database.mailboxes }} 邮箱</small></div>
+          </div>
+          <div class="stats-counts">
+            <span>用户 {{ stats.database.users }}</span>
+            <span>批次 {{ stats.database.batches }}（试用 {{ stats.database.trial_batches }} / 正式 {{ stats.database.formal_batches }}）</span>
+            <span>邮箱 {{ stats.database.mailboxes }}</span>
+            <span>消息 {{ stats.database.messages }}</span>
+            <span>兑换码 {{ stats.database.activation_codes }}（已用 {{ stats.database.redeemed_codes }}）</span>
+            <span>审计 {{ stats.database.audit_events }}</span>
+          </div>
+          <p class="muted stats-updated">更新于 {{ localTime(stats.generated_at) }}（每 {{ Math.max(1, Math.round(stats.interval_seconds / 60)) }} 分钟自动更新）</p>
+        </template>
+        <p v-if="statsError" class="notice error" role="alert">{{ statsError }}</p>
+      </section>
       <section class="panel activation-code-panel" aria-labelledby="activation-code-title">
         <header class="section-header"><div><p class="eyebrow">一次性凭证</p><h2 id="activation-code-title">生成兑换码</h2></div><KeyRound :size="20" /></header>
         <form class="activation-code-form" @submit.prevent="generateCodes">

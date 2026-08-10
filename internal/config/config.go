@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config contains all process configuration needed by the control plane.
@@ -35,6 +36,7 @@ type Config struct {
 	RedisURL             string
 	SessionSecret        string
 	ActivationCodePepper string
+	AdminStatsInterval   time.Duration
 	BootstrapAdmin       BootstrapUser
 	BootstrapUsers       []BootstrapUser
 }
@@ -77,6 +79,7 @@ func Load() (Config, error) {
 		RedisURL:             os.Getenv("REDIS_URL"),
 		SessionSecret:        os.Getenv("SESSION_SECRET"),
 		ActivationCodePepper: os.Getenv("ACTIVATION_CODE_PEPPER"),
+		AdminStatsInterval:   envDurationOr("ADMIN_STATS_INTERVAL", 5*time.Minute),
 		BootstrapAdmin:       bootstrapUser("BOOTSTRAP_ADMIN"),
 		BootstrapUsers: []BootstrapUser{
 			bootstrapUser("BOOTSTRAP_USER_1"),
@@ -381,6 +384,18 @@ func envOr(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envDurationOr(name string, fallback time.Duration) time.Duration {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
 }
 
 func envIntOr(name string, fallback int) int {

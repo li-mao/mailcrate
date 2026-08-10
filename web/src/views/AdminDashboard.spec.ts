@@ -11,6 +11,18 @@ const sensitiveValues = {
   subject: 'SENSITIVE_SUBJECT_SENTINEL',
 }
 
+const statsSnapshot = {
+  generated_at: '2026-08-01T00:00:00Z', interval_seconds: 300,
+  redis: { used_memory_bytes: 2097152, connected_clients: 1, keys: 2 },
+  database: {
+    size_bytes: 4096, users: 2, admins: 1, batches: 1, formal_batches: 1,
+    trial_batches: 0, mailboxes: 5, messages: 0, activation_codes: 2,
+    redeemed_codes: 1, unit_redemptions: 0, audit_events: 3,
+  },
+  runtime: { cpu_percent: 12.5, cores: 4, memory_bytes: 8388608 },
+  disk: { total_bytes: 1073741824, used_bytes: 1048576, available_bytes: 1072693248 },
+}
+
 const users = [{
   id: 'user-1', username: 'operator', role: 'user', created_at: '2026-07-28T00:00:00Z',
   password_hash: sensitiveValues.passwordHash,
@@ -42,7 +54,7 @@ describe('AdminDashboard', () => {
   }))
 
   it('renders only current user and batch metadata', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length })).mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
     vi.stubGlobal('fetch', fetchMock)
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
@@ -55,7 +67,7 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('邮箱 12 个')).toBeVisible()
     expect(screen.getByText('邮箱单元 2 / 99')).toBeVisible()
     expect(screen.getByText('发件单元 3（今日）')).toBeVisible()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users?limit=20&offset=0&q=', expect.anything())
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       '用户', '角色', '批次', '时间', '容量状态', '额度上限',
@@ -71,6 +83,7 @@ describe('AdminDashboard', () => {
     const code = { id: `code-${kind}`, code: `${kind.toUpperCase()}-CODE`, created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -90,7 +103,7 @@ describe('AdminDashboard', () => {
   })
 
   it.each([0, 101])('does not submit code count %i outside the 1..100 boundary', async (count) => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length })).mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
 
@@ -101,7 +114,7 @@ describe('AdminDashboard', () => {
 
     expect(screen.getByLabelText('生成数量')).toBeInvalid()
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('labels delayed results with the submitted kind when controls change during the request', async () => {
@@ -110,6 +123,7 @@ describe('AdminDashboard', () => {
     const generationResponse = new Promise<Response>((resolve) => { resolveGeneration = resolve })
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockReturnValueOnce(generationResponse)
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -120,7 +134,7 @@ describe('AdminDashboard', () => {
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), '2')
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
 
     await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
     await user.clear(screen.getByLabelText('生成数量'))
@@ -138,6 +152,7 @@ describe('AdminDashboard', () => {
     const code = { id: 'code-1', code: 'DISPLAY-ONCE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -156,6 +171,7 @@ describe('AdminDashboard', () => {
     const code = { id: 'code-copy', code: 'COPY-SENTINEL-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -173,6 +189,7 @@ describe('AdminDashboard', () => {
     const code = { id: 'code-copy-failure', code: 'COPY-FAILURE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -191,6 +208,7 @@ describe('AdminDashboard', () => {
   it('enrolls and confirms two-factor authentication', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ enabled: false }))
       .mockResolvedValueOnce(jsonResponse({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/mailcrate.dev:admin?secret=ABCDEFGHIJKLMNOP' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -217,6 +235,7 @@ describe('AdminDashboard', () => {
     ]
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ events, has_more: false, total: events.length }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -235,6 +254,7 @@ describe('AdminDashboard', () => {
     }))
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const createObjectURL = vi.fn(() => 'blob:test')
@@ -272,6 +292,7 @@ describe('AdminDashboard', () => {
     }))
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -303,6 +324,7 @@ describe('AdminDashboard', () => {
     const page2 = [{ id: 'id-last', username: 'user-last', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null }]
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true, total: 25 }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({ users: page2, has_more: false, total: 25 }))
       .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true, total: 25 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -328,6 +350,7 @@ describe('AdminDashboard', () => {
         has_more: false,
         total: 2,
       }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
       .mockResolvedValueOnce(jsonResponse({
         users: [{ id: 'user-1', username: 'operator', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null }],
         has_more: false,
@@ -343,5 +366,21 @@ describe('AdminDashboard', () => {
     expect(await screen.findByText('operator')).toBeVisible()
     expect(screen.queryByText('zoe')).not.toBeInTheDocument()
     expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/admin/users?limit=20&offset=0&q=oper', expect.anything())
+  })
+
+  it('shows the runtime stats panel', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+
+    expect(await screen.findByText('系统资源与统计')).toBeVisible()
+    expect(screen.getByText('12.5%')).toBeVisible()
+    expect(screen.getByText('2.0 MB')).toBeVisible()
+    expect(screen.getByText(/4 核 \/ 进程内存 8\.0 MB/)).toBeVisible()
+    expect(screen.getByText(/每 5 分钟自动更新/)).toBeVisible()
+    expect(screen.getByText(/用户 2/)).toBeVisible()
   })
 })

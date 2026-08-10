@@ -1051,6 +1051,38 @@ func (s *Store) PruneAuditEvents(ctx context.Context, before time.Time) (int, er
 	return int(changed), nil
 }
 
+// DatabaseStats counts rows across the main tables and reports the physical
+// database size when the SQLite page pragmas are available.
+func (s *Store) DatabaseStats(ctx context.Context) (store.DatabaseStats, error) {
+	var stats store.DatabaseStats
+	var pageCount, pageSize int64
+	counts := []struct {
+		query string
+		dest  *int64
+	}{
+		{`SELECT COUNT(*) FROM users`, &stats.Users},
+		{`SELECT COUNT(*) FROM users WHERE role = 'admin'`, &stats.Admins},
+		{`SELECT COUNT(*) FROM batches`, &stats.Batches},
+		{`SELECT COUNT(*) FROM batches WHERE kind = 'formal'`, &stats.FormalBatches},
+		{`SELECT COUNT(*) FROM batches WHERE kind = 'trial'`, &stats.TrialBatches},
+		{`SELECT COUNT(*) FROM mailboxes`, &stats.Mailboxes},
+		{`SELECT COUNT(*) FROM messages`, &stats.Messages},
+		{`SELECT COUNT(*) FROM activation_codes`, &stats.ActivationCodes},
+		{`SELECT COUNT(*) FROM activation_codes WHERE redeemed_at IS NOT NULL`, &stats.RedeemedCodes},
+		{`SELECT COUNT(*) FROM unit_redemptions`, &stats.UnitRedemptions},
+		{`SELECT COUNT(*) FROM audit_events`, &stats.AuditEvents},
+	}
+	for _, entry := range counts {
+		if err := s.db.QueryRowContext(ctx, entry.query).Scan(entry.dest); err != nil {
+			return store.DatabaseStats{}, fmt.Errorf("count database stats: %w", err)
+		}
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT page_count, page_size FROM pragma_page_count(), pragma_page_size()`).Scan(&pageCount, &pageSize); err == nil {
+		stats.SizeBytes = pageCount * pageSize
+	}
+	return stats, nil
+}
+
 // SetTOTPSecret upserts the TOTP enrollment for a user.
 func (s *Store) SetTOTPSecret(ctx context.Context, userID, secret string, confirmed bool, createdAt time.Time) error {
 	confirmedValue := 0

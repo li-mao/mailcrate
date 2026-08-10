@@ -72,6 +72,26 @@ func TestSessionExpires(t *testing.T) {
 	}
 }
 
+func TestStatsSamplesRedisKeys(t *testing.T) {
+	server := miniredis.RunT(t)
+	cache, err := New("redis://" + server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	if err := server.Set("session:test", "value"); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := cache.Stats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Keys != 1 {
+		t.Fatalf("keys = %d, want 1", stats.Keys)
+	}
+}
+
 // This catches a session deletion that leaves an authenticated token usable.
 func TestDeleteSessionRemovesSession(t *testing.T) {
 	c, _ := newTestCache(t)

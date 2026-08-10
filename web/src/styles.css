@@ -168,8 +168,17 @@ td small { margin-top: 4px; }
 .code-card { padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .code-card h3 { font-size: 14px; margin-bottom: 10px; }
 .code-card pre { margin: 0; padding: 14px; border-radius: 6px; background: #17221d; color: #e8efeb; font-size: 12px; line-height: 1.6; overflow-x: auto; }
+.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stats-card { display: grid; gap: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.stats-card span { color: var(--muted); font-size: 11px; }
+.stats-card strong { font-size: 18px; }
+.stats-card small { color: var(--muted); font-size: 11px; }
+.stats-counts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.stats-counts span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font-size: 11px; }
+.stats-updated { margin: 12px 0 0; font-size: 11px; }
 @media (max-width: 760px) {
   .landing-features, .code-grid { grid-template-columns: 1fr; }
+  .stats-grid { grid-template-columns: 1fr; }
   .landing-hero h1 { font-size: 26px; }
 }
 .login-panel { width: min(410px, 100%); padding: 30px; border: 1px solid var(--line); border-top: 4px solid var(--green); border-radius: 7px; background: var(--surface); box-shadow: 0 12px 36px rgba(18, 35, 27, .09); }
