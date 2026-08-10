@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertCircle, Download, Mail, RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { AlertCircle, Mail, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
 import type { CapacityRedemptionRequest } from '../capacity/form'
 import CapacityManager from '../components/CapacityManager.vue'
@@ -185,7 +185,6 @@ onMounted(async () => {
     <header class="page-header">
       <div><p class="eyebrow">邮箱批次</p><h1>用户控制台</h1><p class="subtitle">管理当前邮箱密码、容量与客户端配置</p></div>
       <div class="header-actions">
-        <button class="button secondary" type="button" :disabled="!batch" aria-label="导出邮箱配置" @click="exportConfiguration"><Download :size="17" />导出配置</button>
         <button class="button secondary" type="button" :disabled="loading || refreshing || mutationBusy" aria-label="刷新批次" @click="refresh">
           <RefreshCw :size="17" :class="{ spinning: refreshing }" />刷新
         </button>
@@ -208,7 +207,7 @@ onMounted(async () => {
             <div><dt>到期时间</dt><dd>{{ localTime(batch.expires_at) }}</dd></div>
           </dl>
         </section>
-        <ThunderbirdConfig :config="batch.thunderbird" />
+        <ThunderbirdConfig :config="batch.thunderbird" :on-export="exportConfiguration" />
       </div>
 
       <MailboxList

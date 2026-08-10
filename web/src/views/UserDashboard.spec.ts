@@ -80,7 +80,7 @@ describe('UserDashboard', () => {
     renderDashboard()
 
     await screen.findByText(trialBatch.mailboxes[0].address)
-    await user.click(screen.getByRole('button', { name: '导出邮箱配置' }))
+    await user.click(screen.getByRole('button', { name: '下载邮箱配置' }))
 
     expect(screen.getByRole('alert')).toHaveTextContent('有 2 个邮箱缺少当前密码，无法导出')
   })
@@ -95,7 +95,7 @@ describe('UserDashboard', () => {
     renderDashboard()
 
     await screen.findByText(formalBatch.mailboxes[0].address)
-    await user.click(screen.getByRole('button', { name: '导出邮箱配置' }))
+    await user.click(screen.getByRole('button', { name: '下载邮箱配置' }))
 
     expect(createObjectURL).toHaveBeenCalledOnce()
     expect(click).toHaveBeenCalledOnce()

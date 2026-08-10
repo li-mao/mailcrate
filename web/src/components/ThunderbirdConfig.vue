@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Server } from 'lucide-vue-next'
+import { Download, Server } from 'lucide-vue-next'
 
 defineProps<{ config: {
   smtp_hostname: string
@@ -8,7 +8,7 @@ defineProps<{ config: {
   imap_hostname: string
   imap_port: number
   imap_encryption: string
-} }>()
+}; onExport?: () => void }>()
 </script>
 
 <template>
@@ -23,5 +23,8 @@ defineProps<{ config: {
       <div><dt>IMAP 服务器</dt><dd class="breakable">{{ config.imap_hostname }}</dd></div>
       <div><dt>IMAP 端口</dt><dd>{{ config.imap_port }} / {{ config.imap_encryption.toUpperCase() }}</dd></div>
     </dl>
+    <div v-if="onExport" class="config-actions">
+      <button class="button secondary" type="button" @click="onExport"><Download :size="17" />下载邮箱配置</button>
+    </div>
   </section>
 </template>
