@@ -80,5 +80,8 @@ await smtp.sendMail({
         </div>
       </div>
     </section>
+    <footer class="landing-footer">
+      <span>问题或建议，请联系 <a href="mailto:me@devbug.site">me@devbug.site</a></span>
+    </footer>
   </main>
 </template>

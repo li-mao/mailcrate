@@ -176,6 +176,8 @@ td small { margin-top: 4px; }
 .stats-counts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .stats-counts span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font-size: 11px; }
 .stats-updated { margin: 12px 0 0; font-size: 11px; }
+.landing-footer { margin-top: 48px; text-align: center; color: var(--muted); font-size: 13px; }
+.landing-footer a { color: var(--green); }
 @media (max-width: 760px) {
   .landing-features, .code-grid { grid-template-columns: 1fr; }
   .stats-grid { grid-template-columns: 1fr; }
