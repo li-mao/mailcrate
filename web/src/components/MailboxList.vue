@@ -69,40 +69,42 @@ async function copyPassword(mailbox: MailboxView) {
         <div class="mailbox-details">
           <span class="breakable">{{ mailbox.address }}</span>
           <small v-if="mailbox.nickname" class="breakable">{{ mailbox.nickname }}</small>
-          <template v-if="mailbox.password">
-            <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
-            <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>
-          </template>
-          <p v-else class="muted password-reset-note">当前密码不可用，请重置密码。</p>
-        </div>
-        <div class="mailbox-actions">
-          <template v-if="mailbox.password">
-            <button
-              class="icon-button"
-              type="button"
-              :aria-label="`${revealed.has(mailbox.id) ? '隐藏' : '显示'} ${mailbox.address} 的密码`"
-              :title="revealed.has(mailbox.id) ? '隐藏密码' : '显示密码'"
-              :disabled="disabled"
-              @click="togglePassword(mailbox.id)"
-            >
-              <EyeOff v-if="revealed.has(mailbox.id)" :size="17" />
-              <Eye v-else :size="17" />
-            </button>
-            <button class="icon-button" type="button" :aria-label="`复制 ${mailbox.address} 的密码`" title="复制密码" :disabled="disabled" @click="copyPassword(mailbox)">
-              <Check v-if="copied === mailbox.id" :size="17" />
-              <Copy v-else :size="17" />
-            </button>
-          </template>
-          <button
-            class="button secondary"
-            type="button"
-            :aria-label="`重置 ${mailbox.address} 的密码`"
-            :aria-busy="resettingMailboxId === mailbox.id"
-            :disabled="disabled"
-            @click="emit('reset', mailbox)"
-          >
-            <KeyRound :size="16" />重置密码
-          </button>
+          <div class="password-row">
+            <template v-if="mailbox.password">
+              <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
+              <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>
+            </template>
+            <p v-else class="muted password-reset-note">当前密码不可用，请重置密码。</p>
+            <span class="password-actions">
+              <template v-if="mailbox.password">
+                <button
+                  class="icon-button"
+                  type="button"
+                  :aria-label="`${revealed.has(mailbox.id) ? '隐藏' : '显示'} ${mailbox.address} 的密码`"
+                  :title="revealed.has(mailbox.id) ? '隐藏密码' : '显示密码'"
+                  :disabled="disabled"
+                  @click="togglePassword(mailbox.id)"
+                >
+                  <EyeOff v-if="revealed.has(mailbox.id)" :size="17" />
+                  <Eye v-else :size="17" />
+                </button>
+                <button class="icon-button" type="button" :aria-label="`复制 ${mailbox.address} 的密码`" title="复制密码" :disabled="disabled" @click="copyPassword(mailbox)">
+                  <Check v-if="copied === mailbox.id" :size="17" />
+                  <Copy v-else :size="17" />
+                </button>
+              </template>
+              <button
+                class="button secondary"
+                type="button"
+                :aria-label="`重置 ${mailbox.address} 的密码`"
+                :aria-busy="resettingMailboxId === mailbox.id"
+                :disabled="disabled"
+                @click="emit('reset', mailbox)"
+              >
+                <KeyRound :size="16" />重置密码
+              </button>
+            </span>
+          </div>
         </div>
       </li>
     </ul>
