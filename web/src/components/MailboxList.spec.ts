@@ -84,4 +84,13 @@ describe('MailboxList', () => {
     await user.click(screen.getByRole('button', { name: '上一页' }))
     expect(screen.getByText('box-0@mail.test')).toBeVisible()
   })
+
+  it('shows the export button in the quota strip and fires onExport', async () => {
+    const user = userEvent.setup()
+    const onExport = vi.fn()
+    render(MailboxList, { props: { mailboxes, quota, onExport } })
+
+    await user.click(screen.getByRole('button', { name: '下载邮箱配置' }))
+    expect(onExport).toHaveBeenCalledTimes(1)
+  })
 })

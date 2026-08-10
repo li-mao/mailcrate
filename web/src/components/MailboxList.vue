@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, Copy, Eye, EyeOff, KeyRound, Mail } from 'lucide-vue-next'
+import { Check, Copy, Download, Eye, EyeOff, KeyRound, Mail } from 'lucide-vue-next'
 import type { MailboxView, QuotaSummary } from '../domain/batch'
 
 const props = withDefaults(defineProps<{
@@ -8,6 +8,7 @@ const props = withDefaults(defineProps<{
   quota: QuotaSummary
   disabled?: boolean
   resettingMailboxId?: string
+  onExport?: () => void
 }>(), {
   disabled: false,
   resettingMailboxId: '',
@@ -81,6 +82,7 @@ async function copyPassword(mailbox: MailboxView) {
       <span>单邮箱每小时 <strong>{{ quota.mailbox_hourly_limit }}</strong></span>
       <span v-if="quota.batch_lifetime_limit">批次生命周期 <strong>{{ quota.batch_lifetime_limit }}</strong></span>
       <span v-if="quota.batch_daily_limit">批次每日 <strong>{{ quota.batch_daily_limit }}</strong></span>
+      <button v-if="onExport" class="button secondary" type="button" @click="onExport"><Download :size="17" />下载邮箱配置</button>
     </div>
     <ul class="mailbox-list">
       <li v-for="mailbox in pageMailboxes" :key="mailbox.id">

@@ -1,6 +1,5 @@
 import { render, screen } from '@testing-library/vue'
-import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import ThunderbirdConfig from './ThunderbirdConfig.vue'
 
 const config = {
@@ -17,12 +16,4 @@ describe('ThunderbirdConfig', () => {
     expect(screen.queryByRole('button', { name: '下载邮箱配置' })).not.toBeInTheDocument()
   })
 
-  it('fires onExport from the download button when provided', async () => {
-    const user = userEvent.setup()
-    const onExport = vi.fn()
-    render(ThunderbirdConfig, { props: { config, onExport } })
-
-    await user.click(screen.getByRole('button', { name: '下载邮箱配置' }))
-    expect(onExport).toHaveBeenCalledTimes(1)
-  })
 })

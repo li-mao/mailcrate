@@ -215,6 +215,7 @@ onMounted(async () => {
         :quota="batch.quota"
         :disabled="mutationBusy"
         :resetting-mailbox-id="resettingMailboxID"
+        :on-export="exportConfiguration"
         @reset="resetPassword"
         @error="showError"
       />
