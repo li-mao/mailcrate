@@ -80,7 +80,7 @@ h2 { margin-bottom: 0; font-size: 17px; line-height: 1.35; letter-spacing: 0; }
 .metric-grid div, .config-grid div { min-width: 0; padding: 10px; border-left: 3px solid #c7d7cf; background: var(--surface-soft); }
 dt { margin-bottom: 4px; color: var(--muted); font-size: 11px; }
 dd { margin: 0; font-size: 13px; font-weight: 650; }
-.quota-strip { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+.quota-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 12px; }
 .quota-strip span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font-size: 11px; }
 .mailbox-list, .code-list { margin: 0; padding: 0; list-style: none; }
 .mailbox-list li, .code-list li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 0; border-top: 1px solid var(--line); }
