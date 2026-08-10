@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/store"
 )
@@ -14,7 +15,7 @@ var ErrAdminForbidden = errors.New("administrator access required")
 
 type AdminStore interface {
 	GetUserByID(context.Context, string) (domain.User, error)
-	ListAdminUsers(context.Context) ([]store.AdminUserMetadata, error)
+	ListAdminUsers(context.Context, time.Time) ([]store.AdminUserMetadata, error)
 }
 
 type AdminBatchView struct {
@@ -29,8 +30,7 @@ type AdminBatchView struct {
 type AdminCapacityView struct {
 	MailboxUnits    int `json:"mailbox_units"`
 	MaxMailboxUnits int `json:"max_mailbox_units"`
-	SendingDays     int `json:"sending_days"`
-	SendingLayers   int `json:"sending_layers"`
+	SendingUnits    int `json:"sending_units"`
 }
 
 type AdminUserView struct {
@@ -43,13 +43,14 @@ type AdminUserView struct {
 
 type AdminService struct {
 	store AdminStore
+	clock clock.Clock
 }
 
-func NewAdminService(repository AdminStore) (*AdminService, error) {
-	if repository == nil {
+func NewAdminService(repository AdminStore, timeSource clock.Clock) (*AdminService, error) {
+	if repository == nil || timeSource == nil {
 		return nil, fmt.Errorf("admin service dependencies are required")
 	}
-	return &AdminService{store: repository}, nil
+	return &AdminService{store: repository, clock: timeSource}, nil
 }
 
 func (s *AdminService) ListUsers(ctx context.Context, actorID string) ([]AdminUserView, error) {
@@ -60,7 +61,7 @@ func (s *AdminService) ListUsers(ctx context.Context, actorID string) ([]AdminUs
 	if actor.Role != domain.RoleAdmin {
 		return nil, ErrAdminForbidden
 	}
-	metadata, err := s.store.ListAdminUsers(ctx)
+	metadata, err := s.store.ListAdminUsers(ctx, s.clock.Now().UTC())
 	if err != nil {
 		return nil, fmt.Errorf("list admin users: %w", err)
 	}
@@ -78,7 +79,7 @@ func (s *AdminService) ListUsers(ctx context.Context, actorID string) ([]AdminUs
 			if user.Batch.Kind == domain.BatchFormal {
 				batchView.Capacity = &AdminCapacityView{
 					MailboxUnits: user.Batch.MailboxUnits, MaxMailboxUnits: maxMailboxUnits,
-					SendingDays: user.Batch.SendingDays, SendingLayers: user.Batch.SendingLayers,
+					SendingUnits: user.Batch.SendingUnits,
 				}
 			}
 			result[index].Batch = batchView

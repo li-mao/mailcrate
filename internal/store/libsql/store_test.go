@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 	client "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
@@ -84,15 +85,18 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	now := time.Now().UTC()
+	start := shanghai.Date(now)
+	end := shanghai.Date(now.AddDate(0, 0, 1))
 	redemptions := []struct {
 		id         string
 		purpose    domain.UnitPurpose
 		targetDate any
 	}{
 		{id: "mailbox-unit", purpose: domain.UnitPurposeMailbox},
-		{id: "sending-1", purpose: domain.UnitPurposeSending, targetDate: "2026-07-26"},
-		{id: "sending-2", purpose: domain.UnitPurposeSending, targetDate: "2026-07-26"},
-		{id: "sending-3", purpose: domain.UnitPurposeSending, targetDate: "2026-07-27"},
+		{id: "sending-1", purpose: domain.UnitPurposeSending, targetDate: start},
+		{id: "sending-2", purpose: domain.UnitPurposeSending, targetDate: start},
+		{id: "sending-3", purpose: domain.UnitPurposeSending, targetDate: start},
 	}
 	for index, redemption := range redemptions {
 		if err := db.exec(context.Background(), `
@@ -102,9 +106,10 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := db.exec(context.Background(), `
-			INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-			VALUES (?, ?, 'batch-1', ?, ?, ?)
-		`, redemption.id, user.ID, redemption.purpose, redemption.targetDate, createdAt); err != nil {
+			INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redemption_group, start_date, end_date, units, redeemed_at)
+			VALUES (?, ?, 'batch-1', ?, ?, ?, ?, ?, 1, ?)
+		`, redemption.id, user.ID, redemption.purpose, redemption.targetDate,
+			"group-"+redemption.id, start, end, createdAt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,7 +120,7 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 		t.Fatalf("create admin = %t, %v", created, err)
 	}
 
-	users, err := db.ListAdminUsers(context.Background())
+	users, err := db.ListAdminUsers(context.Background(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +134,8 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 	if batch == nil || batch.Kind != domain.BatchFormal {
 		t.Fatalf("user batch = %#v", batch)
 	}
-	if batch.MailboxCount != 2 || batch.MailboxUnits != 1 || batch.SendingDays != 2 || batch.SendingLayers != 3 {
-		t.Fatalf("user aggregate metadata = %#v, want 2 mailboxes, 1 mailbox unit, 2 sending days, 3 sending layers", batch)
+	if batch.MailboxCount != 2 || batch.MailboxUnits != 2 || batch.SendingUnits != 3 {
+		t.Fatalf("user aggregate metadata = %#v, want 2 mailboxes, 2 mailbox units, 3 sending units", batch)
 	}
 	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser {
 		t.Fatalf("user runtime metadata = %#v", users[1])

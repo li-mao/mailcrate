@@ -22,13 +22,13 @@ var ErrConflict = errors.New("store: conflict")
 
 // AdminBatchMetadata is the non-secret lifecycle state exposed to operators.
 type AdminBatchMetadata struct {
-	Kind          domain.BatchKind
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
-	MailboxCount  int
-	MailboxUnits  int
-	SendingDays   int
-	SendingLayers int
+	ID           string
+	Kind         domain.BatchKind
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	MailboxCount int
+	MailboxUnits int
+	SendingUnits int
 }
 
 // AdminUserMetadata intentionally excludes credentials, mailbox addresses,
@@ -47,7 +47,7 @@ type Store interface {
 	GetUserByUsername(context.Context, string) (domain.User, error)
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
-	ListAdminUsers(context.Context) ([]AdminUserMetadata, error)
+	ListAdminUsers(context.Context, time.Time) ([]AdminUserMetadata, error)
 	SetTOTPSecret(context.Context, string, string, bool, time.Time) error
 	GetTOTPSecret(context.Context, string) (string, bool, error)
 	DeleteTOTPSecret(context.Context, string) error

@@ -4,7 +4,7 @@ import { AlertCircle, Ban, Check, Copy, History, KeyRound, RefreshCw, Users, X }
 import { ApiError, apiRequest } from '../api/client'
 
 interface QuotaSummary { mailbox_hourly_limit: number; batch_lifetime_limit: number; batch_daily_limit: number }
-interface CapacitySummary { mailbox_units: number; max_mailbox_units: number; sending_days: number; sending_layers: number }
+interface CapacitySummary { mailbox_units: number; max_mailbox_units: number; sending_units: number }
 interface AdminBatch {
   kind: 'trial' | 'formal'; created_at: string; expires_at: string; mailbox_count: number; quota: QuotaSummary; capacity?: CapacitySummary
 }
@@ -240,7 +240,7 @@ onMounted(async () => {
                 <td data-label="角色"><span class="status neutral">{{ account.role === 'admin' ? '管理员' : '普通用户' }}</span></td>
                 <td data-label="批次"><template v-if="account.batch"><span :class="['status', account.batch.kind === 'formal' ? 'success' : 'warning']">{{ account.batch.kind === 'formal' ? '正式版' : '试用版' }}</span></template><span v-else class="muted">无批次</span></td>
                 <td data-label="时间"><template v-if="account.batch">{{ localTime(account.batch.created_at) }}<small>至 {{ localTime(account.batch.expires_at) }}</small></template><span v-else>{{ localTime(account.created_at) }}</span></td>
-                <td data-label="容量状态"><template v-if="account.batch"><span>邮箱 {{ account.batch.mailbox_count }} 个</span><small v-if="account.batch.capacity">邮箱单元 {{ account.batch.capacity.mailbox_units }} / {{ account.batch.capacity.max_mailbox_units }}</small><small v-if="account.batch.capacity">发信加量 {{ account.batch.capacity.sending_layers }} 层 / {{ account.batch.capacity.sending_days }} 天</small></template><span v-else class="muted">不适用</span></td>
+                <td data-label="容量状态"><template v-if="account.batch"><span>邮箱 {{ account.batch.mailbox_count }} 个</span><small v-if="account.batch.capacity">邮箱单元 {{ account.batch.capacity.mailbox_units }} / {{ account.batch.capacity.max_mailbox_units }}</small><small v-if="account.batch.capacity">发件单元 {{ account.batch.capacity.sending_units }}（今日）</small></template><span v-else class="muted">不适用</span></td>
                 <td data-label="额度上限"><template v-if="account.batch"><span>邮箱/小时 {{ account.batch.quota.mailbox_hourly_limit }}</span><small v-if="account.batch.quota.batch_lifetime_limit">生命周期 {{ account.batch.quota.batch_lifetime_limit }}</small><small v-if="account.batch.quota.batch_daily_limit">批次/日 {{ account.batch.quota.batch_daily_limit }}</small></template><span v-else class="muted">不适用</span></td>
               </tr>
             </tbody>

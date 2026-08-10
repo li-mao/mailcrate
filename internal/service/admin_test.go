@@ -6,7 +6,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/store"
 )
@@ -21,11 +23,11 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 			ID: "user-1", Username: "user", Role: domain.RoleUser,
 			Batch: &store.AdminBatchMetadata{
 				Kind: domain.BatchFormal, MailboxCount: 12, MailboxUnits: 2,
-				SendingDays: 2, SendingLayers: 3,
+				SendingUnits: 3,
 			},
 		}},
 	}
-	service, err := NewAdminService(repository)
+	service, err := NewAdminService(repository, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +46,7 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 	}
 	if users[0].Batch.MailboxCount != 12 || users[0].Batch.Capacity == nil ||
 		users[0].Batch.Capacity.MailboxUnits != 2 || users[0].Batch.Capacity.MaxMailboxUnits != 99 ||
-		users[0].Batch.Capacity.SendingDays != 2 || users[0].Batch.Capacity.SendingLayers != 3 {
+		users[0].Batch.Capacity.SendingUnits != 3 {
 		t.Fatalf("formal aggregate view = %#v", users[0].Batch)
 	}
 	encoded, err := json.Marshal(users)
@@ -71,6 +73,6 @@ func (m adminMemoryStore) GetUserByID(_ context.Context, id string) (domain.User
 	return user, nil
 }
 
-func (m adminMemoryStore) ListAdminUsers(context.Context) ([]store.AdminUserMetadata, error) {
+func (m adminMemoryStore) ListAdminUsers(context.Context, time.Time) ([]store.AdminUserMetadata, error) {
 	return m.metadata, nil
 }

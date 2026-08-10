@@ -139,7 +139,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(err)
 	}
-	admins, err := service.NewAdminService(database)
+	admins, err := service.NewAdminService(database, timeSource)
 	if err != nil {
 		return fail(fmt.Errorf("construct administration service"))
 	}

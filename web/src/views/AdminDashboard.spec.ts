@@ -31,7 +31,7 @@ const users = [{
     expires_at: '2026-08-06T00:00:00Z',
     mailbox_count: 12,
     quota: { mailbox_hourly_limit: 15, batch_lifetime_limit: 0, batch_daily_limit: 100 },
-    capacity: { mailbox_units: 2, max_mailbox_units: 99, sending_days: 2, sending_layers: 3 },
+    capacity: { mailbox_units: 2, max_mailbox_units: 99, sending_units: 3 },
   },
 }]
 
@@ -54,7 +54,7 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('生命周期 20')).toBeVisible()
     expect(screen.getByText('邮箱 12 个')).toBeVisible()
     expect(screen.getByText('邮箱单元 2 / 99')).toBeVisible()
-    expect(screen.getByText('发信加量 3 层 / 2 天')).toBeVisible()
+    expect(screen.getByText('发件单元 3（今日）')).toBeVisible()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users', expect.anything())
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([

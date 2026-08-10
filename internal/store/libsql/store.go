@@ -699,14 +699,12 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 }
 
 // ListAdminUsers returns only account and current batch runtime metadata.
-func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, error) {
+func (s *Store) ListAdminUsers(ctx context.Context, now time.Time) ([]store.AdminUserMetadata, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.username, u.role, u.created_at,
+		       b.id,
 		       b.kind, b.created_at, b.expires_at,
-		       COALESCE((SELECT COUNT(*) FROM mailboxes m WHERE m.batch_id = b.id), 0),
-		       COALESCE((SELECT COUNT(*) FROM unit_redemptions r WHERE r.batch_id = b.id AND r.purpose = 'mailbox'), 0),
-		       COALESCE((SELECT COUNT(DISTINCT r.target_date) FROM unit_redemptions r WHERE r.batch_id = b.id AND r.purpose = 'sending'), 0),
-		       COALESCE((SELECT COUNT(*) FROM unit_redemptions r WHERE r.batch_id = b.id AND r.purpose = 'sending'), 0)
+		       COALESCE((SELECT COUNT(*) FROM mailboxes m WHERE m.batch_id = b.id), 0)
 		FROM users u
 		LEFT JOIN batches b ON b.id = (
 			SELECT candidate.id FROM batches candidate
@@ -723,28 +721,47 @@ func (s *Store) ListAdminUsers(ctx context.Context) ([]store.AdminUserMetadata, 
 	for rows.Next() {
 		var metadata store.AdminUserMetadata
 		var userCreatedAt int64
+		var batchID sql.NullString
 		var kind sql.NullString
 		var batchCreatedAt, expiresAt sql.NullInt64
-		var mailboxCount, mailboxUnits, sendingDays, sendingLayers int
+		var mailboxCount int
 		if err := rows.Scan(
 			&metadata.ID, &metadata.Username, &metadata.Role, &userCreatedAt,
-			&kind, &batchCreatedAt, &expiresAt,
-			&mailboxCount, &mailboxUnits, &sendingDays, &sendingLayers,
+			&batchID, &kind, &batchCreatedAt, &expiresAt,
+			&mailboxCount,
 		); err != nil {
 			return nil, fmt.Errorf("scan admin user: %w", err)
 		}
 		metadata.CreatedAt = fromUnixNano(userCreatedAt)
 		if kind.Valid {
 			metadata.Batch = &store.AdminBatchMetadata{
-				Kind: domain.BatchKind(kind.String), CreatedAt: fromUnixNano(batchCreatedAt.Int64),
-				ExpiresAt: fromUnixNano(expiresAt.Int64), MailboxCount: mailboxCount,
-				MailboxUnits: mailboxUnits, SendingDays: sendingDays, SendingLayers: sendingLayers,
+				ID: batchID.String, Kind: domain.BatchKind(kind.String),
+				CreatedAt: fromUnixNano(batchCreatedAt.Int64), ExpiresAt: fromUnixNano(expiresAt.Int64),
+				MailboxCount: mailboxCount,
 			}
 		}
 		result = append(result, metadata)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list admin users: %w", err)
+	}
+	today := shanghai.Date(now)
+	if err := s.WithTx(ctx, func(tx store.Tx) error {
+		for index := range result {
+			batch := result[index].Batch
+			if batch == nil {
+				continue
+			}
+			redemptions, err := tx.ListRedemptions(ctx, batch.ID)
+			if err != nil {
+				return err
+			}
+			batch.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
+			batch.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list admin batch capacity: %w", err)
 	}
 	return result, nil
 }
