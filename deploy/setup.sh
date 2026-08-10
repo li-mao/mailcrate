@@ -72,10 +72,7 @@ chgrp "$APP_USER" /etc/letsencrypt/live /etc/letsencrypt/archive
 chmod 750 /etc/letsencrypt/live /etc/letsencrypt/archive
 chgrp "$APP_USER" "/etc/letsencrypt/archive/$DOMAIN"
 chmod 750 "/etc/letsencrypt/archive/$DOMAIN"
-chmod 640 "/etc/letsencrypt/archive/$DOMAIN/fullchain.pem" \
-  "/etc/letsencrypt/archive/$DOMAIN/privkey.pem" \
-  "/etc/letsencrypt/archive/$DOMAIN/cert.pem" \
-  "/etc/letsencrypt/archive/$DOMAIN/chain.pem"
+chmod 640 /etc/letsencrypt/archive/$DOMAIN/*.pem
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/mailcrate.sh <<'EOF'
 #!/usr/bin/env bash
