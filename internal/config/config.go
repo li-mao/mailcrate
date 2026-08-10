@@ -39,6 +39,8 @@ type Config struct {
 	AdminStatsInterval   time.Duration
 	BootstrapAdmin       BootstrapUser
 	BootstrapUsers       []BootstrapUser
+	GithubClientID       string
+	GithubClientSecret   string
 }
 
 // BootstrapUser is an account created when the service is first initialized.
@@ -86,6 +88,8 @@ func Load() (Config, error) {
 			bootstrapUser("BOOTSTRAP_USER_2"),
 			bootstrapUser("BOOTSTRAP_USER_3"),
 		},
+		GithubClientID:     os.Getenv("GITHUB_CLIENT_ID"),
+		GithubClientSecret: os.Getenv("GITHUB_CLIENT_SECRET"),
 	}
 
 	if err := validateAppEnv(config.AppEnv); err != nil {
@@ -142,6 +146,9 @@ func validateProduction(config Config) error {
 	if err := validateRedisURL(config.RedisURL); err != nil {
 		return err
 	}
+	if err := validateGithubOAuth(config); err != nil {
+		return err
+	}
 
 	for _, value := range []struct {
 		name  string
@@ -155,6 +162,13 @@ func validateProduction(config Config) error {
 	}
 
 	return validateBootstrapAccounts(config)
+}
+
+func validateGithubOAuth(config Config) error {
+	if (config.GithubClientID == "") != (config.GithubClientSecret == "") {
+		return fmt.Errorf("GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be set together")
+	}
+	return nil
 }
 
 // ValidateServer checks the dependencies used by the executable. Load keeps

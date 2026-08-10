@@ -27,6 +27,7 @@ type Config struct {
 	RedisReadiness    ReadinessChecker
 	ReadinessTimeout  time.Duration
 	Stats             AdminStatsProvider
+	Github            *service.GithubOAuth
 	Static            http.Handler
 }
 
@@ -38,6 +39,7 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 	}
 	secureCookies := configuration.SecureCookies || configuration.AppEnv == "production"
 	handler := &authHandler{auth: auth, limiter: limiter, secureCookies: secureCookies}
+	githubHandler := &githubAuthHandler{github: configuration.Github, secureCookies: secureCookies}
 	batchHandler := &batchHandler{auth: auth, batches: batches}
 	codeHandler := &codeHandler{auth: auth, codes: codes}
 	capacity := &capacityHandler{auth: auth, capacity: capacityService}
@@ -60,6 +62,12 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 		switch request.URL.Path {
 		case "/api/v1/session":
 			handler.session(response, request)
+		case "/api/v1/auth/providers":
+			githubHandler.providers(response, request)
+		case "/api/v1/auth/github/login":
+			githubHandler.login(response, request)
+		case "/api/v1/auth/github/callback":
+			githubHandler.callback(response, request)
 		case "/api/v1/me":
 			handler.me(response, request)
 		case "/api/v1/batch":

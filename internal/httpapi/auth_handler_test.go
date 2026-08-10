@@ -673,8 +673,9 @@ func newAuthTestHarness(t *testing.T, environment string, role domain.Role) auth
 			"user-1": {ID: "user-1", Username: "known-user", PasswordHash: passwordHash, Role: role},
 		},
 		byUsername: map[string]string{"known-user": "user-1"},
+		identities: make(map[string]string),
 	}
-	sessions := &httpMemorySessions{values: make(map[string]string), counters: make(map[string]int64)}
+	sessions := &httpMemorySessions{values: make(map[string]string), extraValues: make(map[string]string), counters: make(map[string]int64)}
 	auth, err := service.NewAuthService(users, sessions, clock.System{}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -691,6 +692,7 @@ func newAuthTestHarness(t *testing.T, environment string, role domain.Role) auth
 type httpMemoryUsers struct {
 	byID       map[string]domain.User
 	byUsername map[string]string
+	identities map[string]string
 }
 
 func (m *httpMemoryUsers) GetUserByUsername(_ context.Context, username string) (domain.User, error) {
@@ -718,9 +720,33 @@ func (m *httpMemoryUsers) CreateUserIfAbsent(_ context.Context, user domain.User
 	return user, true, nil
 }
 
+func (m *httpMemoryUsers) GetUserByExternalIdentity(_ context.Context, provider, subject string) (domain.User, error) {
+	id, ok := m.identities[provider+"\x00"+subject]
+	if !ok {
+		return domain.User{}, service.ErrUserNotFound
+	}
+	return m.byID[id], nil
+}
+
+func (m *httpMemoryUsers) LinkExternalIdentity(_ context.Context, provider, subject string, user domain.User) (domain.User, error) {
+	key := provider + "\x00" + subject
+	if id, ok := m.identities[key]; ok {
+		return m.byID[id], nil
+	}
+	if id, ok := m.byUsername[user.Username]; ok {
+		m.identities[key] = id
+		return m.byID[id], nil
+	}
+	m.byID[user.ID] = user
+	m.byUsername[user.Username] = user.ID
+	m.identities[key] = user.ID
+	return user, nil
+}
+
 type httpMemorySessions struct {
 	mu             sync.Mutex
 	values         map[string]string
+	extraValues    map[string]string
 	counters       map[string]int64
 	incrementErr   error
 	deleteErr      error
@@ -763,4 +789,28 @@ func (m *httpMemorySessions) Increment(_ context.Context, key string, ttl time.D
 	m.lastCounterTTL = ttl
 	m.counters[key]++
 	return m.counters[key], nil
+}
+
+func (m *httpMemorySessions) PutValue(_ context.Context, key, value string, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extraValues[key] = value
+	return nil
+}
+
+func (m *httpMemorySessions) GetValue(_ context.Context, key string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	value, ok := m.extraValues[key]
+	if !ok {
+		return "", cache.ErrNotFound
+	}
+	return value, nil
+}
+
+func (m *httpMemorySessions) DeleteValue(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.extraValues, key)
+	return nil
 }

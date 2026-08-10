@@ -101,6 +101,74 @@ func TestLogoutInvalidatesSession(t *testing.T) {
 	}
 }
 
+func TestLoginWithGithubCreatesUserAndLinksIdentity(t *testing.T) {
+	users := newMemoryUsers()
+	sessions := newMemorySessions()
+	now := time.Date(2026, time.August, 10, 12, 0, 0, 0, time.UTC)
+	auth, err := NewAuthService(users, sessions, clock.Fixed{Value: now}, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := auth.LoginWithGithub(context.Background(), "github", "12345", "octocat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := auth.Authenticate(context.Background(), first.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.Role != domain.RoleUser || user.Username != "octocat" {
+		t.Fatalf("created user = %#v, want role user with github login", user)
+	}
+	if domain.Verify(user.PasswordHash, "anything") {
+		t.Fatal("GitHub-created account accepts a password")
+	}
+
+	second, err := auth.LoginWithGithub(context.Background(), "github", "12345", "octocat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondUser, err := auth.Authenticate(context.Background(), second.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondUser.ID != user.ID {
+		t.Fatalf("second login resolved to %q, want same user %q", secondUser.ID, user.ID)
+	}
+	if len(users.byID) != 1 {
+		t.Fatalf("user count = %d, want 1", len(users.byID))
+	}
+}
+
+func TestLoginWithGithubSuffixesConflictingUsername(t *testing.T) {
+	existingHash, err := domain.Hash("bootstrap password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := newMemoryUsers(domain.User{
+		ID: "bootstrap-admin", Username: "admin", PasswordHash: existingHash, Role: domain.RoleAdmin,
+	})
+	auth, err := NewAuthService(users, newMemorySessions(), clock.System{}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := auth.LoginWithGithub(context.Background(), "github", "999", "Admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := auth.Authenticate(context.Background(), session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.Username != "admin-2" {
+		t.Fatalf("conflicted username = %q, want admin-2", user.Username)
+	}
+	if user.Role != domain.RoleUser {
+		t.Fatalf("GitHub user role = %q, want user", user.Role)
+	}
+}
+
 func TestBootstrapCreatesExactlyFourNormalizedAccountsIdempotently(t *testing.T) {
 	users := newMemoryUsers()
 	now := time.Date(2026, time.July, 27, 12, 0, 0, 0, time.UTC)
@@ -206,10 +274,11 @@ type memoryUsers struct {
 	mu         sync.Mutex
 	byID       map[string]domain.User
 	byUsername map[string]string
+	identities map[string]string
 }
 
 func newMemoryUsers(initial ...domain.User) *memoryUsers {
-	users := &memoryUsers{byID: make(map[string]domain.User), byUsername: make(map[string]string)}
+	users := &memoryUsers{byID: make(map[string]domain.User), byUsername: make(map[string]string), identities: make(map[string]string)}
 	for _, user := range initial {
 		users.byID[user.ID] = user
 		users.byUsername[user.Username] = user.ID
@@ -247,6 +316,35 @@ func (m *memoryUsers) CreateUserIfAbsent(_ context.Context, user domain.User) (d
 	m.byUsername[user.Username] = user.ID
 	return user, true, nil
 }
+
+func (m *memoryUsers) GetUserByExternalIdentity(_ context.Context, provider, subject string) (domain.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.identities[identityKey(provider, subject)]
+	if !ok {
+		return domain.User{}, ErrUserNotFound
+	}
+	return m.byID[id], nil
+}
+
+func (m *memoryUsers) LinkExternalIdentity(_ context.Context, provider, subject string, user domain.User) (domain.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := identityKey(provider, subject)
+	if id, ok := m.identities[key]; ok {
+		return m.byID[id], nil
+	}
+	if id, ok := m.byUsername[user.Username]; ok {
+		m.identities[key] = id
+		return m.byID[id], nil
+	}
+	m.byID[user.ID] = user
+	m.byUsername[user.Username] = user.ID
+	m.identities[key] = user.ID
+	return user, nil
+}
+
+func identityKey(provider, subject string) string { return provider + "\x00" + subject }
 
 type memorySessions struct {
 	mu            sync.Mutex

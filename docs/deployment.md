@@ -60,6 +60,28 @@ openssl s_client -connect imap.mailcrate.dev:1143 -servername imap.mailcrate.dev
 
 登录可用 `admin` 或 `user1` 从 `https://mailcrate.dev` 验证。
 
+## GitHub OAuth 登录
+
+访客通过 GitHub 登录，四个固定账号（admin/user1-3）继续用密码走隐藏入口
+`/login`。首次部署后在 GitHub 注册一个 OAuth App：
+
+1. GitHub → Settings → Developer settings → OAuth Apps → New OAuth App；
+2. Homepage URL 填 `https://mailcrate.dev`；
+3. Authorization callback URL 必须填 `https://mailcrate.dev/api/v1/auth/github/callback`；
+4. 记下 Client ID 与 Client Secret（Secret 只写进服务器，不要提交到仓库）。
+
+在服务器 `/etc/mailcrate.env` 追加（然后 `sudo systemctl restart mailcrate`）：
+
+```sh
+GITHUB_CLIENT_ID=<client-id>
+GITHUB_CLIENT_SECRET=<client-secret>
+```
+
+两个变量必须同时设置或同时留空。未设置时首页按钮回退为“登录控制台”，
+访客无法自助注册。首次 GitHub 登录会自动创建普通用户（角色 user），
+用户名取 GitHub login，重名时追加 `-2`、`-3` 后缀；同一 GitHub 账号再次
+登录会回到同一本地账号。OAuth state 存 Redis 10 分钟、一次性使用。
+
 更新与回退：
 
 ```sh

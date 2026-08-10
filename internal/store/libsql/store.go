@@ -699,6 +699,63 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 	return persisted, rows == 1, nil
 }
 
+// GetUserByExternalIdentity resolves the account linked to a federated
+// identity such as a GitHub account.
+func (s *Store) GetUserByExternalIdentity(ctx context.Context, provider, subject string) (domain.User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `
+		SELECT u.id, u.username, u.password_hash, u.role, u.created_at
+		FROM external_identities e
+		JOIN users u ON u.id = e.user_id
+		WHERE e.provider = ? AND e.provider_subject = ?
+	`, provider, subject))
+}
+
+// LinkExternalIdentity atomically creates the suggested account and the
+// identity binding, then returns whichever account the identity resolves to.
+// Every insert is conflict-idempotent, so concurrent callers for the same
+// GitHub account converge on one user; the final read follows the identity,
+// never the suggested username.
+func (s *Store) LinkExternalIdentity(ctx context.Context, provider, subject string, user domain.User) (domain.User, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.User{}, fmt.Errorf("begin external identity transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO users (id, username, password_hash, role, created_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(username) DO NOTHING
+	`, user.ID, user.Username, user.PasswordHash, user.Role, unixNano(user.CreatedAt)); err != nil {
+		return domain.User{}, fmt.Errorf("create external identity user: %w", err)
+	}
+	var resolvedUserID string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT id FROM users WHERE username = ?
+	`, user.Username).Scan(&resolvedUserID); err != nil {
+		return domain.User{}, fmt.Errorf("resolve external identity user: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO external_identities (id, user_id, provider, provider_subject, created_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(provider, provider_subject) DO NOTHING
+	`, uuid.NewString(), resolvedUserID, provider, subject, unixNano(user.CreatedAt)); err != nil {
+		return domain.User{}, fmt.Errorf("link external identity: %w", err)
+	}
+	persisted, err := scanUser(tx.QueryRowContext(ctx, `
+		SELECT u.id, u.username, u.password_hash, u.role, u.created_at
+		FROM external_identities e
+		JOIN users u ON u.id = e.user_id
+		WHERE e.provider = ? AND e.provider_subject = ?
+	`, provider, subject))
+	if err != nil {
+		return domain.User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.User{}, fmt.Errorf("commit external identity: %w", err)
+	}
+	return persisted, nil
+}
+
 // ListAdminUsers returns only account and current batch runtime metadata.
 func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset int, query string) ([]store.AdminUserMetadata, bool, int, error) {
 	if limit < 1 {

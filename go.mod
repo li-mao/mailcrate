@@ -14,6 +14,7 @@ require (
 	github.com/redis/go-redis/v9 v9.17.0
 	github.com/tursodatabase/libsql-client-go v0.0.0-20260528064733-9d5d30a29a60
 	golang.org/x/crypto v0.35.0
+	golang.org/x/oauth2 v0.28.0
 	modernc.org/sqlite v1.34.5
 )
 

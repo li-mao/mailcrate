@@ -92,6 +92,14 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct authentication service"))
 	}
+	githubOAuth, err := service.NewGithubOAuth(auth, sessionCache, service.GithubOAuthConfig{
+		ClientID:     configuration.GithubClientID,
+		ClientSecret: configuration.GithubClientSecret,
+		RedirectURI:  strings.TrimSuffix(configuration.PublicOrigin, "/") + "/api/v1/auth/github/callback",
+	}, timeSource)
+	if err != nil {
+		return fail(fmt.Errorf("construct github oauth service"))
+	}
 	totps, err := service.NewTOTPService(database, database, timeSource)
 	if err != nil {
 		return fail(fmt.Errorf("construct totp service"))
@@ -157,7 +165,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		SessionSecret: configuration.SessionSecret, SecureCookies: configuration.AppEnv == "production",
 		TOTP: totps, Audit: audit, Metrics: registry,
 		DatabaseReadiness: database, RedisReadiness: sessionCache,
-		Stats: statsService, Static: static,
+		Stats: statsService, Github: githubOAuth, Static: static,
 	})
 	return &Application{handler: handler, database: database, cache: sessionCache,
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,

@@ -98,15 +98,19 @@ func (h *authHandler) login(response http.ResponseWriter, request *http.Request)
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
+	setSessionCookie(response, session, h.secureCookies)
+	response.WriteHeader(http.StatusNoContent)
+}
+
+func setSessionCookie(response http.ResponseWriter, session service.Session, secureCookies bool) {
 	maxAge := int(time.Until(session.ExpiresAt).Seconds())
 	if maxAge < 1 {
 		maxAge = 1
 	}
 	http.SetCookie(response, &http.Cookie{
 		Name: SessionCookieName, Value: session.Token, Path: "/", Expires: session.ExpiresAt,
-		MaxAge: maxAge, HttpOnly: true, Secure: h.secureCookies, SameSite: http.SameSiteLaxMode,
+		MaxAge: maxAge, HttpOnly: true, Secure: secureCookies, SameSite: http.SameSiteLaxMode,
 	})
-	response.WriteHeader(http.StatusNoContent)
 }
 
 func (h *authHandler) logout(response http.ResponseWriter, request *http.Request) {

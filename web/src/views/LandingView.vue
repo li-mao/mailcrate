@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { CalendarClock, Download, Gauge, Layers, Lock, Mail } from 'lucide-vue-next'
+import { onMounted, ref } from 'vue'
+import { CalendarClock, Download, Gauge, Github, Layers, Lock, Mail } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
+import { apiRequest } from '../api/client'
 import { useSessionStore } from '../stores/session'
 
 const router = useRouter()
 const session = useSessionStore()
+const githubEnabled = ref(false)
 
 const features = [
   { icon: Mail, title: '开发测试专用', text: '临时邮箱专供开发与测试使用，开箱即用，用完即弃。' },
@@ -18,6 +21,23 @@ const features = [
 function goConsole() {
   router.push(session.user?.role === 'admin' ? '/admin' : '/dashboard')
 }
+
+function startTrial() {
+  if (githubEnabled.value) {
+    window.location.assign('/api/v1/auth/github/login')
+    return
+  }
+  router.push('/login')
+}
+
+onMounted(async () => {
+  try {
+    const providers = await apiRequest<{ github: boolean }>('/api/v1/auth/providers')
+    githubEnabled.value = providers.github
+  } catch {
+    githubEnabled.value = false
+  }
+})
 </script>
 
 <template>
@@ -30,7 +50,9 @@ function goConsole() {
       <p class="eyebrow">开发与测试专用</p>
       <h1>临时邮箱与内部收发沙箱</h1>
       <p class="subtitle">邮箱仅供同批次内部互发互收，不连接外部邮件系统；按天租用容量，一键导出客户端配置。</p>
-      <button v-if="!session.user" class="button primary" type="button" @click="router.push('/login')">开始试用</button>
+      <button v-if="!session.user" class="button primary landing-login" type="button" @click="startTrial">
+        <Github :size="18" />{{ githubEnabled ? '使用 GitHub 登录' : '登录控制台' }}
+      </button>
     </section>
     <section class="landing-features" aria-label="功能介绍">
       <article v-for="feature in features" :key="feature.title" class="landing-card">

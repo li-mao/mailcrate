@@ -1,7 +1,7 @@
 import { createPinia } from 'pinia'
 import { render, screen } from '@testing-library/vue'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import LandingView from './LandingView.vue'
 import LoginView from './LoginView.vue'
@@ -14,7 +14,16 @@ const router = createRouter({
   ],
 })
 
+function stubProviders(github: boolean) {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ github }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })))
+}
+
 describe('LandingView', () => {
+  beforeEach(() => stubProviders(false))
+
   it('introduces the product features with a login entry', async () => {
     const user = userEvent.setup()
     render(LandingView, { global: { plugins: [createPinia(), router] } })
@@ -27,7 +36,19 @@ describe('LandingView', () => {
     expect(screen.getByRole('heading', { name: 'Python（标准库 smtplib / imaplib）' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'JavaScript（nodemailer / imapflow）' })).toBeVisible()
     expect(screen.getByRole('link', { name: 'me@devbug.site' })).toHaveAttribute('href', 'mailto:me@devbug.site')
-    await user.click(screen.getByRole('button', { name: '开始试用' }))
+    await user.click(screen.getByRole('button', { name: '登录控制台' }))
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
+  })
+
+  it('sends visitors to GitHub when the provider is enabled', async () => {
+    stubProviders(true)
+    const user = userEvent.setup()
+    const assign = vi.fn()
+    Object.defineProperty(window, 'location', { value: { assign }, writable: true })
+    render(LandingView, { global: { plugins: [createPinia(), router] } })
+
+    const githubButton = await screen.findByRole('button', { name: '使用 GitHub 登录' })
+    await user.click(githubButton)
+    expect(assign).toHaveBeenCalledWith('/api/v1/auth/github/login')
   })
 })

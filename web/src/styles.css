@@ -186,9 +186,15 @@ td small { margin-top: 4px; }
 .login-panel { width: min(410px, 100%); padding: 30px; border: 1px solid var(--line); border-top: 4px solid var(--green); border-radius: 7px; background: var(--surface); box-shadow: 0 12px 36px rgba(18, 35, 27, .09); }
 .login-brand { margin-bottom: 34px; }
 .login-brand p { margin-bottom: 1px; font-weight: 800; }
-.login-form { display: grid; gap: 8px; margin-top: 24px; }
+.github-button { width: 100%; margin-top: 18px; background: #24292f; color: #fff; }
+.github-button:hover { background: #1b1f23; border-color: #1b1f23; }
+.login-divider { display: flex; align-items: center; gap: 10px; margin: 22px 0 0; color: var(--muted); font-size: 12px; }
+.login-divider::before, .login-divider::after { flex: 1; height: 1px; background: var(--line); content: ""; }
+.login-form { display: grid; gap: 8px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 .login-form label:not(:first-child) { margin-top: 7px; }
 .login-form .button { width: 100%; margin-top: 12px; }
+.login-hint { margin: 14px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+.landing-login { margin-top: 22px; }
 .spinning { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

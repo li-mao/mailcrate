@@ -19,6 +19,7 @@ var (
 	errInvalidTTL   = errors.New("redis cache: TTL must be positive")
 	errCommand      = errors.New("redis cache: command failed")
 	errInvalidQuota = errors.New("redis cache: invalid quota reservation")
+	errInvalidKey   = errors.New("redis cache: invalid key")
 )
 
 const (
@@ -124,6 +125,45 @@ func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
 	_, err := c.client.Del(commandContext, sessionKey(tokenHash)).Result()
+	return mapCommandError(ctx, err)
+}
+
+// PutValue stores an opaque short-lived value, used for OAuth state and other
+// one-shot tokens that do not need the session interface.
+func (c *Cache) PutValue(ctx context.Context, key, value string, ttl time.Duration) error {
+	if key == "" {
+		return errInvalidKey
+	}
+	if ttl <= 0 {
+		return errInvalidTTL
+	}
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	_, err := c.client.Set(commandContext, valueKey(key), value, ttl).Result()
+	return mapCommandError(ctx, err)
+}
+
+// GetValue returns an opaque stored value, reporting cache.ErrNotFound when
+// the key is missing or expired.
+func (c *Cache) GetValue(ctx context.Context, key string) (string, error) {
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	value, err := c.client.Get(commandContext, valueKey(key)).Result()
+	if errors.Is(err, goredis.Nil) {
+		return "", cache.ErrNotFound
+	}
+	if err != nil {
+		return "", mapCommandError(ctx, err)
+	}
+	return value, nil
+}
+
+// DeleteValue removes a stored value. Deleting a missing key is successful,
+// matching Redis DEL's idempotent behavior.
+func (c *Cache) DeleteValue(ctx context.Context, key string) error {
+	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
+	defer cancel()
+	_, err := c.client.Del(commandContext, valueKey(key)).Result()
 	return mapCommandError(ctx, err)
 }
 
@@ -263,6 +303,8 @@ func mapCommandError(ctx context.Context, err error) error {
 func sessionKey(tokenHash string) string { return "session:" + tokenHash }
 
 func counterKey(key string) string { return "counter:" + key }
+
+func valueKey(key string) string { return "value:" + key }
 
 func ttlSeconds(ttl time.Duration) (int64, error) {
 	if ttl <= 0 {

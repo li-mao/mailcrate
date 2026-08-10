@@ -34,6 +34,8 @@ type UserStore interface {
 	GetUserByUsername(context.Context, string) (domain.User, error)
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
+	GetUserByExternalIdentity(context.Context, string, string) (domain.User, error)
+	LinkExternalIdentity(context.Context, string, string, domain.User) (domain.User, error)
 }
 
 // Session is returned to the HTTP boundary. Token must only be written to the
@@ -116,15 +118,98 @@ func (s *AuthService) Login(ctx context.Context, username, password, code string
 			}
 		}
 	}
+	session, err := s.createSession(ctx, user.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	s.record(ctx, user.ID, "login", "user", user.ID, nil)
+	return session, nil
+}
+
+// LoginWithGithub signs in (or creates) the account bound to a federated
+// identity. A first-time GitHub visitor gets a normal user account named after
+// their GitHub login; when that username is already taken the account is
+// suffixed so the identity binding stays unique.
+func (s *AuthService) LoginWithGithub(ctx context.Context, provider, subject, suggestedUsername string) (Session, error) {
+	user, err := s.users.GetUserByExternalIdentity(ctx, provider, subject)
+	if err == nil {
+		session, sessionErr := s.createSession(ctx, user.ID)
+		if sessionErr != nil {
+			return Session{}, sessionErr
+		}
+		s.record(ctx, user.ID, "login", "user", user.ID, map[string]string{"provider": provider})
+		return session, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return Session{}, fmt.Errorf("find external identity: %w", err)
+	}
+	username := uniqueUsername(ctx, s.users, suggestedUsername)
+	id, err := domain.Generate(18)
+	if err != nil {
+		return Session{}, fmt.Errorf("generate external user id: %w", err)
+	}
+	user, err = s.users.LinkExternalIdentity(ctx, provider, subject, domain.User{
+		ID: id, Username: username, Role: domain.RoleUser, CreatedAt: s.clock.Now(),
+	})
+	if err != nil {
+		return Session{}, fmt.Errorf("link external identity: %w", err)
+	}
+	session, err := s.createSession(ctx, user.ID)
+	if err != nil {
+		return Session{}, err
+	}
+	s.record(ctx, user.ID, "login", "user", user.ID, map[string]string{"provider": provider})
+	return session, nil
+}
+
+func (s *AuthService) createSession(ctx context.Context, userID string) (Session, error) {
 	rawToken, err := domain.Generate(sessionTokenBytes)
 	if err != nil {
 		return Session{}, fmt.Errorf("generate session token: %w", err)
 	}
-	if err := s.sessions.PutSession(ctx, hashToken(rawToken), user.ID, s.sessionTTL); err != nil {
+	if err := s.sessions.PutSession(ctx, hashToken(rawToken), userID, s.sessionTTL); err != nil {
 		return Session{}, fmt.Errorf("store session: %w", err)
 	}
-	s.record(ctx, user.ID, "login", "user", user.ID, nil)
 	return Session{Token: rawToken, ExpiresAt: s.clock.Now().Add(s.sessionTTL)}, nil
+}
+
+// uniqueUsername returns the suggested username when free, otherwise appends
+// the smallest suffix that avoids an existing account.
+func uniqueUsername(ctx context.Context, users UserStore, suggested string) string {
+	base := sanitizeUsername(suggested)
+	if base == "" {
+		base = "user"
+	}
+	for suffix := 2; suffix <= 99; suffix++ {
+		if _, err := users.GetUserByUsername(ctx, base); errors.Is(err, store.ErrNotFound) {
+			return base
+		} else if err != nil {
+			return base
+		}
+		base = fmt.Sprintf("%s-%d", sanitizeUsername(suggested), suffix)
+	}
+	return base
+}
+
+// sanitizeUsername lowers the case and keeps characters that are safe for
+// control-plane usernames, collapsing separators to a single dash.
+func sanitizeUsername(raw string) string {
+	var builder strings.Builder
+	previousDash := false
+	for _, char := range strings.ToLower(strings.TrimSpace(raw)) {
+		if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-' {
+			if char == '-' {
+				if previousDash {
+					continue
+				}
+				previousDash = true
+			} else {
+				previousDash = false
+			}
+			builder.WriteRune(char)
+		}
+	}
+	return strings.Trim(builder.String(), "-")
 }
 
 // Authenticate resolves a raw cookie token to its current user.

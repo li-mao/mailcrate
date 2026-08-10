@@ -93,6 +93,25 @@ Usernames must be unique. Bootstrap is idempotent: restarting the service does
 not replace an existing account's role or password. Use development-only
 values locally and keep all real credentials out of source control and logs.
 
+## GitHub OAuth Login
+
+Visitor logins use GitHub OAuth; the four fixed bootstrap accounts continue to
+log in with passwords through the hidden `/login` page. Configure the OAuth
+application with:
+
+- `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` — set both or neither. When
+  both are set, the home page offers "使用 GitHub 登录" and `POST /login`'s
+  password form becomes the secondary path;
+- the callback URL must be `<PUBLIC_ORIGIN>/api/v1/auth/github/callback`
+  (production: `https://mailcrate.dev/api/v1/auth/github/callback`).
+
+The first GitHub login creates a normal user account named after the GitHub
+login (suffixed with `-2`, `-3`, … when the name is already taken) and binds it
+to the GitHub identity, so subsequent logins resolve to the same account.
+OAuth state lives in Redis for ten minutes and is consumed after one use.
+GitHub users can only be `user` role; administrators must remain in the four
+fixed accounts (or have an existing identity upgraded manually).
+
 ## Database Migrations
 
 The server applies the embedded, versioned libSQL migrations automatically

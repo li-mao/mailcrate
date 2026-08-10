@@ -108,6 +108,32 @@ func TestDeleteSessionRemovesSession(t *testing.T) {
 	}
 }
 
+func TestValueStoreRoundTripAndExpiry(t *testing.T) {
+	c, server := newTestCache(t)
+	ctx := context.Background()
+
+	if err := c.PutValue(ctx, "oauth-state", "state-1", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.GetValue(ctx, "oauth-state"); err != nil || got != "state-1" {
+		t.Fatalf("GetValue() = %q, %v; want state-1, nil", got, err)
+	}
+	if err := c.DeleteValue(ctx, "oauth-state"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetValue(ctx, "oauth-state"); !errors.Is(err, cache.ErrNotFound) {
+		t.Fatalf("GetValue after deletion error = %v, want ErrNotFound", err)
+	}
+
+	if err := c.PutValue(ctx, "oauth-expiring", "state-2", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	server.FastForward(time.Minute)
+	if _, err := c.GetValue(ctx, "oauth-expiring"); !errors.Is(err, cache.ErrNotFound) {
+		t.Fatalf("GetValue after expiry error = %v, want ErrNotFound", err)
+	}
+}
+
 // This catches a non-atomic read-modify-write counter, which loses increments
 // when concurrent callers consume the same limit.
 func TestIncrementIsAtomicUnderConcurrency(t *testing.T) {
