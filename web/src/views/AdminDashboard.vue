@@ -19,6 +19,11 @@ interface AuditEvent {
 }
 
 const users = ref<AdminUser[]>([])
+const userHasMore = ref(false)
+const userOffset = ref(0)
+const userQuery = ref('')
+const userPageSize = 20
+const userBusy = ref(false)
 const codes = ref<PlainCode[]>([])
 const codesExpanded = ref(false)
 const codeCollapseLimit = 20
@@ -57,12 +62,29 @@ function errorText(caught: unknown) {
 }
 async function load() {
   error.value = ''
+  await loadUsers()
+}
+async function loadUsers() {
+  userBusy.value = true
+  const params = new URLSearchParams({ limit: String(userPageSize), offset: String(userOffset.value), q: userQuery.value })
   try {
-    const userResponse = await apiRequest<{ users: AdminUser[] }>('/api/v1/admin/users')
+    const userResponse = await apiRequest<{ users: AdminUser[]; has_more: boolean }>(`/api/v1/admin/users?${params}`)
     users.value = userResponse.users
+    userHasMore.value = userResponse.has_more
   } catch (caught) {
     error.value = errorText(caught)
+  } finally {
+    userBusy.value = false
   }
+}
+async function userSearch() {
+  userOffset.value = 0
+  await loadUsers()
+}
+async function userPage(direction: 'prev' | 'next') {
+  if (userBusy.value) return
+  userOffset.value = direction === 'next' ? userOffset.value + userPageSize : Math.max(0, userOffset.value - userPageSize)
+  await loadUsers()
 }
 async function refresh() {
   refreshing.value = true
@@ -248,6 +270,11 @@ onMounted(async () => {
       </section>
       <section class="panel" aria-labelledby="users-title">
         <header class="section-header"><div><p class="eyebrow">账户与批次</p><h2 id="users-title">用户元数据</h2></div><Users :size="20" /></header>
+        <form class="user-search" @submit.prevent="userSearch">
+          <label for="user-query">用户名</label>
+          <input id="user-query" v-model="userQuery" type="search" placeholder="按用户名搜索" :disabled="userBusy">
+          <button class="button secondary" type="submit" :disabled="userBusy">查询</button>
+        </form>
         <p v-if="users.length === 0" class="empty">暂无用户</p>
         <div v-else class="table-wrap">
           <table>
@@ -263,6 +290,10 @@ onMounted(async () => {
               </tr>
             </tbody>
           </table>
+          <div class="pagination">
+            <button class="button secondary" type="button" :disabled="userBusy || userOffset === 0" @click="userPage('prev')">上一页</button>
+            <button class="button secondary" type="button" :disabled="userBusy || !userHasMore" @click="userPage('next')">下一页</button>
+          </div>
         </div>
       </section>
       <section class="panel" aria-labelledby="totp-title">

@@ -699,7 +699,13 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 }
 
 // ListAdminUsers returns only account and current batch runtime metadata.
-func (s *Store) ListAdminUsers(ctx context.Context, now time.Time) ([]store.AdminUserMetadata, error) {
+func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset int, query string) ([]store.AdminUserMetadata, bool, error) {
+	if limit < 1 {
+		limit = 1
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.username, u.role, u.created_at,
 		       b.id,
@@ -711,10 +717,12 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time) ([]store.Admi
 			WHERE candidate.user_id = u.id AND candidate.cleaned_at IS NULL
 			ORDER BY candidate.created_at DESC LIMIT 1
 		)
+		WHERE ? = '' OR instr(lower(u.username), lower(?)) > 0
 		ORDER BY u.id
-	`)
+		LIMIT ? OFFSET ?
+	`, query, query, limit+1, offset)
 	if err != nil {
-		return nil, fmt.Errorf("list admin users: %w", err)
+		return nil, false, fmt.Errorf("list admin users: %w", err)
 	}
 	defer rows.Close()
 	result := make([]store.AdminUserMetadata, 0)
@@ -730,7 +738,8 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time) ([]store.Admi
 			&batchID, &kind, &batchCreatedAt, &expiresAt,
 			&mailboxCount,
 		); err != nil {
-			return nil, fmt.Errorf("scan admin user: %w", err)
+			rows.Close()
+			return nil, false, fmt.Errorf("scan admin user: %w", err)
 		}
 		metadata.CreatedAt = fromUnixNano(userCreatedAt)
 		if kind.Valid {
@@ -743,7 +752,11 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time) ([]store.Admi
 		result = append(result, metadata)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list admin users: %w", err)
+		return nil, false, fmt.Errorf("list admin users: %w", err)
+	}
+	hasMore := len(result) > limit
+	if hasMore {
+		result = result[:limit]
 	}
 	today := shanghai.Date(now)
 	if err := s.WithTx(ctx, func(tx store.Tx) error {
@@ -761,9 +774,9 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time) ([]store.Admi
 		}
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("list admin batch capacity: %w", err)
+		return nil, false, fmt.Errorf("list admin batch capacity: %w", err)
 	}
-	return result, nil
+	return result, hasMore, nil
 }
 
 func optionalString(value *string) any {

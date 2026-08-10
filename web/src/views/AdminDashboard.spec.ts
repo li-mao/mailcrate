@@ -42,7 +42,7 @@ describe('AdminDashboard', () => {
   }))
 
   it('renders only current user and batch metadata', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
     vi.stubGlobal('fetch', fetchMock)
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
@@ -56,7 +56,7 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('邮箱单元 2 / 99')).toBeVisible()
     expect(screen.getByText('发件单元 3（今日）')).toBeVisible()
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users', expect.anything())
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users?limit=20&offset=0&q=', expect.anything())
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       '用户', '角色', '批次', '时间', '容量状态', '额度上限',
     ])
@@ -70,7 +70,7 @@ describe('AdminDashboard', () => {
   ])('generates $kindLabel with the selected kind and count', async ({ kind, count, kindLabel }) => {
     const code = { id: `code-${kind}`, code: `${kind.toUpperCase()}-CODE`, created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -90,7 +90,7 @@ describe('AdminDashboard', () => {
   })
 
   it.each([0, 101])('does not submit code count %i outside the 1..100 boundary', async (count) => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
 
@@ -109,7 +109,7 @@ describe('AdminDashboard', () => {
     let resolveGeneration!: (response: Response) => void
     const generationResponse = new Promise<Response>((resolve) => { resolveGeneration = resolve })
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockReturnValueOnce(generationResponse)
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -137,7 +137,7 @@ describe('AdminDashboard', () => {
   it('clears generated activation codes from memory when the dialog closes', async () => {
     const code = { id: 'code-1', code: 'DISPLAY-ONCE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -155,7 +155,7 @@ describe('AdminDashboard', () => {
   it('copies the selected generated activation code', async () => {
     const code = { id: 'code-copy', code: 'COPY-SENTINEL-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -172,7 +172,7 @@ describe('AdminDashboard', () => {
   it('surfaces clipboard failures in the recoverable error area', async () => {
     const code = { id: 'code-copy-failure', code: 'COPY-FAILURE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -190,7 +190,7 @@ describe('AdminDashboard', () => {
 
   it('enrolls and confirms two-factor authentication', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ enabled: false }))
       .mockResolvedValueOnce(jsonResponse({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/mailcrate.dev:admin?secret=ABCDEFGHIJKLMNOP' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -216,7 +216,7 @@ describe('AdminDashboard', () => {
       { id: 'event-2', actor_username: 'admin', action: 'totp_enrolled', subject_type: 'user', subject_id: 'admin-1', created_at: '2026-08-02T00:02:00Z' },
     ]
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ events, has_more: false }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -234,7 +234,7 @@ describe('AdminDashboard', () => {
       id: `code-export-${index}`, code: `EXPORT-CODE-${index}`, created_at: '2026-07-28T00:00:00Z',
     }))
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const createObjectURL = vi.fn(() => 'blob:test')
@@ -271,7 +271,7 @@ describe('AdminDashboard', () => {
       id: `code-${index}`, code: `CODE-${index}`, created_at: '2026-07-28T00:00:00Z',
     }))
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -290,5 +290,56 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('CODE-24')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '收起' }))
     expect(screen.queryByText('CODE-24')).not.toBeInTheDocument()
+  })
+
+  it('paginates the user metadata table', async () => {
+    const page1 = [
+      { id: 'user-1', username: 'operator', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null },
+      ...Array.from({ length: 19 }, (_, index) => ({
+        id: `user-${index + 2}`, username: `user-${index + 2}`, role: 'user' as const,
+        created_at: '2026-07-28T00:00:00Z', batch: null,
+      })),
+    ]
+    const page2 = [{ id: 'id-last', username: 'user-last', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null }]
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true }))
+      .mockResolvedValueOnce(jsonResponse({ users: page2, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    expect(await screen.findByText('user-last')).toBeVisible()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/admin/users?limit=20&offset=20&q=', expect.anything())
+    await user.click(screen.getByRole('button', { name: '上一页' }))
+    expect(await screen.findByText('operator')).toBeVisible()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/admin/users?limit=20&offset=0&q=', expect.anything())
+  })
+
+  it('filters users by username', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({
+        users: [
+          { id: 'user-1', username: 'operator', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null },
+          { id: 'user-2', username: 'zoe', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null },
+        ],
+        has_more: false,
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        users: [{ id: 'user-1', username: 'operator', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null }],
+        has_more: false,
+      }))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('zoe')
+    await user.type(screen.getByLabelText('用户名'), 'oper')
+    await user.click(screen.getByRole('button', { name: '查询' }))
+    expect(await screen.findByText('operator')).toBeVisible()
+    expect(screen.queryByText('zoe')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/admin/users?limit=20&offset=0&q=oper', expect.anything())
   })
 })

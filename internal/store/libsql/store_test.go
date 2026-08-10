@@ -120,9 +120,12 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 		t.Fatalf("create admin = %t, %v", created, err)
 	}
 
-	users, err := db.ListAdminUsers(context.Background(), now)
+	users, hasMore, err := db.ListAdminUsers(context.Background(), now, 10, 0, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if hasMore {
+		t.Fatal("hasMore = true, want false")
 	}
 	if len(users) != 2 || users[0].ID != "admin-1" || users[1].ID != "user-1" {
 		t.Fatalf("admin users = %#v", users)
@@ -139,6 +142,28 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 	}
 	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser {
 		t.Fatalf("user runtime metadata = %#v", users[1])
+	}
+
+	paged, pagedMore, err := db.ListAdminUsers(context.Background(), now, 1, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paged) != 1 || !pagedMore || paged[0].ID != "admin-1" {
+		t.Fatalf("paged users = %#v, hasMore = %v", paged, pagedMore)
+	}
+	filtered, filteredMore, err := db.ListAdminUsers(context.Background(), now, 10, 0, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 1 || filteredMore || filtered[0].Username != "user-1" {
+		t.Fatalf("filtered users = %#v, hasMore = %v", filtered, filteredMore)
+	}
+	empty, emptyMore, err := db.ListAdminUsers(context.Background(), now, 10, 0, "no-such-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 0 || emptyMore {
+		t.Fatalf("empty filter users = %#v, hasMore = %v", empty, emptyMore)
 	}
 }
 

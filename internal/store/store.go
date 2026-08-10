@@ -47,7 +47,7 @@ type Store interface {
 	GetUserByUsername(context.Context, string) (domain.User, error)
 	GetUserByID(context.Context, string) (domain.User, error)
 	CreateUserIfAbsent(context.Context, domain.User) (domain.User, bool, error)
-	ListAdminUsers(context.Context, time.Time) ([]AdminUserMetadata, error)
+	ListAdminUsers(context.Context, time.Time, int, int, string) ([]AdminUserMetadata, bool, error)
 	SetTOTPSecret(context.Context, string, string, bool, time.Time) error
 	GetTOTPSecret(context.Context, string) (string, bool, error)
 	DeleteTOTPSecret(context.Context, string) error
