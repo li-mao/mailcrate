@@ -36,7 +36,7 @@ describe('LandingView', () => {
     expect(screen.getByRole('heading', { name: 'Python（标准库 smtplib / imaplib）' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'JavaScript（nodemailer / imapflow）' })).toBeVisible()
     expect(screen.getByRole('link', { name: 'me@devbug.site' })).toHaveAttribute('href', 'mailto:me@devbug.site')
-    expect(screen.getByRole('note')).toHaveTextContent('网页不提供邮件查看')
+    expect(screen.getByRole('note')).toHaveTextContent('不提供邮件阅读')
     expect(screen.getByRole('link', { name: 'Thunderbird' })).toHaveAttribute('href', 'https://www.thunderbird.net/')
     await user.click(screen.getByRole('button', { name: '登录控制台' }))
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
