@@ -72,6 +72,7 @@ chgrp "$APP_USER" /etc/letsencrypt/live /etc/letsencrypt/archive
 chmod 750 /etc/letsencrypt/live /etc/letsencrypt/archive
 chgrp "$APP_USER" "/etc/letsencrypt/archive/$DOMAIN"
 chmod 750 "/etc/letsencrypt/archive/$DOMAIN"
+chgrp "$APP_USER" /etc/letsencrypt/archive/$DOMAIN/*.pem
 chmod 640 /etc/letsencrypt/archive/$DOMAIN/*.pem
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/mailcrate.sh <<'EOF'
@@ -80,6 +81,7 @@ chgrp mailcrate /etc/letsencrypt/live /etc/letsencrypt/archive
 chmod 750 /etc/letsencrypt/live /etc/letsencrypt/archive
 chgrp mailcrate /etc/letsencrypt/archive/mailcrate.dev
 chmod 750 /etc/letsencrypt/archive/mailcrate.dev
+chgrp mailcrate /etc/letsencrypt/archive/mailcrate.dev/*.pem
 chmod 640 /etc/letsencrypt/archive/mailcrate.dev/*.pem
 systemctl restart mailcrate caddy 2>/dev/null || true
 systemctl restart redis-server 2>/dev/null || true
