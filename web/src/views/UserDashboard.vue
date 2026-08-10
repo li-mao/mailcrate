@@ -196,29 +196,29 @@ onMounted(async () => {
     <div v-if="loading" class="loading" role="status">正在读取批次...</div>
     <div v-else-if="!batch" class="empty-state"><Mail :size="28" /><h2>暂无有效批次</h2><p>当前账户没有可读取的邮箱批次。</p></div>
     <template v-else>
-      <section class="overview panel" aria-labelledby="batch-title">
-        <header class="section-header">
-          <div><p class="eyebrow">当前批次</p><h2 id="batch-title" class="breakable">{{ batch.id }}</h2></div>
-          <span :class="['status', batch.kind === 'formal' ? 'success' : 'warning']">{{ batch.kind === 'formal' ? '正式版' : '试用版' }}</span>
-        </header>
-        <dl class="metric-grid">
-          <div><dt>生命周期</dt><dd>有效</dd></div>
-          <div><dt>创建时间</dt><dd>{{ localTime(batch.created_at) }}</dd></div>
-          <div><dt>到期时间</dt><dd>{{ localTime(batch.expires_at) }}</dd></div>
-        </dl>
-      </section>
-
       <div class="content-grid">
-        <MailboxList
-          :mailboxes="batch.mailboxes"
-          :quota="batch.quota"
-          :disabled="mutationBusy"
-          :resetting-mailbox-id="resettingMailboxID"
-          @reset="resetPassword"
-          @error="showError"
-        />
+        <section class="overview panel" aria-labelledby="batch-title">
+          <header class="section-header">
+            <div><p class="eyebrow">当前批次</p><h2 id="batch-title" class="breakable">{{ batch.id }}</h2></div>
+            <span :class="['status', batch.kind === 'formal' ? 'success' : 'warning']">{{ batch.kind === 'formal' ? '正式版' : '试用版' }}</span>
+          </header>
+          <dl class="metric-grid">
+            <div><dt>生命周期</dt><dd>有效</dd></div>
+            <div><dt>创建时间</dt><dd>{{ localTime(batch.created_at) }}</dd></div>
+            <div><dt>到期时间</dt><dd>{{ localTime(batch.expires_at) }}</dd></div>
+          </dl>
+        </section>
         <ThunderbirdConfig :config="batch.thunderbird" />
       </div>
+
+      <MailboxList
+        :mailboxes="batch.mailboxes"
+        :quota="batch.quota"
+        :disabled="mutationBusy"
+        :resetting-mailbox-id="resettingMailboxID"
+        @reset="resetPassword"
+        @error="showError"
+      />
 
       <CapacityManager v-if="batch.kind === 'formal'" :batch="batch" :busy="mutationBusy" :redeem="redeemCapacity" />
 
