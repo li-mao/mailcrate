@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CalendarClock, Download, Gauge, Layers, Mail, ShieldCheck } from 'lucide-vue-next'
+import { CalendarClock, Download, Gauge, Layers, Lock, Mail } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { useSessionStore } from '../stores/session'
 
@@ -7,12 +7,12 @@ const router = useRouter()
 const session = useSessionStore()
 
 const features = [
-  { icon: Mail, title: '试用邮箱', text: '免费获得 2 个临时邮箱，24 小时有效期，开箱即用。' },
-  { icon: CalendarClock, title: '正式版批次', text: '升级为 5 个邮箱、7 天生命周期的正式批次。' },
+  { icon: Mail, title: '开发测试专用', text: '临时邮箱专供开发与测试使用，开箱即用，用完即弃。' },
+  { icon: Lock, title: '仅限内部收发', text: '邮箱只能与同批次邮箱互发互收，不连接任何外部邮件系统。' },
+  { icon: CalendarClock, title: '正式版批次', text: '免费试用 2 个邮箱 24 小时，随时升级为 5 个邮箱、7 天生命周期。' },
   { icon: Layers, title: '按天租用扩容', text: '邮箱单元与发件单元按天计价，兑换前实时预览额度变化。' },
-  { icon: Download, title: '客户端配置', text: '一键下载 Thunderbird 邮箱配置，包含全部账号与密码。' },
-  { icon: Gauge, title: '额度管理', text: '单邮箱每小时、批次每日发信额度清晰可见。' },
-  { icon: ShieldCheck, title: '管理控制台', text: '管理员可管理账户、兑换码与审计事件。' },
+  { icon: Download, title: '客户端配置', text: '一键导出邮箱账号与 SMTP/IMAP 配置，Python、JavaScript 直接可用。' },
+  { icon: Gauge, title: '额度管理', text: '单邮箱每小时、批次每日发信额度清晰可见，性能参数可调。' },
 ]
 
 function goConsole() {
@@ -28,9 +28,9 @@ function goConsole() {
       <button v-else class="button primary" type="button" @click="router.push('/login')">登录控制台</button>
     </header>
     <section class="landing-hero">
-      <p class="eyebrow">临时邮箱沙箱</p>
-      <h1>按需租用的批量邮箱与发信额度</h1>
-      <p class="subtitle">试用邮箱开箱即用，正式版按天扩容邮箱与发件量，一键导出客户端配置。</p>
+      <p class="eyebrow">开发与测试专用</p>
+      <h1>临时邮箱与内部收发沙箱</h1>
+      <p class="subtitle">邮箱仅供同批次内部互发互收，不连接外部邮件系统；按天租用容量，一键导出客户端配置。</p>
       <button v-if="!session.user" class="button primary" type="button" @click="router.push('/login')">开始使用</button>
     </section>
     <section class="landing-features" aria-label="功能介绍">
@@ -39,6 +39,47 @@ function goConsole() {
         <h2>{{ feature.title }}</h2>
         <p>{{ feature.text }}</p>
       </article>
+    </section>
+    <section class="landing-code" aria-labelledby="code-title">
+      <p class="eyebrow">代码示例</p>
+      <h2 id="code-title">在 Python 与 JavaScript 中收发</h2>
+      <p class="subtitle">使用标准 SMTP 发送、IMAP 收取；服务器地址与端口以导出的客户端配置为准。</p>
+      <div class="code-grid">
+        <div class="code-card">
+          <h3>Python（标准库 smtplib / imaplib）</h3>
+          <pre><code>import smtplib, imaplib
+
+# SMTP 发送（STARTTLS）
+smtp = smtplib.SMTP('smtp.mailcrate.dev', 587)
+smtp.starttls()
+smtp.login('邮箱地址', '邮箱密码')
+smtp.sendmail('发件地址', ['收件地址'],
+              'Subject: 主题\r\n\r\n正文')
+
+# IMAP 收取（TLS）
+imap = imaplib.IMAP4_SSL('imap.mailcrate.dev', 993)
+imap.login('邮箱地址', '邮箱密码')
+imap.select('INBOX')
+imap.search(None, 'ALL')</code></pre>
+        </div>
+        <div class="code-card">
+          <h3>JavaScript（nodemailer / imapflow）</h3>
+          <pre><code>const nodemailer = require('nodemailer')
+
+// SMTP 发送（STARTTLS），在 async 函数中使用
+const smtp = nodemailer.createTransport({
+  host: 'smtp.mailcrate.dev', port: 587, secure: false,
+  auth: { user: '邮箱地址', pass: '邮箱密码' },
+})
+await smtp.sendMail({
+  from: '发件地址', to: '收件地址',
+  subject: '主题', text: '正文',
+})
+
+// IMAP 收取（TLS）：可配合 imapflow 包使用
+// const client = new ImapFlow({ host: 'imap.mailcrate.dev', port: 993, secure: true, auth: { user, pass } })</code></pre>
+        </div>
+      </div>
     </section>
   </main>
 </template>

@@ -19,10 +19,13 @@ describe('LandingView', () => {
     const user = userEvent.setup()
     render(LandingView, { global: { plugins: [createPinia(), router] } })
 
-    expect(screen.getByRole('heading', { name: '按需租用的批量邮箱与发信额度' })).toBeVisible()
-    for (const title of ['试用邮箱', '正式版批次', '按天租用扩容', '客户端配置', '额度管理', '管理控制台']) {
+    expect(screen.getByRole('heading', { name: '临时邮箱与内部收发沙箱' })).toBeVisible()
+    for (const title of ['开发测试专用', '仅限内部收发', '正式版批次', '按天租用扩容', '客户端配置', '额度管理']) {
       expect(screen.getByRole('heading', { name: title })).toBeVisible()
     }
+    expect(screen.getByRole('heading', { name: '在 Python 与 JavaScript 中收发' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Python（标准库 smtplib / imaplib）' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'JavaScript（nodemailer / imapflow）' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: '登录控制台' }))
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
   })
