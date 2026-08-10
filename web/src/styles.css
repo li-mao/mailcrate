@@ -87,7 +87,7 @@ dd { margin: 0; font-size: 13px; font-weight: 650; }
 .page-indicator { color: var(--muted); font-size: 12px; }
 .page-jump { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; }
 .page-jump input { width: 64px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); }
-.page-jump .button { min-width: 0; padding: 6px 10px; }
+.pagination .button { min-width: 0; padding: 6px 10px; font-size: 12px; }
 .mailbox-list, .code-list { margin: 0; padding: 0; list-style: none; }
 .mailbox-list li, .code-list li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 11px 0; border-top: 1px solid var(--line); }
 .mailbox-list li > div, .code-list li > div { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; gap: 3px; font-size: 13px; }
