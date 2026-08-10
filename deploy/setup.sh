@@ -104,6 +104,7 @@ chown -R "root:$APP_USER" "$APP_DIR"
 install -m 640 -o root -g "$APP_USER" "$STAGE/env.prod" "$ENV_FILE"
 
 # 7. Caddy
+mkdir -p /etc/caddy
 install -m 644 -o root -g root "$STAGE/Caddyfile" /etc/caddy/Caddyfile
 systemctl enable caddy
 systemctl restart caddy
