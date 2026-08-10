@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, Ban, Check, Copy, History, KeyRound, RefreshCw, Users, X } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
+import { copyText } from '../clipboard'
 
 interface QuotaSummary { mailbox_hourly_limit: number; batch_lifetime_limit: number; batch_daily_limit: number }
 interface CapacitySummary { mailbox_units: number; max_mailbox_units: number; sending_units: number }
@@ -119,7 +120,7 @@ async function disableCode(code: PlainCode) {
 }
 async function copyCode(code: PlainCode) {
   try {
-    await navigator.clipboard.writeText(code.code)
+    await copyText(code.code)
     copiedCode.value = code.id
   } catch {
     error.value = '复制兑换码失败，请检查浏览器权限。'

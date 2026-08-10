@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Check, Copy, Download, Eye, EyeOff, KeyRound, Mail } from 'lucide-vue-next'
+import { copyText } from '../clipboard'
 import type { MailboxView, QuotaSummary } from '../domain/batch'
 
 const props = withDefaults(defineProps<{
@@ -64,7 +65,7 @@ function togglePassword(mailboxID: string) {
 async function copyPassword(mailbox: MailboxView) {
   if (!mailbox.password) return
   try {
-    await navigator.clipboard.writeText(mailbox.password)
+    await copyText(mailbox.password)
     copied.value = mailbox.id
   } catch {
     emit('error', '复制密码失败，请检查浏览器权限。')
