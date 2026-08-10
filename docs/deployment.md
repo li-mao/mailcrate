@@ -1,5 +1,36 @@
 # 生产部署
 
+## 构建与发布
+
+在开发机（或 CI）上构建：
+
+```sh
+make build        # 构建 web 产物 + 二进制（build/mailcrate）
+```
+
+服务器目录布局（systemd `WorkingDirectory=/opt/mailcrate`）：
+
+```text
+/opt/mailcrate/
+├── mailcrate            # 可执行文件
+├── web/dist/            # 前端构建产物
+└── var/                 # 仅本地 file: 数据库时使用
+```
+
+首次部署：
+
+1. 创建专用用户与目录，安装二进制和 `web/dist`；
+2. 把环境变量写入 `/etc/mailcrate.env`（`APP_ENV=production`，生产校验要求
+   的全部变量，见 `docs/development.md`）；
+3. 安装并启动 `deploy/mailcrate.service`：
+   `sudo cp deploy/mailcrate.service /etc/systemd/system/ && sudo systemctl enable --now mailcrate`；
+4. 配置 Caddy（`deploy/Caddyfile`）并 `systemctl reload caddy`；
+5. 用 `curl https://mailcrate.dev/health/ready` 与
+   `openssl s_client -starttls smtp -connect smtp.mailcrate.dev:2525` 验证。
+
+后续更新：拉取新代码 → `make build` → 覆盖 `/opt/mailcrate/mailcrate` 与
+`web/dist` → `sudo systemctl restart mailcrate`。
+
 ## 组件
 
 - **Caddy**（可选，负责 Web 反代与 HTTP 层安全头）。
