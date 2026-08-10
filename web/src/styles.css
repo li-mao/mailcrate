@@ -96,7 +96,7 @@ dd { margin: 0; font-size: 13px; font-weight: 650; }
 .pagination .button:hover { border-color: #aeb9b3; color: var(--ink); }
 .page-indicator { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font-size: 11px; }
 .page-jump { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--muted); font-size: 11px; }
-.page-jump input { width: 48px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font-size: 11px; }
+.page-jump input { width: 48px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--ink); font-size: 11px; }
 .page-jump input::-webkit-outer-spin-button, .page-jump input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .page-jump input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 .mailbox-list, .code-list { margin: 0; padding: 0; list-style: none; }
