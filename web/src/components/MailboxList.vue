@@ -90,7 +90,7 @@ async function copyPassword(mailbox: MailboxView) {
       <li v-for="mailbox in pageMailboxes" :key="mailbox.id">
         <div class="mailbox-line">
           <div class="mailbox-identity">
-            <span class="mailbox-address breakable">{{ mailbox.address }}</span>
+            <span class="mailbox-address" :title="mailbox.address">{{ mailbox.address }}</span>
             <small v-if="mailbox.nickname" class="breakable">{{ mailbox.nickname }}</small>
           </div>
           <div class="mailbox-password">
