@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Check, Copy, Eye, EyeOff, KeyRound, Mail } from 'lucide-vue-next'
 import type { MailboxView, QuotaSummary } from '../domain/batch'
 
@@ -16,6 +16,24 @@ const emit = defineEmits<{ reset: [mailbox: MailboxView]; error: [message: strin
 
 const revealed = ref(new Set<string>())
 const copied = ref('')
+const pageSize = 20
+const offset = ref(0)
+const pageMailboxes = computed(() => props.mailboxes.slice(offset.value, offset.value + pageSize))
+const hasPrev = computed(() => offset.value > 0)
+const hasNext = computed(() => offset.value + pageSize < props.mailboxes.length)
+
+function mailboxPage(direction: 'prev' | 'next') {
+  offset.value = direction === 'next' ? offset.value + pageSize : Math.max(0, offset.value - pageSize)
+}
+
+watch(
+  () => props.mailboxes.length,
+  (length) => {
+    if (offset.value >= length) {
+      offset.value = Math.max(0, Math.ceil(length / pageSize) - 1) * pageSize
+    }
+  },
+)
 
 watch(
   () => props.mailboxes.map(mailbox => [mailbox.id, mailbox.password] as const),
@@ -65,48 +83,50 @@ async function copyPassword(mailbox: MailboxView) {
       <span v-if="quota.batch_daily_limit">批次每日 <strong>{{ quota.batch_daily_limit }}</strong></span>
     </div>
     <ul class="mailbox-list">
-      <li v-for="mailbox in mailboxes" :key="mailbox.id">
-        <div class="mailbox-details">
-          <span class="breakable">{{ mailbox.address }}</span>
+      <li v-for="mailbox in pageMailboxes" :key="mailbox.id">
+        <div class="mailbox-line">
+          <span class="mailbox-address breakable">{{ mailbox.address }}</span>
           <small v-if="mailbox.nickname" class="breakable">{{ mailbox.nickname }}</small>
-          <div class="password-row">
+          <template v-if="mailbox.password">
+            <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
+            <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>
+          </template>
+          <p v-else class="muted password-reset-note">当前密码不可用，请重置密码。</p>
+          <span class="password-actions">
             <template v-if="mailbox.password">
-              <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
-              <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>
-            </template>
-            <p v-else class="muted password-reset-note">当前密码不可用，请重置密码。</p>
-            <span class="password-actions">
-              <template v-if="mailbox.password">
-                <button
-                  class="icon-button"
-                  type="button"
-                  :aria-label="`${revealed.has(mailbox.id) ? '隐藏' : '显示'} ${mailbox.address} 的密码`"
-                  :title="revealed.has(mailbox.id) ? '隐藏密码' : '显示密码'"
-                  :disabled="disabled"
-                  @click="togglePassword(mailbox.id)"
-                >
-                  <EyeOff v-if="revealed.has(mailbox.id)" :size="17" />
-                  <Eye v-else :size="17" />
-                </button>
-                <button class="icon-button" type="button" :aria-label="`复制 ${mailbox.address} 的密码`" title="复制密码" :disabled="disabled" @click="copyPassword(mailbox)">
-                  <Check v-if="copied === mailbox.id" :size="17" />
-                  <Copy v-else :size="17" />
-                </button>
-              </template>
               <button
-                class="button secondary"
+                class="icon-button"
                 type="button"
-                :aria-label="`重置 ${mailbox.address} 的密码`"
-                :aria-busy="resettingMailboxId === mailbox.id"
+                :aria-label="`${revealed.has(mailbox.id) ? '隐藏' : '显示'} ${mailbox.address} 的密码`"
+                :title="revealed.has(mailbox.id) ? '隐藏密码' : '显示密码'"
                 :disabled="disabled"
-                @click="emit('reset', mailbox)"
+                @click="togglePassword(mailbox.id)"
               >
-                <KeyRound :size="16" />重置密码
+                <EyeOff v-if="revealed.has(mailbox.id)" :size="17" />
+                <Eye v-else :size="17" />
               </button>
-            </span>
-          </div>
+              <button class="icon-button" type="button" :aria-label="`复制 ${mailbox.address} 的密码`" title="复制密码" :disabled="disabled" @click="copyPassword(mailbox)">
+                <Check v-if="copied === mailbox.id" :size="17" />
+                <Copy v-else :size="17" />
+              </button>
+            </template>
+            <button
+              class="button secondary"
+              type="button"
+              :aria-label="`重置 ${mailbox.address} 的密码`"
+              :aria-busy="resettingMailboxId === mailbox.id"
+              :disabled="disabled"
+              @click="emit('reset', mailbox)"
+            >
+              <KeyRound :size="16" />重置密码
+            </button>
+          </span>
         </div>
       </li>
     </ul>
+    <div v-if="mailboxes.length > pageSize" class="pagination">
+      <button class="button secondary" type="button" :disabled="!hasPrev" @click="mailboxPage('prev')">上一页</button>
+      <button class="button secondary" type="button" :disabled="!hasNext" @click="mailboxPage('next')">下一页</button>
+    </div>
   </section>
 </template>

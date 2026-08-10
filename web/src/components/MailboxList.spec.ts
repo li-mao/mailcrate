@@ -69,4 +69,19 @@ describe('MailboxList', () => {
 
     expect(onReset).toHaveBeenCalledWith(missingPassword)
   })
+
+  it('paginates mailboxes after the first twenty', async () => {
+    const user = userEvent.setup()
+    const many = Array.from({ length: 25 }, (_, index) => ({
+      id: `mailbox-${index}`, address: `box-${index}@mail.test`,
+    }))
+    render(MailboxList, { props: { mailboxes: many, quota } })
+
+    expect(screen.getByText('box-0@mail.test')).toBeVisible()
+    expect(screen.queryByText('box-20@mail.test')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    expect(screen.getByText('box-20@mail.test')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '上一页' }))
+    expect(screen.getByText('box-0@mail.test')).toBeVisible()
+  })
 })
