@@ -25,13 +25,12 @@ function goConsole() {
     <header class="landing-header">
       <div class="landing-brand"><span class="brand-mark"><Mail :size="22" /></span><span>mailcrate.dev</span></div>
       <button v-if="session.user" class="button primary" type="button" @click="goConsole">进入控制台</button>
-      <button v-else class="button primary" type="button" @click="router.push('/login')">登录控制台</button>
     </header>
     <section class="landing-hero">
       <p class="eyebrow">开发与测试专用</p>
       <h1>临时邮箱与内部收发沙箱</h1>
       <p class="subtitle">邮箱仅供同批次内部互发互收，不连接外部邮件系统；按天租用容量，一键导出客户端配置。</p>
-      <button v-if="!session.user" class="button primary" type="button" @click="router.push('/login')">开始使用</button>
+      <button v-if="!session.user" class="button primary" type="button" @click="router.push('/login')">开始试用</button>
     </section>
     <section class="landing-features" aria-label="功能介绍">
       <article v-for="feature in features" :key="feature.title" class="landing-card">

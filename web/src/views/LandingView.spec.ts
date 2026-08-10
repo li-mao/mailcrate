@@ -26,7 +26,7 @@ describe('LandingView', () => {
     expect(screen.getByRole('heading', { name: '在 Python 与 JavaScript 中收发' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Python（标准库 smtplib / imaplib）' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'JavaScript（nodemailer / imapflow）' })).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '登录控制台' }))
+    await user.click(screen.getByRole('button', { name: '开始试用' }))
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
   })
 })
