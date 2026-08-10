@@ -430,5 +430,8 @@ onMounted(async () => {
         <button v-if="codes.length > codeCollapseLimit" class="button secondary" type="button" @click="codesExpanded = !codesExpanded">{{ codesExpanded ? '收起' : `展开全部（${codes.length} 个）` }}</button>
       </section>
     </div>
+    <footer class="app-footer">
+      <span>问题或建议，请联系 <a href="mailto:me@devbug.site">me@devbug.site</a></span>
+    </footer>
   </main>
 </template>

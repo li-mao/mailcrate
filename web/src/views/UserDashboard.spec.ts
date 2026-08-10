@@ -26,6 +26,7 @@ describe('UserDashboard', () => {
 
     await screen.findByText(currentTrial.mailboxes[0].address)
     expect(screen.getAllByLabelText('密码已隐藏')).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'me@devbug.site' })).toHaveAttribute('href', 'mailto:me@devbug.site')
     expect(screen.queryByText('trial-password-1')).not.toBeInTheDocument()
     expect(screen.queryByText('trial-password-2')).not.toBeInTheDocument()
   })

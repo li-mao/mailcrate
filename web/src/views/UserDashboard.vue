@@ -226,6 +226,9 @@ onMounted(async () => {
         <div><p class="eyebrow">批次升级</p><h2 id="activation-title">升级正式版</h2><p class="muted">升级后当前试用批次立即失效，正式版有效期固定为 7 个自然日，到期后回到试用流程。</p></div>
         <button class="button primary" type="button" :disabled="mutationBusy" @click="upgradeFormal"><ShieldCheck :size="17" />升级正式版（免费）</button>
       </section>
+      <footer class="app-footer">
+        <span>问题或建议，请联系 <a href="mailto:me@devbug.site">me@devbug.site</a></span>
+      </footer>
     </template>
   </main>
 </template>

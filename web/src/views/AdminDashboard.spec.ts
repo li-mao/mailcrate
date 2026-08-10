@@ -382,5 +382,6 @@ describe('AdminDashboard', () => {
     expect(screen.getByText(/4 核 \/ 进程内存 8\.0 MB/)).toBeVisible()
     expect(screen.getByText(/每 5 分钟自动更新/)).toBeVisible()
     expect(screen.getByText(/用户 2/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'me@devbug.site' })).toHaveAttribute('href', 'mailto:me@devbug.site')
   })
 })
