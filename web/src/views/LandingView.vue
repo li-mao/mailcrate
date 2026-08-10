@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { CalendarClock, Download, Gauge, Github, Layers, Lock, Mail } from 'lucide-vue-next'
+import { AlertCircle, CalendarClock, Download, Gauge, Github, Layers, Lock, Mail } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
 import { useSessionStore } from '../stores/session'
@@ -47,6 +47,7 @@ onMounted(async () => {
       <button v-if="session.user" class="button primary" type="button" @click="goConsole">进入控制台</button>
     </header>
     <section class="landing-hero">
+      <div v-if="session.logoutWarning" class="notice warning landing-notice" role="alert"><AlertCircle :size="17" />{{ session.logoutWarning }}</div>
       <p class="eyebrow">开发与测试专用</p>
       <h1>临时邮箱与内部收发沙箱</h1>
       <p class="subtitle">邮箱仅供同批次内部互发互收，不连接外部邮件系统；按天租用容量，一键导出客户端配置。</p>

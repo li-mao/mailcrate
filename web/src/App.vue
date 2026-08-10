@@ -15,7 +15,7 @@ async function logout() {
   } catch {
     // The store records a user-facing warning and clears local authorization.
   } finally {
-    await router.replace('/login')
+    await router.replace('/')
   }
 }
 </script>
