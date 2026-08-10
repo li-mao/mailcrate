@@ -67,9 +67,23 @@ if [[ ! -d /etc/letsencrypt/live/$DOMAIN ]]; then
   certbot certonly --standalone --non-interactive --agree-tos -m me@devbug.site \
     -d "$DOMAIN" -d "smtp.$DOMAIN" -d "imap.$DOMAIN"
 fi
+# Let the service user read the certificate and private key.
+chgrp "$APP_USER" /etc/letsencrypt/live /etc/letsencrypt/archive
+chmod 750 /etc/letsencrypt/live /etc/letsencrypt/archive
+chgrp "$APP_USER" "/etc/letsencrypt/archive/$DOMAIN"
+chmod 750 "/etc/letsencrypt/archive/$DOMAIN"
+chmod 640 "/etc/letsencrypt/archive/$DOMAIN/fullchain.pem" \
+  "/etc/letsencrypt/archive/$DOMAIN/privkey.pem" \
+  "/etc/letsencrypt/archive/$DOMAIN/cert.pem" \
+  "/etc/letsencrypt/archive/$DOMAIN/chain.pem"
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/mailcrate.sh <<'EOF'
 #!/usr/bin/env bash
+chgrp mailcrate /etc/letsencrypt/live /etc/letsencrypt/archive
+chmod 750 /etc/letsencrypt/live /etc/letsencrypt/archive
+chgrp mailcrate /etc/letsencrypt/archive/mailcrate.dev
+chmod 750 /etc/letsencrypt/archive/mailcrate.dev
+chmod 640 /etc/letsencrypt/archive/mailcrate.dev/*.pem
 systemctl restart mailcrate caddy 2>/dev/null || true
 systemctl restart redis-server 2>/dev/null || true
 EOF
