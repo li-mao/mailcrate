@@ -203,7 +203,7 @@ onMounted(async () => {
             <span :class="['status', batch.kind === 'formal' ? 'success' : 'warning']">{{ batch.kind === 'formal' ? '正式版' : '试用版' }}</span>
           </header>
           <dl class="metric-grid">
-            <div><dt>生命周期</dt><dd>有效</dd></div>
+            <div class="metric-span"><dt>生命周期</dt><dd>有效</dd></div>
             <div><dt>创建时间</dt><dd>{{ localTime(batch.created_at) }}</dd></div>
             <div><dt>到期时间</dt><dd>{{ localTime(batch.expires_at) }}</dd></div>
           </dl>
