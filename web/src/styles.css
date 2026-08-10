@@ -153,6 +153,20 @@ td small { margin-top: 4px; }
 .capacity-manager th, .capacity-manager td { padding: 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
 .capacity-manager th { color: var(--muted); font-size: 11px; }
 .login-page { display: grid; min-height: 100vh; padding: 24px; place-items: center; background: #eef1ef; }
+.landing-page { max-width: 1180px; margin: 0 auto; padding: 24px 20px 64px; }
+.landing-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 56px; }
+.landing-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; }
+.landing-hero { text-align: center; max-width: 720px; margin: 0 auto 48px; }
+.landing-hero h1 { font-size: 34px; line-height: 1.2; margin-bottom: 12px; }
+.landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.landing-card { padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.landing-card svg { color: var(--green); }
+.landing-card h2 { font-size: 16px; margin-bottom: 6px; }
+.landing-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+@media (max-width: 760px) {
+  .landing-features { grid-template-columns: 1fr; }
+  .landing-hero h1 { font-size: 26px; }
+}
 .login-panel { width: min(410px, 100%); padding: 30px; border: 1px solid var(--line); border-top: 4px solid var(--green); border-radius: 7px; background: var(--surface); box-shadow: 0 12px 36px rgba(18, 35, 27, .09); }
 .login-brand { margin-bottom: 34px; }
 .login-brand p { margin-bottom: 1px; font-weight: 800; }

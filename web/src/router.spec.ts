@@ -27,4 +27,25 @@ describe('role route guards', () => {
     await router.push('/admin')
     expect(router.currentRoute.value.name).toBe('dashboard')
   })
+
+  it('shows the landing page to unauthenticated visitors', async () => {
+    const session = useSessionStore()
+    vi.spyOn(session, 'initialize').mockResolvedValue()
+    const router = createAppRouter()
+    await router.push('/')
+    await router.isReady()
+    expect(router.currentRoute.value.name).toBe('home')
+  })
+
+  it('sends logged-in visitors from the landing page to their console', async () => {
+    const session = useSessionStore()
+    session.user = { id: 'user-1', username: 'user', role: 'user' }
+    vi.spyOn(session, 'initialize').mockResolvedValue()
+    const router = createAppRouter()
+    await router.push('/')
+    expect(router.currentRoute.value.name).toBe('dashboard')
+    session.user = { id: 'admin-1', username: 'admin', role: 'admin' }
+    await router.push('/')
+    expect(router.currentRoute.value.name).toBe('admin')
+  })
 })

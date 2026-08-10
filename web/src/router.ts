@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router'
 import type { Pinia } from 'pinia'
 import { useSessionStore, type UserRole } from './stores/session'
+import LandingView from './views/LandingView.vue'
 import LoginView from './views/LoginView.vue'
 import UserDashboard from './views/UserDashboard.vue'
 import AdminDashboard from './views/AdminDashboard.vue'
@@ -16,7 +17,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory(), pin
   const router = createRouter({
     history,
     routes: [
-      { path: '/', redirect: '/dashboard' },
+      { path: '/', name: 'home', component: LandingView },
       { path: '/login', name: 'login', component: LoginView },
       { path: '/dashboard', name: 'dashboard', component: UserDashboard, meta: { requiresAuth: true, role: 'user' } },
       { path: '/admin', name: 'admin', component: AdminDashboard, meta: { requiresAuth: true, role: 'admin' } },
@@ -27,6 +28,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory(), pin
     const session = useSessionStore(pinia)
     await session.initialize()
     if (to.name === 'login' && session.user) return { name: session.user.role === 'admin' ? 'admin' : 'dashboard' }
+    if (to.name === 'home' && session.user) return { name: session.user.role === 'admin' ? 'admin' : 'dashboard' }
     if (to.meta.requiresAuth && !session.user) return { name: 'login', query: { redirect: to.fullPath } }
     if (to.meta.role && session.user?.role !== to.meta.role) {
       return { name: session.user?.role === 'admin' ? 'admin' : 'dashboard' }
