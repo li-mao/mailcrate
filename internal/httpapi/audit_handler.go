@@ -41,7 +41,7 @@ func (h *auditHandler) collection(response http.ResponseWriter, request *http.Re
 	if offset < 0 {
 		offset = 0
 	}
-	events, hasMore, err := h.audit.List(request.Context(), user.ID, limit, offset)
+	events, hasMore, total, err := h.audit.List(request.Context(), user.ID, limit, offset)
 	if errors.Is(err, service.ErrAdminForbidden) {
 		writeAPIError(response, request, http.StatusForbidden, "forbidden", "administrator access required")
 		return
@@ -50,7 +50,7 @@ func (h *auditHandler) collection(response http.ResponseWriter, request *http.Re
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"events": events, "has_more": hasMore})
+	writeJSON(response, http.StatusOK, map[string]any{"events": events, "has_more": hasMore, "total": total})
 }
 
 func queryInt(request *http.Request, name string, fallback int) int {

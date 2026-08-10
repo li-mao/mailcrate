@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, Ban, Check, Copy, History, KeyRound, RefreshCw, Users, X } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
 import { copyText } from '../clipboard'
+import Pagination from '../components/Pagination.vue'
 
 interface QuotaSummary { mailbox_hourly_limit: number; batch_lifetime_limit: number; batch_daily_limit: number }
 interface CapacitySummary { mailbox_units: number; max_mailbox_units: number; sending_units: number }
@@ -20,11 +21,13 @@ interface AuditEvent {
 }
 
 const users = ref<AdminUser[]>([])
-const userHasMore = ref(false)
+const userTotal = ref(0)
 const userOffset = ref(0)
 const userQuery = ref('')
 const userPageSize = 20
 const userBusy = ref(false)
+const userPage = computed(() => Math.floor(userOffset.value / userPageSize) + 1)
+const userPageCount = computed(() => Math.max(1, Math.ceil(userTotal.value / userPageSize)))
 const codes = ref<PlainCode[]>([])
 const codesExpanded = ref(false)
 const codeCollapseLimit = 20
@@ -46,11 +49,13 @@ const totpError = ref('')
 const totpBusy = ref(false)
 const auditOpen = ref(false)
 const auditEvents = ref<AuditEvent[]>([])
-const auditHasMore = ref(false)
+const auditTotal = ref(0)
 const auditOffset = ref(0)
 const auditError = ref('')
 const auditBusy = ref(false)
 const auditPageSize = 20
+const auditPage = computed(() => Math.floor(auditOffset.value / auditPageSize) + 1)
+const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
 
 function localTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', {
@@ -69,9 +74,9 @@ async function loadUsers() {
   userBusy.value = true
   const params = new URLSearchParams({ limit: String(userPageSize), offset: String(userOffset.value), q: userQuery.value })
   try {
-    const userResponse = await apiRequest<{ users: AdminUser[]; has_more: boolean }>(`/api/v1/admin/users?${params}`)
+    const userResponse = await apiRequest<{ users: AdminUser[]; total: number }>(`/api/v1/admin/users?${params}`)
     users.value = userResponse.users
-    userHasMore.value = userResponse.has_more
+    userTotal.value = userResponse.total
   } catch (caught) {
     error.value = errorText(caught)
   } finally {
@@ -82,9 +87,9 @@ async function userSearch() {
   userOffset.value = 0
   await loadUsers()
 }
-async function userPage(direction: 'prev' | 'next') {
+async function userGoToPage(page: number) {
   if (userBusy.value) return
-  userOffset.value = direction === 'next' ? userOffset.value + userPageSize : Math.max(0, userOffset.value - userPageSize)
+  userOffset.value = (page - 1) * userPageSize
   await loadUsers()
 }
 async function refresh() {
@@ -209,19 +214,19 @@ async function loadAudit() {
   auditBusy.value = true
   auditError.value = ''
   try {
-    const response = await apiRequest<{ events: AuditEvent[]; has_more: boolean }>(
+    const response = await apiRequest<{ events: AuditEvent[]; total: number }>(
       `/api/v1/admin/audit-events?limit=${auditPageSize}&offset=${auditOffset.value}`,
     )
     auditEvents.value = response.events
-    auditHasMore.value = response.has_more
+    auditTotal.value = response.total
   } catch (caught) {
     auditError.value = errorText(caught)
   } finally {
     auditBusy.value = false
   }
 }
-async function auditPage(direction: 'prev' | 'next') {
-  auditOffset.value = direction === 'next' ? auditOffset.value + auditPageSize : Math.max(0, auditOffset.value - auditPageSize)
+async function auditGoToPage(page: number) {
+  auditOffset.value = (page - 1) * auditPageSize
   await loadAudit()
 }
 function auditActionLabel(action: string) {
@@ -291,10 +296,7 @@ onMounted(async () => {
               </tr>
             </tbody>
           </table>
-          <div class="pagination">
-            <button class="button secondary" type="button" :disabled="userBusy || userOffset === 0" @click="userPage('prev')">上一页</button>
-            <button class="button secondary" type="button" :disabled="userBusy || !userHasMore" @click="userPage('next')">下一页</button>
-          </div>
+          <Pagination v-if="userPageCount > 1" :page="userPage" :page-count="userPageCount" :disabled="userBusy" @change="userGoToPage" />
         </div>
       </section>
       <section class="panel" aria-labelledby="totp-title">
@@ -346,10 +348,9 @@ onMounted(async () => {
           </div>
           <p v-else class="empty">暂无审计事件</p>
           <div class="pagination">
-            <button class="button secondary" type="button" :disabled="auditBusy || auditOffset === 0" @click="auditPage('prev')">上一页</button>
-            <button class="button secondary" type="button" :disabled="auditBusy || !auditHasMore" @click="auditPage('next')">下一页</button>
             <button class="button secondary" type="button" :disabled="auditBusy" @click="loadAudit">刷新</button>
           </div>
+          <Pagination v-if="auditPageCount > 1" :page="auditPage" :page-count="auditPageCount" :disabled="auditBusy" @change="auditGoToPage" />
         </template>
       </section>
     </template>

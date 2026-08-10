@@ -699,12 +699,18 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 }
 
 // ListAdminUsers returns only account and current batch runtime metadata.
-func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset int, query string) ([]store.AdminUserMetadata, bool, error) {
+func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset int, query string) ([]store.AdminUserMetadata, bool, int, error) {
 	if limit < 1 {
 		limit = 1
 	}
 	if offset < 0 {
 		offset = 0
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM users WHERE ? = '' OR instr(lower(username), lower(?)) > 0
+	`, query, query).Scan(&total); err != nil {
+		return nil, false, 0, fmt.Errorf("count admin users: %w", err)
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.username, u.role, u.created_at,
@@ -722,7 +728,7 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 		LIMIT ? OFFSET ?
 	`, query, query, limit+1, offset)
 	if err != nil {
-		return nil, false, fmt.Errorf("list admin users: %w", err)
+		return nil, false, 0, fmt.Errorf("list admin users: %w", err)
 	}
 	defer rows.Close()
 	result := make([]store.AdminUserMetadata, 0)
@@ -739,7 +745,7 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 			&mailboxCount,
 		); err != nil {
 			rows.Close()
-			return nil, false, fmt.Errorf("scan admin user: %w", err)
+			return nil, false, 0, fmt.Errorf("scan admin user: %w", err)
 		}
 		metadata.CreatedAt = fromUnixNano(userCreatedAt)
 		if kind.Valid {
@@ -752,7 +758,7 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 		result = append(result, metadata)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, fmt.Errorf("list admin users: %w", err)
+		return nil, false, 0, fmt.Errorf("list admin users: %w", err)
 	}
 	hasMore := len(result) > limit
 	if hasMore {
@@ -774,9 +780,9 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 		}
 		return nil
 	}); err != nil {
-		return nil, false, fmt.Errorf("list admin batch capacity: %w", err)
+		return nil, false, 0, fmt.Errorf("list admin batch capacity: %w", err)
 	}
-	return result, hasMore, nil
+	return result, hasMore, total, nil
 }
 
 func optionalString(value *string) any {
@@ -987,7 +993,7 @@ func (s *Store) InsertAuditEvent(ctx context.Context, event domain.AuditEvent) e
 }
 
 // ListAuditEvents returns recent events, newest first, with pagination.
-func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domain.AuditEvent, error) {
+func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domain.AuditEvent, int, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -997,6 +1003,10 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domai
 	if offset < 0 {
 		offset = 0
 	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events`).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count audit events: %w", err)
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, COALESCE(actor_user_id, ''), action, subject_type, subject_id, metadata_json, created_at
 		FROM audit_events
@@ -1004,7 +1014,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domai
 		LIMIT ? OFFSET ?
 	`, limit, offset)
 	if err != nil {
-		return nil, fmt.Errorf("list audit events: %w", err)
+		return nil, 0, fmt.Errorf("list audit events: %w", err)
 	}
 	defer rows.Close()
 	events := make([]domain.AuditEvent, 0)
@@ -1013,7 +1023,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domai
 		var metadata string
 		var createdAt int64
 		if err := rows.Scan(&event.ID, &event.ActorUserID, &event.Action, &event.SubjectType, &event.SubjectID, &metadata, &createdAt); err != nil {
-			return nil, fmt.Errorf("scan audit event: %w", err)
+			return nil, 0, fmt.Errorf("scan audit event: %w", err)
 		}
 		if metadata != "" && metadata != "{}" {
 			_ = json.Unmarshal([]byte(metadata), &event.Metadata)
@@ -1022,9 +1032,9 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domai
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate audit events: %w", err)
+		return nil, 0, fmt.Errorf("iterate audit events: %w", err)
 	}
-	return events, nil
+	return events, total, nil
 }
 
 // PruneAuditEvents deletes events created before the cutoff, returning the

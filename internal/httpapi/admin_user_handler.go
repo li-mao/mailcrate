@@ -36,7 +36,7 @@ func (h *adminUserHandler) collection(response http.ResponseWriter, request *htt
 	limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(request.URL.Query().Get("offset"))
 	query := request.URL.Query().Get("q")
-	users, hasMore, err := h.admins.ListUsers(request.Context(), actor.ID, limit, offset, query)
+	users, hasMore, total, err := h.admins.ListUsers(request.Context(), actor.ID, limit, offset, query)
 	if errors.Is(err, service.ErrAdminForbidden) {
 		writeAPIError(response, request, http.StatusForbidden, "forbidden", "administrator access required")
 		return
@@ -45,5 +45,5 @@ func (h *adminUserHandler) collection(response http.ResponseWriter, request *htt
 		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
 		return
 	}
-	writeJSON(response, http.StatusOK, map[string]any{"users": users, "has_more": hasMore})
+	writeJSON(response, http.StatusOK, map[string]any{"users": users, "has_more": hasMore, "total": total})
 }

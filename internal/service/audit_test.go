@@ -24,17 +24,17 @@ func (s *memoryAuditStore) InsertAuditEvent(_ context.Context, event domain.Audi
 	return nil
 }
 
-func (s *memoryAuditStore) ListAuditEvents(_ context.Context, limit, offset int) ([]domain.AuditEvent, error) {
+func (s *memoryAuditStore) ListAuditEvents(_ context.Context, limit, offset int) ([]domain.AuditEvent, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if offset > len(s.events) {
-		return nil, nil
+		return nil, len(s.events), nil
 	}
 	end := offset + limit
 	if end > len(s.events) {
 		end = len(s.events)
 	}
-	return s.events[offset:end], nil
+	return s.events[offset:end], len(s.events), nil
 }
 
 func newAuditService(events *memoryAuditStore, users *memoryUsers) (*AuditService, error) {
@@ -65,7 +65,7 @@ func TestAuditListRequiresAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := service.List(context.Background(), "user-1", 20, 0); !errors.Is(err, ErrAdminForbidden) {
+	if _, _, _, err := service.List(context.Background(), "user-1", 20, 0); !errors.Is(err, ErrAdminForbidden) {
 		t.Fatalf("List error = %v, want admin forbidden", err)
 	}
 }
@@ -87,11 +87,14 @@ func TestAuditListReportsHasMore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	events, hasMore, err := service.List(context.Background(), "admin-1", 2, 0)
+	events, hasMore, total, err := service.List(context.Background(), "admin-1", 2, 0)
 	if err != nil || !hasMore || len(events) != 2 {
 		t.Fatalf("List = %d events, hasMore %t, %v", len(events), hasMore, err)
 	}
-	events, hasMore, err = service.List(context.Background(), "admin-1", 2, 2)
+	if total != 3 {
+		t.Fatalf("total = %d, want 3", total)
+	}
+	events, hasMore, _, err = service.List(context.Background(), "admin-1", 2, 2)
 	if err != nil || hasMore || len(events) != 1 || events[0].ActorUsername != "admin" {
 		t.Fatalf("second page = %d events, hasMore %t, %v", len(events), hasMore, err)
 	}

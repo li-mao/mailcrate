@@ -15,7 +15,7 @@ var ErrAdminForbidden = errors.New("administrator access required")
 
 type AdminStore interface {
 	GetUserByID(context.Context, string) (domain.User, error)
-	ListAdminUsers(context.Context, time.Time, int, int, string) ([]store.AdminUserMetadata, bool, error)
+	ListAdminUsers(context.Context, time.Time, int, int, string) ([]store.AdminUserMetadata, bool, int, error)
 }
 
 type AdminBatchView struct {
@@ -53,13 +53,13 @@ func NewAdminService(repository AdminStore, timeSource clock.Clock) (*AdminServi
 	return &AdminService{store: repository, clock: timeSource}, nil
 }
 
-func (s *AdminService) ListUsers(ctx context.Context, actorID string, limit, offset int, query string) ([]AdminUserView, bool, error) {
+func (s *AdminService) ListUsers(ctx context.Context, actorID string, limit, offset int, query string) ([]AdminUserView, bool, int, error) {
 	actor, err := s.store.GetUserByID(ctx, actorID)
 	if err != nil {
-		return nil, false, fmt.Errorf("find admin actor: %w", err)
+		return nil, false, 0, fmt.Errorf("find admin actor: %w", err)
 	}
 	if actor.Role != domain.RoleAdmin {
-		return nil, false, ErrAdminForbidden
+		return nil, false, 0, ErrAdminForbidden
 	}
 	if limit <= 0 {
 		limit = 20
@@ -70,9 +70,9 @@ func (s *AdminService) ListUsers(ctx context.Context, actorID string, limit, off
 	if offset < 0 {
 		offset = 0
 	}
-	metadata, hasMore, err := s.store.ListAdminUsers(ctx, s.clock.Now().UTC(), limit, offset, query)
+	metadata, hasMore, total, err := s.store.ListAdminUsers(ctx, s.clock.Now().UTC(), limit, offset, query)
 	if err != nil {
-		return nil, false, fmt.Errorf("list admin users: %w", err)
+		return nil, false, 0, fmt.Errorf("list admin users: %w", err)
 	}
 	result := make([]AdminUserView, len(metadata))
 	for index, user := range metadata {
@@ -94,5 +94,5 @@ func (s *AdminService) ListUsers(ctx context.Context, actorID string, limit, off
 			result[index].Batch = batchView
 		}
 	}
-	return result, hasMore, nil
+	return result, hasMore, total, nil
 }

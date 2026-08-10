@@ -42,7 +42,7 @@ describe('AdminDashboard', () => {
   }))
 
   it('renders only current user and batch metadata', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
     vi.stubGlobal('fetch', fetchMock)
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
@@ -70,7 +70,7 @@ describe('AdminDashboard', () => {
   ])('generates $kindLabel with the selected kind and count', async ({ kind, count, kindLabel }) => {
     const code = { id: `code-${kind}`, code: `${kind.toUpperCase()}-CODE`, created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -90,7 +90,7 @@ describe('AdminDashboard', () => {
   })
 
   it.each([0, 101])('does not submit code count %i outside the 1..100 boundary', async (count) => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
 
@@ -109,7 +109,7 @@ describe('AdminDashboard', () => {
     let resolveGeneration!: (response: Response) => void
     const generationResponse = new Promise<Response>((resolve) => { resolveGeneration = resolve })
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockReturnValueOnce(generationResponse)
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -137,7 +137,7 @@ describe('AdminDashboard', () => {
   it('clears generated activation codes from memory when the dialog closes', async () => {
     const code = { id: 'code-1', code: 'DISPLAY-ONCE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -155,7 +155,7 @@ describe('AdminDashboard', () => {
   it('copies the selected generated activation code', async () => {
     const code = { id: 'code-copy', code: 'COPY-SENTINEL-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
@@ -172,7 +172,7 @@ describe('AdminDashboard', () => {
   it('surfaces clipboard failures in the recoverable error area', async () => {
     const code = { id: 'code-copy-failure', code: 'COPY-FAILURE-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ codes: [code] }, 201))
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -190,7 +190,7 @@ describe('AdminDashboard', () => {
 
   it('enrolls and confirms two-factor authentication', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ enabled: false }))
       .mockResolvedValueOnce(jsonResponse({ secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/mailcrate.dev:admin?secret=ABCDEFGHIJKLMNOP' }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -216,8 +216,8 @@ describe('AdminDashboard', () => {
       { id: 'event-2', actor_username: 'admin', action: 'totp_enrolled', subject_type: 'user', subject_id: 'admin-1', created_at: '2026-08-02T00:02:00Z' },
     ]
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
-      .mockResolvedValueOnce(jsonResponse({ events, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
+      .mockResolvedValueOnce(jsonResponse({ events, has_more: false, total: events.length }))
     vi.stubGlobal('fetch', fetchMock)
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
@@ -234,7 +234,7 @@ describe('AdminDashboard', () => {
       id: `code-export-${index}`, code: `EXPORT-CODE-${index}`, created_at: '2026-07-28T00:00:00Z',
     }))
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const createObjectURL = vi.fn(() => 'blob:test')
@@ -271,7 +271,7 @@ describe('AdminDashboard', () => {
       id: `code-${index}`, code: `CODE-${index}`, created_at: '2026-07-28T00:00:00Z',
     }))
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users, has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
@@ -302,9 +302,9 @@ describe('AdminDashboard', () => {
     ]
     const page2 = [{ id: 'id-last', username: 'user-last', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null }]
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true }))
-      .mockResolvedValueOnce(jsonResponse({ users: page2, has_more: false }))
-      .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true }))
+      .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true, total: 25 }))
+      .mockResolvedValueOnce(jsonResponse({ users: page2, has_more: false, total: 25 }))
+      .mockResolvedValueOnce(jsonResponse({ users: page1, has_more: true, total: 25 }))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
 
@@ -326,10 +326,12 @@ describe('AdminDashboard', () => {
           { id: 'user-2', username: 'zoe', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null },
         ],
         has_more: false,
+        total: 2,
       }))
       .mockResolvedValueOnce(jsonResponse({
         users: [{ id: 'user-1', username: 'operator', role: 'user' as const, created_at: '2026-07-28T00:00:00Z', batch: null }],
         has_more: false,
+        total: 1,
       }))
     vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()

@@ -108,7 +108,7 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 	}
 	for _, required := range []string{
 		`"id":"admin-1"`, `"username":"user-1"`, `"mailbox_count":2`,
-		`"mailbox_units":2`, `"max_mailbox_units":99`, `"sending_units":3`, `"has_more":false`,
+		`"mailbox_units":2`, `"max_mailbox_units":99`, `"sending_units":3`, `"has_more":false`, `"total":2`,
 	} {
 		if !strings.Contains(adminResponse.Body.String(), required) {
 			t.Fatalf("response missing %s: %s", required, adminResponse.Body.String())

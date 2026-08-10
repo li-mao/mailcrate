@@ -31,15 +31,18 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := service.ListUsers(context.Background(), "user-1", 0, 0, ""); !errors.Is(err, ErrAdminForbidden) {
+	if _, _, _, err := service.ListUsers(context.Background(), "user-1", 0, 0, ""); !errors.Is(err, ErrAdminForbidden) {
 		t.Fatalf("user list error = %v, want ErrAdminForbidden", err)
 	}
-	users, hasMore, err := service.ListUsers(context.Background(), "admin-1", 0, 0, "")
+	users, hasMore, total, err := service.ListUsers(context.Background(), "admin-1", 0, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if hasMore {
 		t.Fatal("hasMore = true, want false")
+	}
+	if total != 1 {
+		t.Fatalf("total = %d, want 1", total)
 	}
 	if len(users) != 1 || users[0].Batch == nil {
 		t.Fatalf("users = %#v", users)
@@ -76,6 +79,6 @@ func (m adminMemoryStore) GetUserByID(_ context.Context, id string) (domain.User
 	return user, nil
 }
 
-func (m adminMemoryStore) ListAdminUsers(context.Context, time.Time, int, int, string) ([]store.AdminUserMetadata, bool, error) {
-	return m.metadata, false, nil
+func (m adminMemoryStore) ListAdminUsers(context.Context, time.Time, int, int, string) ([]store.AdminUserMetadata, bool, int, error) {
+	return m.metadata, false, len(m.metadata), nil
 }

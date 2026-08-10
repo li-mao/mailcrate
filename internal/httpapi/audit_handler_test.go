@@ -27,19 +27,19 @@ func (s *httpMemoryAuditStore) InsertAuditEvent(_ context.Context, event domain.
 	return nil
 }
 
-func (s *httpMemoryAuditStore) ListAuditEvents(_ context.Context, limit, offset int) ([]domain.AuditEvent, error) {
+func (s *httpMemoryAuditStore) ListAuditEvents(_ context.Context, limit, offset int) ([]domain.AuditEvent, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sorted := append([]domain.AuditEvent(nil), s.events...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].CreatedAt.After(sorted[j].CreatedAt) })
 	if offset > len(sorted) {
-		return nil, nil
+		return nil, len(sorted), nil
 	}
 	end := offset + limit
 	if end > len(sorted) {
 		end = len(sorted)
 	}
-	return sorted[offset:end], nil
+	return sorted[offset:end], len(sorted), nil
 }
 
 func newAuditTestHarness(t *testing.T) (http.Handler, *httpMemoryAuditStore) {

@@ -28,9 +28,12 @@ func TestInsertAndListAuditEventsNewestFirst(t *testing.T) {
 		}
 	}
 
-	events, err := db.ListAuditEvents(ctx, 10, 0)
+	events, total, err := db.ListAuditEvents(ctx, 10, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if total != 3 {
+		t.Fatalf("total = %d, want 3", total)
 	}
 	if len(events) != 3 {
 		t.Fatalf("events = %d, want 3", len(events))
@@ -55,11 +58,14 @@ func TestListAuditEventsPaginates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := db.ListAuditEvents(context.Background(), 2, 0)
+	page, total, err := db.ListAuditEvents(context.Background(), 2, 0)
 	if err != nil || len(page) != 2 || page[0].ID != "event-3" || page[1].ID != "event-2" {
 		t.Fatalf("first page = %v, %v", page, err)
 	}
-	page, err = db.ListAuditEvents(context.Background(), 2, 2)
+	if total != 3 {
+		t.Fatalf("total = %d, want 3", total)
+	}
+	page, _, err = db.ListAuditEvents(context.Background(), 2, 2)
 	if err != nil || len(page) != 1 || page[0].ID != "event-1" {
 		t.Fatalf("second page = %v, %v", page, err)
 	}
@@ -87,7 +93,7 @@ func TestPruneAuditEventsRemovesOnlyOldEvents(t *testing.T) {
 	if err != nil || pruned != 2 {
 		t.Fatalf("pruned = %d, %v, want 2", pruned, err)
 	}
-	events, err := db.ListAuditEvents(context.Background(), 10, 0)
+	events, _, err := db.ListAuditEvents(context.Background(), 10, 0)
 	if err != nil || len(events) != 1 || events[0].ID != "recent-1" {
 		t.Fatalf("remaining events = %v, %v", events, err)
 	}

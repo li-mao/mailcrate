@@ -12,7 +12,7 @@ import (
 // AuditStore persists security-relevant control-plane events.
 type AuditStore interface {
 	InsertAuditEvent(context.Context, domain.AuditEvent) error
-	ListAuditEvents(context.Context, int, int) ([]domain.AuditEvent, error)
+	ListAuditEvents(context.Context, int, int) ([]domain.AuditEvent, int, error)
 }
 
 // AuditEventView is the non-secret shape exposed to the administrator console.
@@ -61,13 +61,13 @@ func (s *AuditService) Record(ctx context.Context, actorID, action, subjectType,
 }
 
 // List returns the newest events for an administrator with a hasMore flag.
-func (s *AuditService) List(ctx context.Context, actorID string, limit, offset int) ([]AuditEventView, bool, error) {
+func (s *AuditService) List(ctx context.Context, actorID string, limit, offset int) ([]AuditEventView, bool, int, error) {
 	actor, err := s.users.GetUserByID(ctx, actorID)
 	if err != nil {
-		return nil, false, fmt.Errorf("find audit actor: %w", err)
+		return nil, false, 0, fmt.Errorf("find audit actor: %w", err)
 	}
 	if actor.Role != domain.RoleAdmin {
-		return nil, false, ErrAdminForbidden
+		return nil, false, 0, ErrAdminForbidden
 	}
 	if limit <= 0 {
 		limit = 50
@@ -75,9 +75,9 @@ func (s *AuditService) List(ctx context.Context, actorID string, limit, offset i
 	if limit > 100 {
 		limit = 100
 	}
-	events, err := s.store.ListAuditEvents(ctx, limit+1, offset)
+	events, total, err := s.store.ListAuditEvents(ctx, limit+1, offset)
 	if err != nil {
-		return nil, false, fmt.Errorf("list audit events: %w", err)
+		return nil, false, 0, fmt.Errorf("list audit events: %w", err)
 	}
 	hasMore := len(events) > limit
 	if hasMore {
@@ -96,5 +96,5 @@ func (s *AuditService) List(ctx context.Context, actorID string, limit, offset i
 			}
 		}
 	}
-	return views, hasMore, nil
+	return views, hasMore, total, nil
 }
