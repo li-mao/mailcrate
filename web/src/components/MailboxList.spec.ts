@@ -85,6 +85,27 @@ describe('MailboxList', () => {
     expect(screen.getByText('box-0@mail.test')).toBeVisible()
   })
 
+  it('jumps to the first, last, and a specific page', async () => {
+    const user = userEvent.setup()
+    const many = Array.from({ length: 45 }, (_, index) => ({
+      id: `mailbox-${index}`, address: `box-${index}@mail.test`,
+    }))
+    render(MailboxList, { props: { mailboxes: many, quota } })
+
+    expect(screen.getByText('第 1 / 3 页')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '下一页' }))
+    expect(screen.getByText('box-20@mail.test')).toBeVisible()
+    await user.clear(screen.getByLabelText('跳至第几页'))
+    await user.type(screen.getByLabelText('跳至第几页'), '3')
+    await user.click(screen.getByRole('button', { name: '跳转' }))
+    expect(screen.getByText('box-40@mail.test')).toBeVisible()
+    expect(screen.getByText('第 3 / 3 页')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '最前' }))
+    expect(screen.getByText('box-0@mail.test')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '最后' }))
+    expect(screen.getByText('box-40@mail.test')).toBeVisible()
+  })
+
   it('shows the export button in the quota strip and fires onExport', async () => {
     const user = userEvent.setup()
     const onExport = vi.fn()

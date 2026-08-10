@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Check, Copy, Download, Eye, EyeOff, KeyRound, Mail } from 'lucide-vue-next'
 import { copyText } from '../clipboard'
+import Pagination from './Pagination.vue'
 import type { MailboxView, QuotaSummary } from '../domain/batch'
 
 const props = withDefaults(defineProps<{
@@ -21,11 +22,11 @@ const copied = ref('')
 const pageSize = 20
 const offset = ref(0)
 const pageMailboxes = computed(() => props.mailboxes.slice(offset.value, offset.value + pageSize))
-const hasPrev = computed(() => offset.value > 0)
-const hasNext = computed(() => offset.value + pageSize < props.mailboxes.length)
+const currentPage = computed(() => Math.floor(offset.value / pageSize) + 1)
+const pageCount = computed(() => Math.max(1, Math.ceil(props.mailboxes.length / pageSize)))
 
-function mailboxPage(direction: 'prev' | 'next') {
-  offset.value = direction === 'next' ? offset.value + pageSize : Math.max(0, offset.value - pageSize)
+function goToPage(page: number) {
+  offset.value = (page - 1) * pageSize
 }
 
 watch(
@@ -127,9 +128,6 @@ async function copyPassword(mailbox: MailboxView) {
         </div>
       </li>
     </ul>
-    <div v-if="mailboxes.length > pageSize" class="pagination">
-      <button class="button secondary" type="button" :disabled="!hasPrev" @click="mailboxPage('prev')">上一页</button>
-      <button class="button secondary" type="button" :disabled="!hasNext" @click="mailboxPage('next')">下一页</button>
-    </div>
+    <Pagination v-if="mailboxes.length > pageSize" :page="currentPage" :page-count="pageCount" @change="goToPage" />
   </section>
 </template>
