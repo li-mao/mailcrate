@@ -59,6 +59,8 @@ h2 { margin-bottom: 0; font-size: 17px; line-height: 1.35; letter-spacing: 0; }
 .notice.error { border-color: #e4b8b8; background: #fff1f1; color: var(--red); }
 .notice.warning { border-color: #e5d2a9; background: #fff8e8; color: #6f4b07; }
 .notice.success { border-color: #b9d7c9; background: #edf8f2; color: var(--green-dark); }
+.notice.info { border-color: #b7d2e8; background: #eef6fc; color: #1c5f8c; }
+.notice a { color: inherit; font-weight: 650; }
 .loading, .empty-state { display: grid; min-height: 220px; place-items: center; align-content: center; gap: 8px; color: var(--muted); }
 .empty-state h2, .empty-state p { margin-bottom: 0; }
 .empty { margin: 26px 0; color: var(--muted); text-align: center; }
@@ -162,6 +164,9 @@ td small { margin-top: 4px; }
 .landing-hero { text-align: center; max-width: 720px; margin: 0 auto 48px; }
 .landing-hero h1 { font-size: 34px; line-height: 1.2; margin-bottom: 12px; }
 .landing-notice { max-width: 560px; margin: 0 auto 18px; text-align: left; }
+.landing-note { max-width: 720px; margin: 0 auto 48px; }
+.client-hint { margin: 14px 0 0; font-size: 12px; line-height: 1.6; }
+.client-hint a { color: var(--green); font-weight: 650; }
 .landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .landing-card { padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .landing-card svg { color: var(--green); }

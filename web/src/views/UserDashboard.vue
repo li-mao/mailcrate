@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertCircle, Mail, RefreshCw, ShieldCheck } from 'lucide-vue-next'
+import { AlertCircle, Info, Mail, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
 import type { CapacityRedemptionRequest } from '../capacity/form'
 import CapacityManager from '../components/CapacityManager.vue'
@@ -195,6 +195,9 @@ onMounted(async () => {
     <div v-if="loading" class="loading" role="status">正在读取批次...</div>
     <div v-else-if="!batch" class="empty-state"><Mail :size="28" /><h2>暂无有效批次</h2><p>当前账户没有可读取的邮箱批次。</p></div>
     <template v-else>
+      <div class="notice info" role="note">
+        <Info :size="17" />网页不提供邮件查看，也不支持附件等富内容：请使用 <a href="https://www.thunderbird.net/" target="_blank" rel="noopener noreferrer">Thunderbird</a> 等邮件客户端连接 SMTP/IMAP 收发测试邮件，本服务仅支持简单纯文本邮件。
+      </div>
       <div class="content-grid">
         <section class="overview panel" aria-labelledby="batch-title">
           <header class="section-header">

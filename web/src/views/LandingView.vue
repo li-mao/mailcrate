@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { AlertCircle, CalendarClock, Download, Gauge, Github, Layers, Lock, Mail } from 'lucide-vue-next'
+import { AlertCircle, CalendarClock, Download, Gauge, Github, Info, Layers, Lock, Mail } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
 import { useSessionStore } from '../stores/session'
@@ -55,6 +55,9 @@ onMounted(async () => {
         <Github :size="18" />{{ githubEnabled ? '使用 GitHub 登录' : '登录控制台' }}
       </button>
     </section>
+    <div class="notice info landing-note" role="note">
+      <Info :size="17" />网页不提供邮件查看，也不支持附件等富内容：请使用 <a href="https://www.thunderbird.net/" target="_blank" rel="noopener noreferrer">Thunderbird</a> 等邮件客户端收发测试邮件，本服务仅支持简单纯文本邮件。
+    </div>
     <section class="landing-features" aria-label="功能介绍">
       <article v-for="feature in features" :key="feature.title" class="landing-card">
         <component :is="feature.icon" :size="22" aria-hidden="true" />
