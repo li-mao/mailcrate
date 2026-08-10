@@ -89,13 +89,17 @@ async function copyPassword(mailbox: MailboxView) {
     <ul class="mailbox-list">
       <li v-for="mailbox in pageMailboxes" :key="mailbox.id">
         <div class="mailbox-line">
-          <span class="mailbox-address breakable">{{ mailbox.address }}</span>
-          <small v-if="mailbox.nickname" class="breakable">{{ mailbox.nickname }}</small>
-          <template v-if="mailbox.password">
-            <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
-            <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>
-          </template>
-          <p v-else class="muted password-reset-note">当前密码不可用，请重置密码。</p>
+          <div class="mailbox-identity">
+            <span class="mailbox-address breakable">{{ mailbox.address }}</span>
+            <small v-if="mailbox.nickname" class="breakable">{{ mailbox.nickname }}</small>
+          </div>
+          <div class="mailbox-password">
+            <template v-if="mailbox.password">
+              <code v-if="revealed.has(mailbox.id)" class="breakable">{{ mailbox.password }}</code>
+              <span v-else class="password-mask" aria-label="密码已隐藏">••••••••</span>
+            </template>
+            <p v-else class="muted password-reset-note">当前密码不可用，请重置密码。</p>
+          </div>
           <span class="password-actions">
             <template v-if="mailbox.password">
               <button

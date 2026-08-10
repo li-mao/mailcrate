@@ -129,6 +129,9 @@ td small { margin-top: 4px; }
 .mailbox-list li { align-items: flex-start; }
 .mailbox-details { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; gap: 3px; font-size: 13px; }
 .mailbox-list .mailbox-line { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 16px; min-width: 0; }
+.mailbox-identity, .mailbox-password { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.mailbox-identity { flex: 0 0 300px; }
+.mailbox-password { flex: 0 0 190px; }
 .mailbox-address { font-weight: 650; }
 .password-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; margin-left: auto; }
 .mailbox-list code, .password-mask { width: fit-content; max-width: 100%; padding: 5px 7px; border-radius: 4px; background: var(--surface-soft); font-size: 12px; }
@@ -234,6 +237,7 @@ td small { margin-top: 4px; }
   .account { display: block; max-width: 100px; }
   .panel, .login-panel { padding: 15px; }
   .metric-grid, .config-grid { grid-template-columns: 1fr; }
+  .mailbox-identity, .mailbox-password { flex-basis: 100%; }
   .modal-backdrop { padding: 10px; }
   .modal { max-height: calc(100vh - 20px); padding: 15px; }
 }
