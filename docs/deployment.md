@@ -1,25 +1,45 @@
 # 生产部署
 
-## 构建与发布
+## 构建与发布（版本目录 + 软链）
 
-在开发机（或 CI）上构建：
+每次发布生成一个独立版本目录，`current` 软链指向当前版本，回退只需切换软链。
+
+在开发机或 CI 上构建：
 
 ```sh
 make build        # 构建 web 产物 + 二进制（build/mailcrate）
 ```
 
-服务器目录布局（systemd `WorkingDirectory=/opt/mailcrate`）：
+服务器目录布局（systemd `WorkingDirectory=/opt/mailcrate/current`）：
 
 ```text
 /opt/mailcrate/
-├── mailcrate            # 可执行文件
-├── web/dist/            # 前端构建产物
-└── var/                 # 仅本地 file: 数据库时使用
+├── releases/
+│   └── 2026-08-10-a584289/      # 每次发布一个目录：mailcrate + web/dist
+└── current -> releases/2026-08-10-a584289
 ```
 
-首次部署：
+发布：
 
-1. 创建专用用户与目录，安装二进制和 `web/dist`；
+```sh
+VER=$(date +%F)-$(git rev-parse --short HEAD)
+mkdir -p /opt/mailcrate/releases/$VER
+cp build/mailcrate /opt/mailcrate/releases/$VER/
+cp -r web/dist /opt/mailcrate/releases/$VER/
+ln -sfn /opt/mailcrate/releases/$VER /opt/mailcrate/current
+sudo systemctl restart mailcrate
+```
+
+回退（`deploy/rollback.sh`）：
+
+```sh
+deploy/rollback.sh --list                        # 查看可用版本
+sudo deploy/rollback.sh 2026-08-09-0e28f9b       # 切回旧版本并重启
+```
+
+首次部署步骤：
+
+1. 创建专用用户与目录，初始化第一个 `releases/<版本>` 与 `current` 软链；
 2. 把环境变量写入 `/etc/mailcrate.env`（`APP_ENV=production`，生产校验要求
    的全部变量，见 `docs/development.md`）；
 3. 安装并启动 `deploy/mailcrate.service`：
@@ -28,8 +48,14 @@ make build        # 构建 web 产物 + 二进制（build/mailcrate）
 5. 用 `curl https://mailcrate.dev/health/ready` 与
    `openssl s_client -starttls smtp -connect smtp.mailcrate.dev:2525` 验证。
 
-后续更新：拉取新代码 → `make build` → 覆盖 `/opt/mailcrate/mailcrate` 与
-`web/dist` → `sudo systemctl restart mailcrate`。
+说明与注意事项：
+
+- 保留最近 3~5 个版本，旧版本用 `rm -rf /opt/mailcrate/releases/<旧版本>` 清理。
+- 本地 `file:` 数据库建议使用绝对路径 `TURSO_URL`，避免数据随版本目录移动；
+  生产使用远程 Turso，不受影响。
+- 回退只回退代码：迁移均为增量（加表/加列），旧代码可安全运行在新 schema 上。
+  若某次发布包含破坏性/不可逆的数据改动，发布前先备份数据库
+  （Turso 快照/导出），并谨慎评估“只回退代码”是否足够。
 
 ## 组件
 
