@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { AlertCircle, Ban, Check, Copy, History, KeyRound, RefreshCw, Users, X } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
 
@@ -20,6 +20,9 @@ interface AuditEvent {
 
 const users = ref<AdminUser[]>([])
 const codes = ref<PlainCode[]>([])
+const codesExpanded = ref(false)
+const codeCollapseLimit = 20
+const visibleCodes = computed(() => codesExpanded.value ? codes.value : codes.value.slice(0, codeCollapseLimit))
 const codeKind = ref<CodeKind>('unit')
 const codeCount = ref(1)
 const generatedCodeKind = ref<CodeKind>('formal')
@@ -77,6 +80,7 @@ async function generateCodes() {
     })
     codes.value = response.codes
     generatedCodeKind.value = submittedKind
+    codesExpanded.value = false
   } catch (caught) {
     error.value = errorText(caught)
   } finally {
@@ -101,7 +105,21 @@ async function copyCode(code: PlainCode) {
 }
 function closeCodes() {
   copiedCode.value = ''
+  codesExpanded.value = false
   codes.value = []
+}
+
+function exportCodes() {
+  const text = codes.value.map((code) => code.code).join('\n') + '\n'
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `activation-codes-${generatedCodeKind.value}.txt`
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
 }
 
 async function toggleTOTP() {
@@ -306,10 +324,10 @@ onMounted(async () => {
 
     <div v-if="codes.length" class="modal-backdrop" role="presentation">
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="codes-title">
-        <header class="modal-header"><div><p class="eyebrow">一次性结果</p><h2 id="codes-title">{{ generatedCodeKind === 'formal' ? '正式兑换码' : '单元兑换码' }}</h2></div><button class="icon-button" type="button" aria-label="关闭兑换码" title="关闭" @click="closeCodes"><X :size="18" /></button></header>
+        <header class="modal-header"><div><p class="eyebrow">一次性结果</p><h2 id="codes-title">{{ generatedCodeKind === 'formal' ? '正式兑换码' : '单元兑换码' }}</h2></div><button class="button secondary" type="button" @click="exportCodes">导出全部</button><button class="icon-button" type="button" aria-label="关闭兑换码" title="关闭" @click="closeCodes"><X :size="18" /></button></header>
         <p class="notice warning">兑换码仅在本窗口显示。关闭后将从页面内存清除，无法恢复。</p>
         <ul class="code-list">
-          <li v-for="code in codes" :key="code.id">
+          <li v-for="code in visibleCodes" :key="code.id">
             <div><code class="breakable">{{ code.code }}</code></div>
             <span v-if="code.disabled" class="status danger">已禁用</span>
             <template v-else>
@@ -318,6 +336,7 @@ onMounted(async () => {
             </template>
           </li>
         </ul>
+        <button v-if="codes.length > codeCollapseLimit" class="button secondary" type="button" @click="codesExpanded = !codesExpanded">{{ codesExpanded ? '收起' : `展开全部（${codes.length} 个）` }}</button>
       </section>
     </div>
   </main>

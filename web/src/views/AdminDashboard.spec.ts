@@ -228,4 +228,67 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('启用两步验证')).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/audit-events?limit=20&offset=0', expect.anything())
   })
+
+  it('exports generated codes as a plain text file', async () => {
+    const generated = Array.from({ length: 2 }, (_, index) => ({
+      id: `code-export-${index}`, code: `EXPORT-CODE-${index}`, created_at: '2026-07-28T00:00:00Z',
+    }))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    const createObjectURL = vi.fn(() => 'blob:test')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }))
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const user = userEvent.setup()
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
+    await user.clear(screen.getByLabelText('生成数量'))
+    await user.type(screen.getByLabelText('生成数量'), '2')
+    await user.click(screen.getByRole('button', { name: '生成兑换码' }))
+    await screen.findByText('EXPORT-CODE-0')
+
+    await user.click(screen.getByRole('button', { name: '导出全部' }))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    const blob = createObjectURL.mock.calls[0][0] as Blob
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(blob)
+    })
+    expect(text).toBe('EXPORT-CODE-0\nEXPORT-CODE-1\n')
+    const anchor = clickSpy.mock.instances[0] as HTMLAnchorElement
+    expect(anchor.download).toBe('activation-codes-unit.txt')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test')
+  })
+
+  it('collapses generated code lists beyond the first twenty', async () => {
+    const generated = Array.from({ length: 25 }, (_, index) => ({
+      id: `code-${index}`, code: `CODE-${index}`, created_at: '2026-07-28T00:00:00Z',
+    }))
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ users }))
+      .mockResolvedValueOnce(jsonResponse({ codes: generated }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    const user = userEvent.setup()
+
+    render(AdminDashboard, { global: { plugins: [createPinia()] } })
+    await screen.findByText('operator')
+    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
+    await user.clear(screen.getByLabelText('生成数量'))
+    await user.type(screen.getByLabelText('生成数量'), '25')
+    await user.click(screen.getByRole('button', { name: '生成兑换码' }))
+    await screen.findByText('CODE-0')
+
+    expect(screen.getByText('CODE-19')).toBeVisible()
+    expect(screen.queryByText('CODE-20')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '展开全部（25 个）' }))
+    expect(screen.getByText('CODE-24')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '收起' }))
+    expect(screen.queryByText('CODE-24')).not.toBeInTheDocument()
+  })
 })
