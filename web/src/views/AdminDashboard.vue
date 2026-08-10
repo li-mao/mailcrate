@@ -310,7 +310,7 @@ onMounted(async () => {
         <p class="notice warning">兑换码仅在本窗口显示。关闭后将从页面内存清除，无法恢复。</p>
         <ul class="code-list">
           <li v-for="code in codes" :key="code.id">
-            <div><code class="breakable">{{ code.code }}</code><small class="mono breakable">{{ code.id }}</small></div>
+            <div><code class="breakable">{{ code.code }}</code></div>
             <span v-if="code.disabled" class="status danger">已禁用</span>
             <template v-else>
               <button class="icon-button" type="button" :aria-label="`复制兑换码 ${code.id}`" title="复制" @click="copyCode(code)"><Check v-if="copiedCode === code.id" :size="17" /><Copy v-else :size="17" /></button>
