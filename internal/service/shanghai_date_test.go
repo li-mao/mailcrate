@@ -3,6 +3,8 @@ package service
 import (
 	"testing"
 	"time"
+
+	"github.com/limao/mailcrate/internal/shanghai"
 )
 
 func TestFormalWindowAlwaysCoversExactlySevenShanghaiDates(t *testing.T) {
@@ -82,8 +84,8 @@ func TestShanghaiDateParsingRequiresCanonicalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := time.Date(2026, time.July, 30, 0, 0, 0, 0, shanghaiLocation)
-	if !parsed.Equal(want) || parsed.Location() != shanghaiLocation || shanghaiDate(parsed) != "2026-07-30" {
+	want := time.Date(2026, time.July, 30, 0, 0, 0, 0, shanghai.Location)
+	if !parsed.Equal(want) || parsed.Location() != shanghai.Location || shanghaiDate(parsed) != "2026-07-30" {
 		t.Fatalf("parsed date = %v (%v), want %v; formatted = %q", parsed, parsed.Location(), want, shanghaiDate(parsed))
 	}
 
@@ -101,7 +103,7 @@ func TestShanghaiDateUsesUTCPlusEightWithoutDST(t *testing.T) {
 		time.Date(2026, time.January, 15, 0, 0, 0, 0, time.UTC),
 		time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC),
 	} {
-		local := instant.In(shanghaiLocation)
+		local := instant.In(shanghai.Location)
 		_, offset := local.Zone()
 		if offset != 8*60*60 {
 			t.Fatalf("Shanghai offset at %v = %d, want +08:00", instant, offset)

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 )
 
@@ -378,13 +379,7 @@ func currentMailboxUnits(redemptions []domain.UnitRedemption, now time.Time) int
 			continue
 		}
 		seen[redemption.RedemptionGroup] = true
-		start, err1 := parseShanghaiDate(*redemption.StartDate)
-		end, err2 := parseShanghaiDate(*redemption.EndDate)
-		day, err3 := parseShanghaiDate(string(today))
-		if err1 != nil || err2 != nil || err3 != nil {
-			continue
-		}
-		if !day.Before(start) && day.Before(end) {
+		if shanghai.Covers(string(today), *redemption.StartDate, *redemption.EndDate) {
 			units += redemption.Units
 		}
 	}

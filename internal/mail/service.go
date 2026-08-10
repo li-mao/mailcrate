@@ -14,6 +14,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/shanghai"
 )
 
 var (
@@ -151,7 +152,7 @@ func (s *Service) ReconcileQuota(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list live batches for quota reconciliation: %w", err)
 	}
-	dayStart := shanghaiDayStart(now)
+	dayStart := shanghai.DayStart(now)
 	for _, batch := range batches {
 		lifetime, usageDay, err := s.repository.QuotaUsage(ctx, batch.ID, dayStart)
 		if err != nil {
@@ -167,8 +168,8 @@ func (s *Service) ReconcileQuota(ctx context.Context) error {
 				return fmt.Errorf("repair lifetime quota for batch %s: %w", batch.ID, err)
 			}
 		case domain.BatchFormal:
-			dayLabel := shanghaiDate(now)
-			ttl := shanghaiDayEnd(now).Sub(now)
+			dayLabel := shanghai.Date(now)
+			ttl := shanghai.DayStart(now).AddDate(0, 0, 1).Sub(now)
 			if ttl <= 0 {
 				continue
 			}
@@ -203,7 +204,7 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 			[]time.Duration{hourTTL, quota.ExpiresAt.Sub(now)},
 			nil
 	case domain.BatchFormal:
-		day := shanghaiDate(now)
+		day := shanghai.Date(now)
 		multiplier := int64(1 + quota.SendingUnits)
 		if multiplier > int64(s.policy.MaxSendingMultiplier) {
 			multiplier = int64(s.policy.MaxSendingMultiplier)
@@ -214,34 +215,11 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 			},
 			[]int64{int64(s.policy.MailboxHourlyBase) * multiplier,
 				int64(s.policy.MailboxDailyUnitBase) * int64(quota.MailboxUnits) * multiplier},
-			[]time.Duration{hourTTL, shanghaiDayEnd(now).Sub(now)},
+			[]time.Duration{hourTTL, shanghai.DayStart(now).AddDate(0, 0, 1).Sub(now)},
 			nil
 	default:
 		return nil, nil, nil, ErrInvalidMessage
 	}
-}
-
-var shanghaiLocation = mustLoadShanghaiLocation()
-
-func mustLoadShanghaiLocation() *time.Location {
-	location, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		panic(fmt.Sprintf("load required Asia/Shanghai timezone: %v", err))
-	}
-	return location
-}
-
-func shanghaiDate(instant time.Time) string {
-	return instant.In(shanghaiLocation).Format("2006-01-02")
-}
-
-func shanghaiDayStart(instant time.Time) time.Time {
-	local := instant.In(shanghaiLocation)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, shanghaiLocation)
-}
-
-func shanghaiDayEnd(instant time.Time) time.Time {
-	return shanghaiDayStart(instant).AddDate(0, 0, 1)
 }
 
 func normalizeAddress(address string) string { return strings.ToLower(strings.TrimSpace(address)) }

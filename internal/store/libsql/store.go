@@ -17,6 +17,7 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 	mailservice "github.com/limao/mailcrate/internal/mail"
 	"github.com/limao/mailcrate/internal/protocol/imapserver"
+	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 	client "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
@@ -363,7 +364,7 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (
 		if err != nil {
 			return err
 		}
-		today := now.In(shanghaiLocation).Format(shanghaiDateLayout)
+		today := shanghai.Date(now)
 		quota.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
 		quota.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
 		return nil
@@ -371,18 +372,6 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (
 		return mailservice.BatchQuota{}, fmt.Errorf("load batch quota redemptions: %w", err)
 	}
 	return quota, nil
-}
-
-const shanghaiDateLayout = "2006-01-02"
-
-var shanghaiLocation = mustLoadShanghaiLocation()
-
-func mustLoadShanghaiLocation() *time.Location {
-	location, err := time.LoadLocation("Asia/Shanghai")
-	if err != nil {
-		panic(fmt.Sprintf("load required Asia/Shanghai timezone: %v", err))
-	}
-	return location
 }
 
 // activeUnits sums the units of distinct redemption groups whose window
@@ -397,7 +386,7 @@ func activeUnits(redemptions []domain.UnitRedemption, today string, purpose doma
 			continue
 		}
 		seen[redemption.RedemptionGroup] = true
-		if today >= *redemption.StartDate && today < *redemption.EndDate {
+		if shanghai.Covers(today, *redemption.StartDate, *redemption.EndDate) {
 			units += redemption.Units
 		}
 	}

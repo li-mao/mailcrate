@@ -12,6 +12,7 @@ import (
 
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 )
 
@@ -331,18 +332,9 @@ func perDayUnits(redemptions []domain.UnitRedemption, dates []ShanghaiDate) (map
 		if redemption.Units < 1 || redemption.StartDate == nil || redemption.EndDate == nil {
 			continue
 		}
-		startDate, err1 := parseShanghaiDate(*redemption.StartDate)
-		endDate, err2 := parseShanghaiDate(*redemption.EndDate)
-		if err1 != nil || err2 != nil {
-			continue
-		}
 		for date := range mailboxUnits {
-			day, err := parseShanghaiDate(string(date))
-			if err != nil {
-				continue
-			}
 			// The window covers [start, end): day >= start && day < end.
-			if !day.Before(startDate) && day.Before(endDate) {
+			if shanghai.Covers(string(date), *redemption.StartDate, *redemption.EndDate) {
 				if redemption.Purpose == domain.UnitPurposeMailbox {
 					mailboxUnits[date] += redemption.Units
 				} else {

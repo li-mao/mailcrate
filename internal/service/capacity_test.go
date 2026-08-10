@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 )
 
@@ -169,7 +170,7 @@ func TestCapacityAcceptsEveryOneThroughSevenDayBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			for index := 0; index < dayCount; index++ {
-				date := ShanghaiDate(time.Date(2026, time.July, 30+index, 0, 0, 0, 0, shanghaiLocation).Format(shanghaiDateLayout))
+				date := ShanghaiDate(time.Date(2026, time.July, 30+index, 0, 0, 0, 0, shanghai.Location).Format(shanghai.DateLayout))
 				if dailyQuotaForDate(t, view.Daily, date).SendingUnits != 1 {
 					t.Fatalf("date %s missing sending unit", date)
 				}
