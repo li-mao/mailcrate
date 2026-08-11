@@ -91,7 +91,6 @@ type Tx interface {
 	DeleteBatchData(context.Context, string) error
 	InsertActivationCode(context.Context, domain.ActivationCode) error
 	DisableActivationCode(context.Context, string) error
-	ConsumeActivationCode(context.Context, []byte, string, time.Time) (domain.ActivationCode, error)
 	ConsumeUnitCodes(context.Context, [][]byte, string, time.Time) ([]domain.ActivationCode, error)
 	InsertUnitRedemption(context.Context, domain.UnitRedemption) error
 	ListRedemptions(context.Context, string) ([]domain.UnitRedemption, error)

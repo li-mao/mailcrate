@@ -3,8 +3,18 @@
 This guide covers the Web control plane plus the SMTP/IMAP protocol layer. It
 is not a production-readiness declaration for a general mailbox service.
 Thunderbird-style interoperability tests, delivery quota enforcement, IMAP
-mutations, and the expiry cleanup worker are implemented; recovery codes,
-trusted-proxy client-IP handling, and encrypted TOTP storage remain open items.
+mutations, and the expiry cleanup worker are implemented.
+
+## Known Limitations
+
+- Password-login rate limiting counts by socket peer address and ignores
+  `X-Forwarded-For`, so behind the Caddy reverse proxy every request shares
+  the same peer address and the IP counter is effectively global. Username
+  limits still apply per account, and GitHub OAuth is the primary login path,
+  so the practical risk is low.
+- Administrator TOTP has no recovery codes and the TOTP secret is stored in
+  the database without application-layer encryption. Keep the administrator
+  console on an authenticated private network.
 
 ## Deployment Boundary
 
@@ -33,13 +43,10 @@ before returning it to traffic.
 Public Web traffic requires TLS at a hardened reverse proxy such as Caddy.
 Restrict the Go listener to the proxy network. The server currently limits
 login attempts by socket peer address and does not trust `X-Forwarded-For`.
-Before public deployment, add and verify a trusted-proxy allowlist and a
-canonical client-IP parser.
+See "Known Limitations" above for the consequence.
 
 Administrator TOTP (RFC 6238) is implemented and sensitive operations are
-recorded in audit events. Recovery codes and encrypted TOTP secret storage are
-not implemented; keep the administrator console on an authenticated private
-network.
+recorded in audit events.
 
 ## Health, Scaling, and Dependency Failure
 

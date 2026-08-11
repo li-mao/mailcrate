@@ -96,8 +96,6 @@ func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *
 				return
 			}
 			totps.confirm(response, request)
-		case "/api/v1/formal-activation":
-			codeHandler.activate(response, request)
 		case "/api/v1/formal-upgrade":
 			codeHandler.upgrade(response, request)
 		case "/api/v1/capacity-redemptions":

@@ -696,17 +696,15 @@ func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
 	insertUser(t, db, domain.RoleUser)
 	now := time.Date(2026, time.July, 30, 2, 0, 0, 0, time.UTC)
 	validHash := bytes.Repeat([]byte{1}, sha256.Size)
-	formalHash := bytes.Repeat([]byte{2}, sha256.Size)
-	missingHash := bytes.Repeat([]byte{3}, sha256.Size)
-	expiredHash := bytes.Repeat([]byte{4}, sha256.Size)
-	redeemedHash := bytes.Repeat([]byte{5}, sha256.Size)
+	missingHash := bytes.Repeat([]byte{2}, sha256.Size)
+	expiredHash := bytes.Repeat([]byte{3}, sha256.Size)
+	redeemedHash := bytes.Repeat([]byte{4}, sha256.Size)
 	expiredAt := now
 	redeemedBy := "user-1"
 	redeemedAt := now.Add(-time.Minute)
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		for _, code := range []domain.ActivationCode{
 			{ID: "unit-code-1", CodeHash: validHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
-			{ID: "formal-code-1", CodeHash: formalHash, Kind: domain.ActivationCodeFormal, CreatedAt: now},
 			{ID: "expired-unit-code", CodeHash: expiredHash, Kind: domain.ActivationCodeUnit, CreatedAt: now.Add(-time.Hour), ExpiresAt: &expiredAt},
 			{ID: "redeemed-unit-code", CodeHash: redeemedHash, Kind: domain.ActivationCodeUnit, CreatedAt: now.Add(-time.Hour), RedeemedByUserID: &redeemedBy, RedeemedAt: &redeemedAt},
 		} {
@@ -724,7 +722,6 @@ func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
 		want   error
 	}{
 		{hashes: [][]byte{validHash, missingHash}, want: store.ErrNotFound},
-		{hashes: [][]byte{validHash, formalHash}, want: store.ErrNotFound},
 		{hashes: [][]byte{validHash, expiredHash}, want: store.ErrNotFound},
 		{hashes: [][]byte{validHash, redeemedHash}, want: store.ErrNotFound},
 		{hashes: [][]byte{validHash, validHash}, want: store.ErrConflict},
@@ -998,13 +995,11 @@ func TestUnitRedemptionRequiresConsumedUnitCode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	formalHash := bytes.Repeat([]byte{1}, sha256.Size)
-	unusedHash := bytes.Repeat([]byte{2}, sha256.Size)
-	otherUserHash := bytes.Repeat([]byte{3}, sha256.Size)
-	eligibleHash := bytes.Repeat([]byte{4}, sha256.Size)
+	unusedHash := bytes.Repeat([]byte{1}, sha256.Size)
+	otherUserHash := bytes.Repeat([]byte{2}, sha256.Size)
+	eligibleHash := bytes.Repeat([]byte{3}, sha256.Size)
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		for _, code := range []domain.ActivationCode{
-			{ID: "formal-redemption-code", CodeHash: formalHash, Kind: domain.ActivationCodeFormal, CreatedAt: now},
 			{ID: "unused-unit-redemption-code", CodeHash: unusedHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
 			{ID: "other-user-redemption-code", CodeHash: otherUserHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
 			{ID: "eligible-redemption-code", CodeHash: eligibleHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
@@ -1012,9 +1007,6 @@ func TestUnitRedemptionRequiresConsumedUnitCode(t *testing.T) {
 			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
 				return err
 			}
-		}
-		if _, err := tx.ConsumeActivationCode(context.Background(), formalHash, user.ID, now); err != nil {
-			return err
 		}
 		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{otherUserHash}, "user-2", now); err != nil {
 			return err
@@ -1031,7 +1023,6 @@ func TestUnitRedemptionRequiresConsumedUnitCode(t *testing.T) {
 		name   string
 		codeID string
 	}{
-		{name: "formal", codeID: "formal-redemption-code"},
 		{name: "unused unit", codeID: "unused-unit-redemption-code"},
 		{name: "other user", codeID: "other-user-redemption-code"},
 	} {
@@ -1088,39 +1079,12 @@ func TestInsertUnitRedemptionRejectsNonCanonicalWindows(t *testing.T) {
 	}
 }
 
-func TestConsumeActivationCodeReturnsRedeemedState(t *testing.T) {
-	db := openTestStore(t)
-	insertUser(t, db, domain.RoleUser)
-	now := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
-	codeHash := []byte("hashed-code")
-	if err := db.exec(context.Background(), `
-		INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, "code-1", codeHash, domain.ActivationCodeFormal, false, now); err != nil {
-		t.Fatal(err)
-	}
-	var consumed domain.ActivationCode
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		var err error
-		consumed, err = tx.ConsumeActivationCode(context.Background(), codeHash, "user-1", now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if consumed.RedeemedByUserID == nil || *consumed.RedeemedByUserID != "user-1" {
-		t.Fatalf("RedeemedByUserID = %v, want user-1", consumed.RedeemedByUserID)
-	}
-	if consumed.RedeemedAt == nil || !consumed.RedeemedAt.Equal(now) || consumed.RedeemedAt.Location() != time.UTC {
-		t.Fatalf("RedeemedAt = %v, want UTC %v", consumed.RedeemedAt, now)
-	}
-}
-
 func TestInsertActivationCodePersistsOnlyDigestAndMetadata(t *testing.T) {
 	db := openTestStore(t)
 	now := time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC)
 	digest := sha256.Sum256([]byte("pepper and canonical plaintext"))
 	code := domain.ActivationCode{
-		ID: "code-1", CodeHash: digest[:], Kind: domain.ActivationCodeFormal,
+		ID: "code-1", CodeHash: digest[:], Kind: domain.ActivationCodeUnit,
 		CreatedAt: now,
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
@@ -1137,7 +1101,7 @@ func TestInsertActivationCodePersistsOnlyDigestAndMetadata(t *testing.T) {
 	`, code.ID).Scan(&storedHash, &kind, &createdAt); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(storedHash, digest[:]) || kind != domain.ActivationCodeFormal || fromUnixNano(createdAt) != now {
+	if !bytes.Equal(storedHash, digest[:]) || kind != domain.ActivationCodeUnit || fromUnixNano(createdAt) != now {
 		t.Fatalf("persisted activation code = %x, %q, %v", storedHash, kind, fromUnixNano(createdAt))
 	}
 	var plaintextColumns int
@@ -1152,51 +1116,6 @@ func TestInsertActivationCodePersistsOnlyDigestAndMetadata(t *testing.T) {
 	}
 }
 
-func TestConsumeActivationCodeAllowsSeparateFormalCodesForSameUser(t *testing.T) {
-	db := openTestStore(t)
-	insertUser(t, db, domain.RoleUser)
-	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
-		ID: "user-2", Username: "user-2", PasswordHash: "hash", Role: domain.RoleUser,
-		CreatedAt: time.Date(2026, time.July, 28, 0, 0, 0, 0, time.UTC),
-	}); err != nil || !created {
-		t.Fatalf("create second user = %t, %v", created, err)
-	}
-	now := time.Date(2026, time.July, 28, 1, 0, 0, 0, time.UTC)
-	firstHash := sha256.Sum256([]byte("first"))
-	secondHash := sha256.Sum256([]byte("second"))
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		for _, code := range []domain.ActivationCode{
-			{ID: "code-1", CodeHash: firstHash[:], Kind: domain.ActivationCodeFormal, CreatedAt: now},
-			{ID: "code-2", CodeHash: secondHash[:], Kind: domain.ActivationCodeFormal, CreatedAt: now},
-		} {
-			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeActivationCode(context.Background(), firstHash[:], "user-1", now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeActivationCode(context.Background(), secondHash[:], "user-1", now)
-		return err
-	}); err != nil {
-		t.Fatalf("second formal consumption error = %v, want success", err)
-	}
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeActivationCode(context.Background(), secondHash[:], "user-2", now)
-		return err
-	}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("reused second code error = %v, want store.ErrNotFound", err)
-	}
-}
-
 func TestDisableActivationCodeHandlesMissingDisabledAndRedeemedWithoutChangingOtherRows(t *testing.T) {
 	db := openTestStore(t)
 	insertUser(t, db, domain.RoleUser)
@@ -1208,9 +1127,9 @@ func TestDisableActivationCodeHandlesMissingDisabledAndRedeemedWithoutChangingOt
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		for _, code := range []domain.ActivationCode{
-			{ID: "active-code", CodeHash: hashes["active"], Kind: domain.ActivationCodeFormal, CreatedAt: now},
-			{ID: "disabled-code", CodeHash: hashes["disabled"], Kind: domain.ActivationCodeFormal, Disabled: true, CreatedAt: now},
-			{ID: "redeemed-code", CodeHash: hashes["redeemed"], Kind: domain.ActivationCodeFormal, CreatedAt: now},
+			{ID: "active-code", CodeHash: hashes["active"], Kind: domain.ActivationCodeUnit, CreatedAt: now},
+			{ID: "disabled-code", CodeHash: hashes["disabled"], Kind: domain.ActivationCodeUnit, Disabled: true, CreatedAt: now},
+			{ID: "redeemed-code", CodeHash: hashes["redeemed"], Kind: domain.ActivationCodeUnit, CreatedAt: now},
 		} {
 			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
 				return err
@@ -1221,7 +1140,7 @@ func TestDisableActivationCodeHandlesMissingDisabledAndRedeemedWithoutChangingOt
 		t.Fatal(err)
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeActivationCode(context.Background(), hashes["redeemed"], "user-1", now)
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hashes["redeemed"]}, "user-1", now)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1500,7 +1419,9 @@ func assertActivationKinds(t *testing.T, database *sql.DB) {
 		id   string
 		kind domain.ActivationCodeKind
 	}{
-		{id: "new-formal-code", kind: domain.ActivationCodeFormal},
+		// "formal" is no longer issued, but the schema must keep accepting
+		// rows created before that kind was retired.
+		{id: "new-formal-code", kind: "formal"},
 		{id: "new-unit-code", kind: domain.ActivationCodeUnit},
 	} {
 		if _, err := database.ExecContext(ctx, `

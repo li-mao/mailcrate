@@ -1,5 +1,11 @@
 # mailcrate.dev 当前需求与实现状态备份
 
+> **已归档（2026-08-11）**：本文是 2026-07-31 的需求与实现快照，之后容量模型
+> 已切换为“单元 × 天”（邮箱单元/发件单元，按上海自然日计费），并新增了
+> GitHub OAuth 访客登录、管理员运行数据面板等功能。本文不再代表当前实现，
+> 仅作为历史记录保留；当前行为以 `docs/development.md` 与
+> `docs/deployment.md` 为准。
+
 文档日期：2026-07-31
 
 功能实现基线提交：`f3e61d2 fix: preserve submitted activation code metadata`

@@ -24,8 +24,7 @@ const (
 type ActivationCodeKind string
 
 const (
-	ActivationCodeFormal ActivationCodeKind = "formal"
-	ActivationCodeUnit   ActivationCodeKind = "unit"
+	ActivationCodeUnit ActivationCodeKind = "unit"
 )
 
 // UnitPurpose identifies the capacity granted by a consumed unit code.

@@ -77,10 +77,9 @@ describe('AdminDashboard', () => {
     expect(screen.queryByText(sensitiveValues.subject)).not.toBeInTheDocument()
   })
 
-  it.each([
-    { kind: 'unit', count: 3, kindLabel: '单元兑换码' },
-  ])('generates $kindLabel with the selected kind and count', async ({ kind, count, kindLabel }) => {
-    const code = { id: `code-${kind}`, code: `${kind.toUpperCase()}-CODE`, created_at: '2026-07-28T00:00:00Z' }
+  it('generates 单元兑换码 with the requested count', async () => {
+    const count = 3
+    const code = { id: 'code-unit', code: 'UNIT-CODE', created_at: '2026-07-28T00:00:00Z' }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ users, has_more: false, total: users.length }))
       .mockResolvedValueOnce(jsonResponse({ stats: statsSnapshot }))
@@ -90,15 +89,14 @@ describe('AdminDashboard', () => {
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
     await screen.findByText('operator')
-    await user.selectOptions(screen.getByLabelText('兑换码类型'), kind)
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), String(count))
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))
 
-    expect(await screen.findByText(`${kind.toUpperCase()}-CODE`)).toBeVisible()
-    expect(screen.getByRole('dialog', { name: kindLabel })).toBeVisible()
+    expect(await screen.findByText('UNIT-CODE')).toBeVisible()
+    expect(screen.getByRole('dialog', { name: '单元兑换码' })).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/activation-codes', expect.objectContaining({
-      body: JSON.stringify({ kind, count }),
+      body: JSON.stringify({ count }),
     }))
   })
 
@@ -117,7 +115,7 @@ describe('AdminDashboard', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('labels delayed results with the submitted kind when controls change during the request', async () => {
+  it('labels delayed results when controls change during the request', async () => {
     const code = { id: 'code-unit', code: 'UNIT-DELAYED-CODE', created_at: '2026-07-28T00:00:00Z' }
     let resolveGeneration!: (response: Response) => void
     const generationResponse = new Promise<Response>((resolve) => { resolveGeneration = resolve })
@@ -130,13 +128,11 @@ describe('AdminDashboard', () => {
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
     await screen.findByText('operator')
-    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), '2')
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
 
-    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), '3')
     resolveGeneration(jsonResponse({ codes: [code] }, 201))
@@ -144,7 +140,7 @@ describe('AdminDashboard', () => {
     expect(await screen.findByText('UNIT-DELAYED-CODE')).toBeVisible()
     expect(screen.getByRole('dialog', { name: '单元兑换码' })).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/activation-codes', expect.objectContaining({
-      body: JSON.stringify({ kind: 'unit', count: 2 }),
+      body: JSON.stringify({ count: 2 }),
     }))
   })
 
@@ -265,7 +261,6 @@ describe('AdminDashboard', () => {
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
     await screen.findByText('operator')
-    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), '2')
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))
@@ -299,7 +294,6 @@ describe('AdminDashboard', () => {
 
     render(AdminDashboard, { global: { plugins: [createPinia()] } })
     await screen.findByText('operator')
-    await user.selectOptions(screen.getByLabelText('兑换码类型'), 'unit')
     await user.clear(screen.getByLabelText('生成数量'))
     await user.type(screen.getByLabelText('生成数量'), '25')
     await user.click(screen.getByRole('button', { name: '生成兑换码' }))

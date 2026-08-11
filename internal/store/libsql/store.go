@@ -1261,14 +1261,6 @@ func (t transaction) DisableActivationCode(ctx context.Context, codeID string) e
 	return fmt.Errorf("disable activation code changed no rows")
 }
 
-func (t transaction) ConsumeActivationCode(ctx context.Context, codeHash []byte, userID string, now time.Time) (domain.ActivationCode, error) {
-	codes, err := t.ConsumeCodes(ctx, [][]byte{codeHash}, domain.ActivationCodeFormal, userID, now)
-	if err != nil {
-		return domain.ActivationCode{}, err
-	}
-	return codes[0], nil
-}
-
 func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, userID string, now time.Time) ([]domain.ActivationCode, error) {
 	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, now)
 }

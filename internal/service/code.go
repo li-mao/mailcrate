@@ -18,7 +18,6 @@ import (
 
 var (
 	ErrActivationCodeCountInvalid   = errors.New("activation code count must be between 1 and 100")
-	ErrActivationCodeKindInvalid    = errors.New("activation code kind must be formal or unit")
 	ErrActivationCodeNotDisableable = errors.New("activation code cannot be disabled")
 	ErrActivationForbidden          = errors.New("activation operation is forbidden")
 	ErrActivationRejected           = errors.New("formal activation was rejected")
@@ -31,8 +30,7 @@ const (
 
 var activationCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// CodeStore is the persistence boundary for activation-code generation and
-// formal batch replacement.
+// CodeStore is the persistence boundary for unit-code generation.
 type CodeStore interface {
 	GetUserByID(context.Context, string) (domain.User, error)
 	WithTx(context.Context, func(store.Tx) error) error
@@ -45,7 +43,7 @@ type PlainCode struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// CodeService owns formal activation-code generation and atomic redemption.
+// CodeService owns unit activation-code generation and disabling.
 type CodeService struct {
 	codes      CodeStore
 	clock      clock.Clock
@@ -94,15 +92,11 @@ func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper 
 	}, nil
 }
 
-// GenerateActivationCodes creates between one and one hundred codes of the
-// explicitly selected kind.
+// GenerateActivationCodes creates between one and one hundred unit codes.
 // The returned plaintext values cannot be recovered from persistence.
-func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID string, kind domain.ActivationCodeKind, count int) ([]PlainCode, error) {
+func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID string, count int) ([]PlainCode, error) {
 	if count < 1 || count > 100 {
 		return nil, ErrActivationCodeCountInvalid
-	}
-	if kind != domain.ActivationCodeFormal && kind != domain.ActivationCodeUnit {
-		return nil, ErrActivationCodeKindInvalid
 	}
 	admin, err := s.codes.GetUserByID(ctx, adminID)
 	if err != nil {
@@ -125,7 +119,7 @@ func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID strin
 			return nil, err
 		}
 		persistedCodes = append(persistedCodes, domain.ActivationCode{
-			ID: id, CodeHash: s.digest(plain), Kind: kind,
+			ID: id, CodeHash: s.digest(plain), Kind: domain.ActivationCodeUnit,
 			CreatedAt: now,
 		})
 		plainCodes = append(plainCodes, PlainCode{ID: id, Code: plain, CreatedAt: now})
@@ -142,7 +136,7 @@ func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID strin
 	}
 	if s.audit != nil {
 		_ = s.audit.Record(ctx, adminID, "activation_code_generated", "activation_codes", adminID,
-			map[string]string{"kind": string(kind), "count": strconv.Itoa(count)})
+			map[string]string{"kind": string(domain.ActivationCodeUnit), "count": strconv.Itoa(count)})
 	}
 	return plainCodes, nil
 }
@@ -174,52 +168,6 @@ func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID
 		_ = s.audit.Record(ctx, adminID, "activation_code_disabled", "activation_codes", codeID, nil)
 	}
 	return nil
-}
-
-// ActivateFormal atomically consumes a formal code and replaces the current
-// live trial with a seven-day, five-mailbox formal batch.
-func (s *CodeService) ActivateFormal(ctx context.Context, userID, plainCode string) (BatchView, error) {
-	canonicalCode, ok := canonicalActivationCode(plainCode)
-	if !ok {
-		return BatchView{}, ErrActivationRejected
-	}
-	now := s.clock.Now().UTC()
-	codeHash := s.digest(canonicalCode)
-	var pendingView BatchView
-	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
-		user, err := tx.GetUserForUpdate(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if user.Role != domain.RoleUser {
-			return ErrActivationForbidden
-		}
-		if _, err := tx.ConsumeActivationCode(ctx, codeHash, userID, now); errors.Is(err, store.ErrNotFound) {
-			return ErrActivationRejected
-		} else if err != nil {
-			return err
-		}
-		batch, mailboxes, err := s.replaceTrialWithFormal(ctx, tx, user, now)
-		if err != nil {
-			return err
-		}
-		view, err := batchView(batch, user, mailboxes, nil, s.policy, now, s.protocol)
-		if err != nil {
-			return err
-		}
-		pendingView = view
-		return nil
-	})
-	if err != nil {
-		if errors.Is(err, ErrActivationForbidden) || errors.Is(err, ErrActivationRejected) {
-			return BatchView{}, err
-		}
-		return BatchView{}, fmt.Errorf("activate formal batch: %w", err)
-	}
-	if s.audit != nil {
-		_ = s.audit.Record(ctx, userID, "formal_activated", "user", userID, nil)
-	}
-	return pendingView, nil
 }
 
 // UpgradeToFormal replaces the current live trial with a formal batch without

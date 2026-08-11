@@ -255,14 +255,13 @@ func TestHTTPServerCompletesMaximumArgon2MailboxRedemptionWithinCapacityWriteTim
 	adminCookies := []*http.Cookie{csrf, admin}
 	userCookies := []*http.Cookie{csrf, user}
 
-	formal := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, "formal", 1)[0]
-	if response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/formal-activation", map[string]any{"code": formal}); response.StatusCode != http.StatusOK {
+	if response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/formal-upgrade", map[string]any{}); response.StatusCode != http.StatusOK {
 		body := maximumCapacityResponseBody(t, response)
 		t.Fatalf("formal activation status = %d, body = %s", response.StatusCode, body)
 	} else {
 		_ = response.Body.Close()
 	}
-	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, "unit", 98)
+	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, 98)
 
 	started := time.Now()
 	response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/capacity-redemptions", map[string]any{"days": 1, "mailbox_units": 98, "codes": codes})
@@ -491,12 +490,12 @@ func maximumCapacityLogin(t *testing.T, client *http.Client, baseURL string, csr
 	return nil
 }
 
-func maximumCapacityGenerateCodes(t *testing.T, client *http.Client, baseURL string, cookies []*http.Cookie, kind string, count int) []string {
+func maximumCapacityGenerateCodes(t *testing.T, client *http.Client, baseURL string, cookies []*http.Cookie, count int) []string {
 	t.Helper()
-	response := maximumCapacityJSONRequest(t, client, baseURL, cookies, http.MethodPost, "/api/v1/admin/activation-codes", map[string]any{"kind": kind, "count": count})
+	response := maximumCapacityJSONRequest(t, client, baseURL, cookies, http.MethodPost, "/api/v1/admin/activation-codes", map[string]any{"count": count})
 	if response.StatusCode != http.StatusCreated {
 		body := maximumCapacityResponseBody(t, response)
-		t.Fatalf("generate %s codes status = %d, body = %s", kind, response.StatusCode, body)
+		t.Fatalf("generate codes status = %d, body = %s", response.StatusCode, body)
 	}
 	defer response.Body.Close()
 	var body struct {
@@ -506,7 +505,7 @@ func maximumCapacityGenerateCodes(t *testing.T, client *http.Client, baseURL str
 		t.Fatal(err)
 	}
 	if len(body.Codes) != count {
-		t.Fatalf("generated %s codes = %d, want %d", kind, len(body.Codes), count)
+		t.Fatalf("generated codes = %d, want %d", len(body.Codes), count)
 	}
 	codes := make([]string, count)
 	for index, code := range body.Codes {

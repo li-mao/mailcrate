@@ -14,7 +14,6 @@ interface AdminUser {
   id: string; username: string; role: 'admin' | 'user'; created_at: string; batch: AdminBatch | null
 }
 interface PlainCode { id: string; code: string; created_at: string; disabled?: boolean }
-type CodeKind = 'formal' | 'unit'
 interface AuditEvent {
   id: string; actor_username?: string; action: string;
   subject_type: string; subject_id: string; created_at: string
@@ -47,9 +46,7 @@ const codes = ref<PlainCode[]>([])
 const codesExpanded = ref(false)
 const codeCollapseLimit = 20
 const visibleCodes = computed(() => codesExpanded.value ? codes.value : codes.value.slice(0, codeCollapseLimit))
-const codeKind = ref<CodeKind>('unit')
 const codeCount = ref(1)
-const generatedCodeKind = ref<CodeKind>('formal')
 const loading = ref(true)
 const refreshing = ref(false)
 const generating = ref(false)
@@ -132,16 +129,14 @@ async function refresh() {
   refreshing.value = false
 }
 async function generateCodes() {
-  const submittedKind = codeKind.value
   const submittedCount = codeCount.value
   generating.value = true
   error.value = ''
   try {
     const response = await apiRequest<{ codes: PlainCode[] }>('/api/v1/admin/activation-codes', {
-      method: 'POST', body: JSON.stringify({ kind: submittedKind, count: submittedCount }),
+      method: 'POST', body: JSON.stringify({ count: submittedCount }),
     })
     codes.value = response.codes
-    generatedCodeKind.value = submittedKind
     codesExpanded.value = false
   } catch (caught) {
     error.value = errorText(caught)
@@ -177,7 +172,7 @@ function exportCodes() {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `activation-codes-${generatedCodeKind.value}.txt`
+  anchor.download = 'activation-codes-unit.txt'
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
@@ -321,11 +316,6 @@ onMounted(async () => {
       <section class="panel activation-code-panel" aria-labelledby="activation-code-title">
         <header class="section-header"><div><p class="eyebrow">一次性凭证</p><h2 id="activation-code-title">生成兑换码</h2></div><KeyRound :size="20" /></header>
         <form class="activation-code-form" @submit.prevent="generateCodes">
-          <label>兑换码类型
-            <select v-model="codeKind">
-              <option value="unit">单元兑换码</option>
-            </select>
-          </label>
           <label>生成数量
             <input v-model.number="codeCount" type="number" min="1" max="100" step="1" required>
           </label>
@@ -415,7 +405,7 @@ onMounted(async () => {
 
     <div v-if="codes.length" class="modal-backdrop" role="presentation">
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="codes-title">
-        <header class="modal-header"><div><p class="eyebrow">一次性结果</p><h2 id="codes-title">{{ generatedCodeKind === 'formal' ? '正式兑换码' : '单元兑换码' }}</h2></div><button class="button secondary" type="button" @click="exportCodes">导出全部</button><button class="icon-button" type="button" aria-label="关闭兑换码" title="关闭" @click="closeCodes"><X :size="18" /></button></header>
+        <header class="modal-header"><div><p class="eyebrow">一次性结果</p><h2 id="codes-title">单元兑换码</h2></div><button class="button secondary" type="button" @click="exportCodes">导出全部</button><button class="icon-button" type="button" aria-label="关闭兑换码" title="关闭" @click="closeCodes"><X :size="18" /></button></header>
         <p class="notice warning">兑换码仅在本窗口显示。关闭后将从页面内存清除，无法恢复。</p>
         <ul class="code-list">
           <li v-for="code in visibleCodes" :key="code.id">

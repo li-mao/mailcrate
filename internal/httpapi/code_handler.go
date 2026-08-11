@@ -72,15 +72,14 @@ func (h *codeHandler) generate(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	var input struct {
-		Kind  domain.ActivationCodeKind `json:"kind"`
-		Count int                       `json:"count"`
+		Count int `json:"count"`
 	}
 	if !decodeStrictJSON(response, request, &input) {
 		return
 	}
-	codes, err := h.codes.GenerateActivationCodes(request.Context(), user.ID, input.Kind, input.Count)
-	if errors.Is(err, service.ErrActivationCodeCountInvalid) || errors.Is(err, service.ErrActivationCodeKindInvalid) {
-		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "kind and count are invalid")
+	codes, err := h.codes.GenerateActivationCodes(request.Context(), user.ID, input.Count)
+	if errors.Is(err, service.ErrActivationCodeCountInvalid) {
+		writeAPIError(response, request, http.StatusBadRequest, "request_invalid", "count is invalid")
 		return
 	}
 	if errors.Is(err, service.ErrActivationForbidden) {
@@ -92,49 +91,6 @@ func (h *codeHandler) generate(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	writeJSON(response, http.StatusCreated, map[string]any{"codes": codes})
-}
-
-func (h *codeHandler) activate(response http.ResponseWriter, request *http.Request) {
-	user, ok := h.authenticate(response, request)
-	if !ok {
-		return
-	}
-	if user.Role != domain.RoleUser {
-		writeAPIError(response, request, http.StatusForbidden, "forbidden", "formal activation is unavailable to administrators")
-		return
-	}
-	if request.Method != http.MethodPost {
-		response.Header().Set("Allow", "POST")
-		writeAPIError(response, request, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
-		return
-	}
-	if h.codes == nil {
-		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
-		return
-	}
-	if !requireJSON(response, request) {
-		return
-	}
-	var input struct {
-		Code string `json:"code"`
-	}
-	if !decodeStrictJSON(response, request, &input) {
-		return
-	}
-	batch, err := h.codes.ActivateFormal(request.Context(), user.ID, input.Code)
-	if errors.Is(err, service.ErrActivationRejected) {
-		writeAPIError(response, request, http.StatusConflict, "activation_rejected", "formal activation could not be completed")
-		return
-	}
-	if errors.Is(err, service.ErrActivationForbidden) {
-		writeAPIError(response, request, http.StatusForbidden, "forbidden", "formal activation is unavailable to administrators")
-		return
-	}
-	if err != nil {
-		writeAPIError(response, request, http.StatusServiceUnavailable, "service_unavailable", "service temporarily unavailable")
-		return
-	}
-	writeJSON(response, http.StatusOK, map[string]any{"batch": batch})
 }
 
 func (h *codeHandler) upgrade(response http.ResponseWriter, request *http.Request) {

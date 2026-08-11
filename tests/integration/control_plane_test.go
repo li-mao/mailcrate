@@ -67,11 +67,8 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	admin.login(t, "admin", "integration-admin-password")
 	adminBatch := admin.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, adminBatch, http.StatusForbidden)
-	generated := admin.request(t, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"formal","count":1}`, "application/json")
-	requireStatus(t, generated, http.StatusCreated)
-	code := decodeGeneratedCode(t, generated)
 
-	formalResponse := user.request(t, http.MethodPost, "/api/v1/formal-activation", fmt.Sprintf(`{"code":%q}`, code), "application/json")
+	formalResponse := user.request(t, http.MethodPost, "/api/v1/formal-upgrade", "", "")
 	requireStatus(t, formalResponse, http.StatusOK)
 	formal := decodeBatchResponse(t, formalResponse)
 	if formal.Batch.Kind != "formal" || len(formal.Batch.Mailboxes) != 5 || formal.Batch.Mailboxes[0].Password == nil {
@@ -89,7 +86,7 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	assertCurrentMailboxPasswords(t, formal, formalCurrent)
 	assertNoPasswordHash(t, formalCurrentResponse)
 
-	generatedUnit := admin.request(t, http.MethodPost, "/api/v1/admin/activation-codes", `{"kind":"unit","count":1}`, "application/json")
+	generatedUnit := admin.request(t, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":1}`, "application/json")
 	requireStatus(t, generatedUnit, http.StatusCreated)
 	unitCode := decodeGeneratedCode(t, generatedUnit)
 	capacityResponse := user.request(t, http.MethodPost, "/api/v1/capacity-redemptions", fmt.Sprintf(`{"days":1,"mailbox_units":1,"codes":[%q]}`, unitCode), "application/json")
@@ -107,7 +104,7 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	assertCurrentMailboxPasswords(t, capacity, capacityCurrent)
 	assertNoPasswordHash(t, capacityCurrentResponse)
 
-	repeated := user.request(t, http.MethodPost, "/api/v1/formal-activation", fmt.Sprintf(`{"code":%q}`, code), "application/json")
+	repeated := user.request(t, http.MethodPost, "/api/v1/formal-upgrade", "", "")
 	requireStatus(t, repeated, http.StatusConflict)
 	afterRepeated := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, afterRepeated, http.StatusOK)
