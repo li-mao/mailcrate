@@ -4,7 +4,6 @@ import { AlertCircle, CalendarClock, Download, Gauge, Github, Info, Layers, Lock
 import { useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
 import { useSessionStore } from '../stores/session'
-import { IMAP_HOSTNAME, IMAP_PORT, SMTP_HOSTNAME, SMTP_PORT } from '../domain/client-config'
 
 const router = useRouter()
 const session = useSessionStore()
@@ -68,47 +67,6 @@ onMounted(async () => {
         <h2>{{ feature.title }}</h2>
         <p>{{ feature.text }}</p>
       </article>
-    </section>
-    <section class="landing-code" aria-labelledby="code-title">
-      <p class="eyebrow">代码示例</p>
-      <h2 id="code-title">在 Python 与 JavaScript 中收发</h2>
-      <p class="subtitle">使用标准 SMTP 发送、IMAP 收取；服务器地址与端口以导出的客户端配置为准。</p>
-      <div class="code-grid">
-        <div class="code-card">
-          <h3>Python（标准库 smtplib / imaplib）</h3>
-          <pre><code>import smtplib, imaplib
-
-# SMTP 发送（STARTTLS）
-smtp = smtplib.SMTP('{{ SMTP_HOSTNAME }}', {{ SMTP_PORT }})
-smtp.starttls()
-smtp.login('邮箱地址', '邮箱密码')
-smtp.sendmail('发件地址', ['收件地址'],
-              'Subject: 主题\r\n\r\n正文')
-
-# IMAP 收取（TLS）
-imap = imaplib.IMAP4_SSL('{{ IMAP_HOSTNAME }}', {{ IMAP_PORT }})
-imap.login('邮箱地址', '邮箱密码')
-imap.select('INBOX')
-imap.search(None, 'ALL')</code></pre>
-        </div>
-        <div class="code-card">
-          <h3>JavaScript（nodemailer / imapflow）</h3>
-          <pre><code>const nodemailer = require('nodemailer')
-
-// SMTP 发送（STARTTLS），在 async 函数中使用
-const smtp = nodemailer.createTransport({
-  host: '{{ SMTP_HOSTNAME }}', port: {{ SMTP_PORT }}, secure: false,
-  auth: { user: '邮箱地址', pass: '邮箱密码' },
-})
-await smtp.sendMail({
-  from: '发件地址', to: '收件地址',
-  subject: '主题', text: '正文',
-})
-
-// IMAP 收取（TLS）：可配合 imapflow 包使用
-// const client = new ImapFlow({ host: '{{ IMAP_HOSTNAME }}', port: {{ IMAP_PORT }}, secure: true, auth: { user, pass } })</code></pre>
-        </div>
-      </div>
     </section>
     <footer class="app-footer">
       <span>问题或建议，请联系 <a href="mailto:me@devbug.site">me@devbug.site</a></span>

@@ -33,9 +33,6 @@ describe('LandingView', () => {
     for (const title of ['开发测试专用', '仅限内部收发', '正式版批次', '按天租用扩容', '客户端配置', '额度管理']) {
       expect(screen.getByRole('heading', { name: title })).toBeVisible()
     }
-    expect(screen.getByRole('heading', { name: '在 Python 与 JavaScript 中收发' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Python（标准库 smtplib / imaplib）' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'JavaScript（nodemailer / imapflow）' })).toBeVisible()
     expect(screen.getByRole('link', { name: 'me@devbug.site' })).toHaveAttribute('href', 'mailto:me@devbug.site')
     expect(screen.getByRole('note')).toHaveTextContent('不提供邮件阅读')
     expect(screen.getByRole('link', { name: 'Thunderbird' })).toHaveAttribute('href', 'https://www.thunderbird.net/')
