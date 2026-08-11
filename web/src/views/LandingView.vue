@@ -56,7 +56,7 @@ onMounted(async () => {
       </button>
     </section>
     <div class="notice info landing-note" role="note">
-      <Info :size="17" />网页端仅用于账号与配置管理，不提供邮件阅读；请使用 <a href="https://www.thunderbird.net/" target="_blank" rel="noopener noreferrer">Thunderbird</a> 等邮件客户端收发测试邮件。目前仅支持无附件的纯文本邮件。
+      <Info :size="17" /><span>网页端仅用于账号与配置管理，不提供邮件阅读；请使用 <a href="https://www.thunderbird.net/" target="_blank" rel="noopener noreferrer">Thunderbird</a> 等邮件客户端收发测试邮件。目前仅支持无附件的纯文本邮件。</span>
     </div>
     <section class="landing-features" aria-label="功能介绍">
       <article v-for="feature in features" :key="feature.title" class="landing-card">

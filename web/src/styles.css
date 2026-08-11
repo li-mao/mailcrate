@@ -60,6 +60,7 @@ h2 { margin-bottom: 0; font-size: 17px; line-height: 1.35; letter-spacing: 0; }
 .notice.warning { border-color: #e5d2a9; background: #fff8e8; color: #6f4b07; }
 .notice.success { border-color: #b9d7c9; background: #edf8f2; color: var(--green-dark); }
 .notice.info { border-color: #b7d2e8; background: #eef6fc; color: #1c5f8c; }
+.notice > span { min-width: 0; }
 .notice a { color: inherit; font-weight: 650; }
 .loading, .empty-state { display: grid; min-height: 220px; place-items: center; align-content: center; gap: 8px; color: var(--muted); }
 .empty-state h2, .empty-state p { margin-bottom: 0; }
