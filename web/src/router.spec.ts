@@ -37,6 +37,15 @@ describe('role route guards', () => {
     expect(router.currentRoute.value.name).toBe('home')
   })
 
+  it('lets unauthenticated visitors open the help page', async () => {
+    const session = useSessionStore()
+    vi.spyOn(session, 'initialize').mockResolvedValue()
+    const router = createAppRouter()
+    await router.push('/help')
+    await router.isReady()
+    expect(router.currentRoute.value.name).toBe('help')
+  })
+
   it('sends logged-in visitors from the landing page to their console', async () => {
     const session = useSessionStore()
     session.user = { id: 'user-1', username: 'user', role: 'user' }

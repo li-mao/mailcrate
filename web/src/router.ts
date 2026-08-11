@@ -3,6 +3,7 @@ import type { Pinia } from 'pinia'
 import { useSessionStore, type UserRole } from './stores/session'
 import LandingView from './views/LandingView.vue'
 import LoginView from './views/LoginView.vue'
+import HelpView from './views/HelpView.vue'
 import UserDashboard from './views/UserDashboard.vue'
 import AdminDashboard from './views/AdminDashboard.vue'
 
@@ -19,6 +20,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory(), pin
     routes: [
       { path: '/', name: 'home', component: LandingView },
       { path: '/login', name: 'login', component: LoginView },
+      { path: '/help', name: 'help', component: HelpView },
       { path: '/dashboard', name: 'dashboard', component: UserDashboard, meta: { requiresAuth: true, role: 'user' } },
       { path: '/admin', name: 'admin', component: AdminDashboard, meta: { requiresAuth: true, role: 'admin' } },
       { path: '/:pathMatch(.*)*', redirect: '/' },

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { AlertCircle, Info, Mail, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { ApiError, apiRequest } from '../api/client'
 import type { CapacityRedemptionRequest } from '../capacity/form'
@@ -10,6 +11,8 @@ import type { BatchView, MailboxView } from '../domain/batch'
 import { downloadMailboxExport } from '../export/mailbox-config'
 
 interface CurrentMailboxCredential { mailbox_id: string; password: string }
+
+const router = useRouter()
 
 const batch = ref<BatchView | null>(null)
 const loading = ref(true)
@@ -185,6 +188,7 @@ onMounted(async () => {
     <header class="page-header">
       <div><p class="eyebrow">邮箱批次</p><h1>用户控制台</h1><p class="subtitle">管理当前邮箱密码、容量与客户端配置</p></div>
       <div class="header-actions">
+        <button class="button secondary" type="button" @click="router.push('/help')">使用帮助</button>
         <button class="button secondary" type="button" :disabled="loading || refreshing || mutationBusy" aria-label="刷新批次" @click="refresh">
           <RefreshCw :size="17" :class="{ spinning: refreshing }" />刷新
         </button>

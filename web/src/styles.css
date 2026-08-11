@@ -166,6 +166,17 @@ td small { margin-top: 4px; }
 .landing-hero h1 { font-size: 34px; line-height: 1.2; margin-bottom: 12px; }
 .landing-notice { max-width: 560px; margin: 0 auto 18px; text-align: left; }
 .landing-note { max-width: 720px; margin: 0 auto 48px; }
+.help-page { max-width: 900px; margin: 0 auto; padding: 24px 20px 64px; }
+.help-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+.help-intro p:last-child { margin-bottom: 0; }
+.help-steps { margin: 0 0 18px; padding-left: 22px; line-height: 1.8; font-size: 14px; }
+.help-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.help-table th, .help-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.help-table th { color: var(--muted); font-size: 11px; }
+.help-table code { padding: 2px 5px; border-radius: 4px; background: var(--surface-soft); font-size: 12px; }
+.help-issues { margin-top: 16px; }
+.help-note { margin: 12px 0 0; font-size: 12px; }
+.help-page pre { margin: 0; padding: 14px; border-radius: 6px; background: #17221d; color: #e8efeb; font-size: 12px; line-height: 1.6; overflow-x: auto; }
 .landing-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .landing-card { padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .landing-card svg { color: var(--green); }

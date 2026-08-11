@@ -11,6 +11,7 @@ const router = createRouter({
   routes: [
     { path: '/', component: LandingView },
     { path: '/login', component: LoginView },
+    { path: '/help', component: { template: '<div>help</div>' } },
   ],
 })
 
@@ -52,5 +53,13 @@ describe('LandingView', () => {
     const githubButton = await screen.findByRole('button', { name: '使用 GitHub 登录' })
     await user.click(githubButton)
     expect(assign).toHaveBeenCalledWith('/api/v1/auth/github/login')
+  })
+
+  it('opens the help page from the header', async () => {
+    const user = userEvent.setup()
+    render(LandingView, { global: { plugins: [createPinia(), router] } })
+
+    await user.click(screen.getByRole('button', { name: '使用帮助' }))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/help'))
   })
 })

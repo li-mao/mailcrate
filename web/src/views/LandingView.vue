@@ -4,6 +4,7 @@ import { AlertCircle, CalendarClock, Download, Gauge, Github, Info, Layers, Lock
 import { useRouter } from 'vue-router'
 import { apiRequest } from '../api/client'
 import { useSessionStore } from '../stores/session'
+import { IMAP_HOSTNAME, IMAP_PORT, SMTP_HOSTNAME, SMTP_PORT } from '../domain/client-config'
 
 const router = useRouter()
 const session = useSessionStore()
@@ -44,7 +45,10 @@ onMounted(async () => {
   <main class="landing-page">
     <header class="landing-header">
       <div class="landing-brand"><span class="brand-mark"><Mail :size="22" /></span><span>mailcrate.dev</span></div>
-      <button v-if="session.user" class="button primary" type="button" @click="goConsole">进入控制台</button>
+      <div class="header-actions">
+        <button class="button secondary" type="button" @click="router.push('/help')">使用帮助</button>
+        <button v-if="session.user" class="button primary" type="button" @click="goConsole">进入控制台</button>
+      </div>
     </header>
     <section class="landing-hero">
       <div v-if="session.logoutWarning" class="notice warning landing-notice" role="alert"><AlertCircle :size="17" />{{ session.logoutWarning }}</div>
@@ -75,14 +79,14 @@ onMounted(async () => {
           <pre><code>import smtplib, imaplib
 
 # SMTP 发送（STARTTLS）
-smtp = smtplib.SMTP('smtp.mailcrate.dev', 587)
+smtp = smtplib.SMTP('{{ SMTP_HOSTNAME }}', {{ SMTP_PORT }})
 smtp.starttls()
 smtp.login('邮箱地址', '邮箱密码')
 smtp.sendmail('发件地址', ['收件地址'],
               'Subject: 主题\r\n\r\n正文')
 
 # IMAP 收取（TLS）
-imap = imaplib.IMAP4_SSL('imap.mailcrate.dev', 993)
+imap = imaplib.IMAP4_SSL('{{ IMAP_HOSTNAME }}', {{ IMAP_PORT }})
 imap.login('邮箱地址', '邮箱密码')
 imap.select('INBOX')
 imap.search(None, 'ALL')</code></pre>
@@ -93,7 +97,7 @@ imap.search(None, 'ALL')</code></pre>
 
 // SMTP 发送（STARTTLS），在 async 函数中使用
 const smtp = nodemailer.createTransport({
-  host: 'smtp.mailcrate.dev', port: 587, secure: false,
+  host: '{{ SMTP_HOSTNAME }}', port: {{ SMTP_PORT }}, secure: false,
   auth: { user: '邮箱地址', pass: '邮箱密码' },
 })
 await smtp.sendMail({
@@ -102,7 +106,7 @@ await smtp.sendMail({
 })
 
 // IMAP 收取（TLS）：可配合 imapflow 包使用
-// const client = new ImapFlow({ host: 'imap.mailcrate.dev', port: 993, secure: true, auth: { user, pass } })</code></pre>
+// const client = new ImapFlow({ host: '{{ IMAP_HOSTNAME }}', port: {{ IMAP_PORT }}, secure: true, auth: { user, pass } })</code></pre>
         </div>
       </div>
     </section>
