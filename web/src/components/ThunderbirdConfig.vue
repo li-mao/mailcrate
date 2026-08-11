@@ -23,6 +23,5 @@ defineProps<{ config: {
       <div><dt>IMAP 服务器</dt><dd class="breakable">{{ config.imap_hostname }}</dd></div>
       <div><dt>IMAP 端口</dt><dd>{{ config.imap_port }} / {{ config.imap_encryption.toUpperCase() }}</dd></div>
     </dl>
-    <p class="muted client-hint">网页端不提供邮件阅读，请通过 <a href="https://www.thunderbird.net/" target="_blank" rel="noopener noreferrer">Thunderbird</a> 等客户端收发邮件；目前仅支持无附件的纯文本邮件。</p>
   </section>
 </template>

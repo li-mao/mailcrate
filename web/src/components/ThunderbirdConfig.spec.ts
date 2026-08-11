@@ -14,8 +14,6 @@ describe('ThunderbirdConfig', () => {
     expect(screen.getByText('smtp.mail.test')).toBeVisible()
     expect(screen.getByText('imap.mail.test')).toBeVisible()
     expect(screen.queryByRole('button', { name: '下载邮箱配置' })).not.toBeInTheDocument()
-    expect(screen.getByText(/不提供邮件阅读/)).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Thunderbird' })).toHaveAttribute('href', 'https://www.thunderbird.net/')
   })
 
 })
