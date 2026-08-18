@@ -13,6 +13,7 @@ SMOKE_HTTP_PORT="${SMOKE_HTTP_PORT:-18080}"
 SMOKE_SMTP_PORT="${SMOKE_SMTP_PORT:-12525}"
 SMOKE_IMAP_PORT="${SMOKE_IMAP_PORT:-11143}"
 REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379}"
+SSH_TARGET=""
 
 DRY_RUN=0
 SKIP_SMOKE=0
@@ -129,12 +130,12 @@ else
 fi
 
 # 4. Upload
-require_var DEPLOY_USER "$DEPLOY_USER"
-require_var DEPLOY_HOST "$DEPLOY_HOST"
-SSH_TARGET="$DEPLOY_USER@$DEPLOY_HOST"
 if [[ $SKIP_UPLOAD -eq 1 ]]; then
   echo "skipping upload (--skip-upload)"
 else
+  require_var DEPLOY_USER "$DEPLOY_USER"
+  require_var DEPLOY_HOST "$DEPLOY_HOST"
+  SSH_TARGET="$DEPLOY_USER@$DEPLOY_HOST"
   run ssh -p "$DEPLOY_PORT" "$SSH_TARGET" "mkdir -p ~/$DEPLOY_STAGE/$VER"
   remote_rsync=0
   if command -v rsync >/dev/null 2>&1 && [[ $DRY_RUN -eq 0 ]] \
@@ -146,12 +147,14 @@ else
   if [[ $remote_rsync -eq 1 ]]; then
     run rsync -az -e "ssh -p $DEPLOY_PORT" "$PKG/" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
   else
-    run scp -P "$DEPLOY_PORT" -r "$PKG/mailcrate" "$PKG/web" "$PKG/prod.sh" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
+    run scp -C -P "$DEPLOY_PORT" -r "$PKG/mailcrate" "$PKG/web" "$PKG/prod.sh" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
     echo "note: rsync unavailable on the remote host; fell back to scp" >&2
   fi
 fi
 
 echo
 echo "=== next step on the server ==="
-echo "ssh -p $DEPLOY_PORT $SSH_TARGET"
+if [[ -n "$SSH_TARGET" ]]; then
+  echo "ssh -p $DEPLOY_PORT $SSH_TARGET"
+fi
 echo "sudo bash ~/$DEPLOY_STAGE/$VER/prod.sh"

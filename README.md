@@ -29,10 +29,15 @@ make run                    # 构建 Vue 并启动 Web/SMTP/IMAP
 ```sh
 make test                   # Go 全包 + Vue 测试
 make build                  # 产物 build/mailcrate + web/dist
+make deploy                 # 构建→打包→本地冒烟→上传服务器（DEPLOY_* 见 .env）
 ```
 
 `tests/interop` 用真实协议客户端按 Thunderbird 行为完整走一遍
 SMTP/IMAP 流程，改动协议相关代码后务必跑 `go test ./tests/interop`。
+
+线上发布：`make deploy` 上传后，在服务器执行
+`sudo bash ~/mailcrate/stage/<版本>/prod.sh`（校验、安装、健康检查，失败自动
+回退）。详见 [docs/deployment.md](docs/deployment.md)。
 
 ## 文档地图（按阅读顺序）
 
