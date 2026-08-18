@@ -37,7 +37,8 @@ deploy/rollback.sh --list                        # 查看可用版本
 sudo deploy/rollback.sh 2026-08-09-0e28f9b       # 切回旧版本并重启
 ```
 
-首次部署（一键脚本，脚本幂等可重跑）：
+首次部署（一键脚本，仅用于全新服务器的首次部署；日常升级请用下面的
+`make deploy` 流程）：
 
 1. 准备 stage 目录 `/home/<user>/mailcrate/stage/`，放入：
    - 版本目录 `<releases>/<版本>/`（`mailcrate` 二进制 + `web/dist/`）；
@@ -82,17 +83,25 @@ GITHUB_CLIENT_SECRET=<client-secret>
 用户名取 GitHub login，重名时追加 `-2`、`-3` 后缀；同一 GitHub 账号再次
 登录会回到同一本地账号。OAuth state 存 Redis 10 分钟、一次性使用。
 
-更新与回退：
+## 日常升级
+
+本地一条命令完成构建、打包、本地冒烟并上传（需先导出 `DEPLOY_USER` 与
+`DEPLOY_HOST`，可选 `DEPLOY_PORT`/`DEPLOY_STAGE`）：
 
 ```sh
-# 构建并同步到服务器 stage 的版本目录
-make build
-scp build/mailcrate <user>@<host>:mailcrate/stage/<版本>/mailcrate
-# 重跑一键脚本（重新复制并重启）
-sudo bash /home/<user>/mailcrate/stage/setup.sh
+export DEPLOY_USER=<user>
+export DEPLOY_HOST=<host>
+make deploy
 ```
 
-回退使用 `deploy/rollback.sh`（见上文）。
+上传完成后，按脚本提示在服务器上执行（sudo）：
+
+```sh
+sudo bash ~/mailcrate/stage/<版本>/prod.sh
+```
+
+`prod.sh` 会校验发布包、安装、切软链、重启并做健康检查；失败自动回退上一
+版本。回退也可手动使用 `deploy/rollback.sh`（见下）。
 
 说明与注意事项：
 

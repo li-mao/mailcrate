@@ -1,4 +1,4 @@
-.PHONY: test test-go test-web build build-go build-web run
+.PHONY: test test-go test-web build build-go build-web run deploy
 
 BINARY ?= build/mailcrate
 GO_BUILD_CACHE ?= $(CURDIR)/.cache/go-build
@@ -22,3 +22,6 @@ build-go:
 
 run: build-web
 	GOCACHE=$(GO_BUILD_CACHE) go run ./cmd/server
+
+deploy:
+	bash deploy/dev.sh
