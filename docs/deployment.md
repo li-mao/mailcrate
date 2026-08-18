@@ -103,7 +103,8 @@ sudo bash ~/mailcrate/stage/<版本>/prod.sh
 `prod.sh` 会校验发布包、安装、切软链、重启并做健康检查；失败自动回退上一
 版本。回退也可手动使用 `deploy/rollback.sh`（见下）。上传优先使用
 `rsync -z`（服务器需安装 rsync），否则自动回退 `scp -C`；`make build`
-产出的二进制已去除调试符号以减小体积。
+产出的二进制仅去除 DWARF 调试信息（`-w`）以减小体积，保留符号表，panic
+堆栈仍可读。
 
 说明与注意事项：
 

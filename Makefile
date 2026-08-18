@@ -18,7 +18,7 @@ build-web:
 
 build-go:
 	mkdir -p $(dir $(BINARY))
-	GOCACHE=$(GO_BUILD_CACHE) go build -trimpath -ldflags "-s -w" -o $(BINARY) ./cmd/server
+	GOCACHE=$(GO_BUILD_CACHE) go build -trimpath -ldflags "-w" -o $(BINARY) ./cmd/server
 
 run: build-web
 	GOCACHE=$(GO_BUILD_CACHE) go run ./cmd/server
