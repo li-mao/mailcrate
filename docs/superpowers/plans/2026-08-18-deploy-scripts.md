@@ -182,7 +182,7 @@ else
       REDIS_URL="$REDIS_URL" \
       SESSION_SECRET="$(openssl rand -hex 32)" \
       ACTIVATION_CODE_PEPPER="$(openssl rand -hex 32)" \
-      MAIL_DOMAIN="localhost" \
+      MAIL_DOMAIN="smoke.test" \
       SMTP_HOSTNAME="localhost" \
       IMAP_HOSTNAME="localhost" \
       BOOTSTRAP_ADMIN_USERNAME="smoke-admin" \
