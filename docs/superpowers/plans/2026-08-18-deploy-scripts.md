@@ -75,8 +75,6 @@ require_var() { # name value
 }
 
 echo "deploy dev.sh: dry_run=$DRY_RUN skip_smoke=$SKIP_SMOKE skip_upload=$SKIP_UPLOAD"
-require_var DEPLOY_USER "$DEPLOY_USER"
-require_var DEPLOY_HOST "$DEPLOY_HOST"
 ```
 
 - [ ] **Step 2: 语法与 dry-run 验证**
@@ -86,7 +84,8 @@ Run:
 bash -n deploy/dev.sh
 bash deploy/dev.sh --dry-run
 ```
-Expected: `bash -n` 无输出；dry-run 输出参数摘要并因缺少 `DEPLOY_USER` 以退出码 2 结束（未导出时）。
+Expected: `bash -n` 无输出；dry-run 输出参数摘要并以退出码 0 结束（`DEPLOY_USER`/
+`DEPLOY_HOST` 在上传步骤才校验）。
 
 - [ ] **Step 3: 提交**
 
