@@ -43,3 +43,23 @@ require_var() { # name value
 }
 
 echo "deploy dev.sh: dry_run=$DRY_RUN skip_smoke=$SKIP_SMOKE skip_upload=$SKIP_UPLOAD"
+
+# 1. Build
+run make -C "$ROOT" build
+
+VER="$(date +%F)-$(cd "$ROOT" && git rev-parse --short HEAD)"
+PKG="$ROOT/build/release/$VER"
+
+# 2. Package with a fixed layout
+if [[ $DRY_RUN -eq 0 ]]; then
+  rm -rf "$PKG"
+  mkdir -p "$PKG/web"
+  cp "$ROOT/build/mailcrate" "$PKG/mailcrate"
+  cp -r "$ROOT/web/dist" "$PKG/web/dist"
+  cp "$ROOT/deploy/prod.sh" "$PKG/prod.sh"
+  chmod +x "$PKG/prod.sh"
+fi
+echo "packaged: $PKG"
+test -f "$PKG/mailcrate"
+test -f "$PKG/web/dist/index.html"
+test -f "$PKG/prod.sh"
