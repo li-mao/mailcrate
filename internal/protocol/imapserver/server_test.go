@@ -20,7 +20,7 @@ type fakeRepository struct {
 	appends   []appendCall
 }
 
-func (r *fakeRepository) ListMailboxMessages(_ context.Context, mailboxID, folder string) ([]Message, error) {
+func (r *fakeRepository) ListMailboxMessages(_ context.Context, mailboxID, folder string, _ MessageFields) ([]Message, error) {
 	return r.messages[mailboxID+"|"+folder], nil
 }
 
@@ -83,6 +83,25 @@ func TestMailboxStatusReportsRequestedItems(t *testing.T) {
 		if _, ok := status.Items[item]; !ok {
 			t.Fatalf("Status.Items missing requested item %q", item)
 		}
+	}
+}
+
+func TestMailboxStatusUidNextUsesMaxUID(t *testing.T) {
+	now := time.Now().UTC()
+	repository := &fakeRepository{messages: map[string][]Message{
+		"mailbox-1|INBOX": {
+			{UID: 1, Flags: []string{imap.SeenFlag}, InternalDate: now},
+			{UID: 5, InternalDate: now},
+		},
+	}}
+	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
+
+	status, err := mbox.Status([]imap.StatusItem{imap.StatusMessages, imap.StatusUnseen, imap.StatusUidNext})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Messages != 2 || status.Unseen != 1 || status.UidNext != 6 {
+		t.Fatalf("Status = messages=%d unseen=%d uidnext=%d, want 2/1/6", status.Messages, status.Unseen, status.UidNext)
 	}
 }
 

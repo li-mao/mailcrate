@@ -139,12 +139,40 @@ func (t transaction) storeDelivery(ctx context.Context, delivery mailservice.Del
 	return nil
 }
 
-func (s *Store) ListMailboxMessages(ctx context.Context, mailboxID, folder string) ([]imapserver.Message, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT mm.uid, mm.flags, mm.internal_date, m.raw_message
-		FROM mailbox_messages mm JOIN messages m ON m.id = mm.message_id
-		WHERE mm.mailbox_id = ? AND mm.folder = ? ORDER BY mm.uid
-	`, mailboxID, folder)
+func (s *Store) ListMailboxMessages(ctx context.Context, mailboxID, folder string, fields imapserver.MessageFields) ([]imapserver.Message, error) {
+	selects := []string{"mm.uid"}
+	args := []any{mailboxID, folder}
+	var uid uint32
+	scan := []any{&uid}
+	var flags string
+	var internalDate int64
+	var size int64
+	var raw []byte
+	if fields.Flags {
+		selects = append(selects, "COALESCE(mm.flags, '')")
+		scan = append(scan, &flags)
+	}
+	if fields.InternalDate {
+		selects = append(selects, "mm.internal_date")
+		scan = append(scan, &internalDate)
+	}
+	from := "mailbox_messages mm"
+	if fields.Size {
+		selects = append(selects, "LENGTH(m.raw_message)")
+		scan = append(scan, &size)
+	}
+	if fields.Raw {
+		selects = append(selects, "m.raw_message")
+		scan = append(scan, &raw)
+	}
+	if fields.Size || fields.Raw {
+		from += " JOIN messages m ON m.id = mm.message_id"
+	}
+	query := fmt.Sprintf(
+		"SELECT %s FROM %s WHERE mm.mailbox_id = ? AND mm.folder = ? ORDER BY mm.uid",
+		strings.Join(selects, ", "), from,
+	)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list protocol messages: %w", err)
 	}
@@ -152,15 +180,22 @@ func (s *Store) ListMailboxMessages(ctx context.Context, mailboxID, folder strin
 	result := make([]imapserver.Message, 0)
 	for rows.Next() {
 		var message imapserver.Message
-		var flags string
-		var internalDate int64
-		if err := rows.Scan(&message.UID, &flags, &internalDate, &message.Raw); err != nil {
+		values := append([]any{&message.UID}, scan[1:]...)
+		if err := rows.Scan(values...); err != nil {
 			return nil, fmt.Errorf("scan protocol message: %w", err)
 		}
-		if flags != "" {
+		if fields.Flags && flags != "" {
 			message.Flags = strings.Split(flags, " ")
 		}
-		message.InternalDate = fromUnixNano(internalDate)
+		if fields.InternalDate {
+			message.InternalDate = fromUnixNano(internalDate)
+		}
+		if fields.Size {
+			message.Size = uint32(size)
+		}
+		if fields.Raw {
+			message.Raw = raw
+		}
 		result = append(result, message)
 	}
 	if err := rows.Err(); err != nil {
@@ -291,37 +326,63 @@ func (t transaction) copyMailboxMessages(ctx context.Context, mailboxID, sourceF
 	if _, err := t.protocolBatchID(ctx, mailboxID, now); err != nil {
 		return err
 	}
+	if len(uids) == 0 {
+		return nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uids)), ",")
+	sourceArgs := make([]any, 0, len(uids)+2)
+	sourceArgs = append(sourceArgs, mailboxID, sourceFolder)
 	for _, uid := range uids {
-		var messageID, flags string
-		var internalDate int64
-		err := t.tx.QueryRowContext(ctx, `
-			SELECT message_id, COALESCE(flags, ''), internal_date FROM mailbox_messages
-			WHERE mailbox_id = ? AND folder = ? AND uid = ?
-		`, mailboxID, sourceFolder, uid).Scan(&messageID, &flags, &internalDate)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
+		sourceArgs = append(sourceArgs, uid)
+	}
+	type sourceMessage struct {
+		messageID    string
+		flags        string
+		internalDate int64
+	}
+	var sources []sourceMessage
+	rows, err := t.tx.QueryContext(ctx, `
+		SELECT message_id, COALESCE(flags, ''), internal_date
+		FROM mailbox_messages
+		WHERE mailbox_id = ? AND folder = ? AND uid IN (`+placeholders+`)
+		ORDER BY uid
+	`, sourceArgs...)
+	if err != nil {
+		return fmt.Errorf("read protocol source messages: %w", err)
+	}
+	for rows.Next() {
+		var source sourceMessage
+		if err := rows.Scan(&source.messageID, &source.flags, &source.internalDate); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan protocol source message: %w", err)
 		}
-		if err != nil {
-			return fmt.Errorf("read protocol source message: %w", err)
-		}
-		var nextUID int64
-		if err := t.tx.QueryRowContext(ctx, `
-			SELECT COALESCE(MAX(uid), 0) + 1 FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?
-		`, mailboxID, destinationFolder).Scan(&nextUID); err != nil {
-			return fmt.Errorf("allocate protocol destination uid: %w", err)
-		}
+		sources = append(sources, source)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate protocol source messages: %w", err)
+	}
+	var maxUID int64
+	if err := t.tx.QueryRowContext(ctx, `
+		SELECT COALESCE(MAX(uid), 0) FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?
+	`, mailboxID, destinationFolder).Scan(&maxUID); err != nil {
+		return fmt.Errorf("allocate protocol destination uid: %w", err)
+	}
+	nextUID := maxUID + 1
+	for _, source := range sources {
 		if _, err := t.tx.ExecContext(ctx, `
 			INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date)
 			VALUES (?, ?, ?, ?, ?, ?)
-		`, mailboxID, messageID, destinationFolder, nextUID, flags, internalDate); err != nil {
+		`, mailboxID, source.messageID, destinationFolder, nextUID, source.flags, source.internalDate); err != nil {
 			return fmt.Errorf("insert protocol destination message: %w", err)
 		}
-		if removeSource {
-			if _, err := t.tx.ExecContext(ctx, `
-				DELETE FROM mailbox_messages WHERE mailbox_id = ? AND folder = ? AND uid = ?
-			`, mailboxID, sourceFolder, uid); err != nil {
-				return fmt.Errorf("delete protocol source message: %w", err)
-			}
+		nextUID++
+	}
+	if removeSource {
+		if _, err := t.tx.ExecContext(ctx, `
+			DELETE FROM mailbox_messages WHERE mailbox_id = ? AND folder = ? AND uid IN (`+placeholders+`)
+		`, sourceArgs...); err != nil {
+			return fmt.Errorf("delete protocol source messages: %w", err)
 		}
 	}
 	return nil

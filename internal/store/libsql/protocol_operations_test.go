@@ -9,8 +9,46 @@ import (
 
 	"github.com/emersion/go-imap"
 	"github.com/limao/mailcrate/internal/domain"
+	"github.com/limao/mailcrate/internal/protocol/imapserver"
 	"github.com/limao/mailcrate/internal/store"
 )
+
+func TestListMailboxMessagesLoadsOnlyRequestedFields(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Now().UTC()
+	mailboxID, batchID := insertProtocolFixture(t, db, now)
+	raw := []byte("Subject: hello\r\n\r\nbody")
+	insertProtocolMessage(t, db, "message-1", batchID, "first@mail.test", raw, now)
+	insertMailboxMessage(t, db, mailboxID, "message-1", "INBOX", 7, "", now)
+
+	light, err := db.ListMailboxMessages(context.Background(), mailboxID, "INBOX", imapserver.MessageFields{UID: true, Flags: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(light) != 1 || light[0].UID != 7 {
+		t.Fatalf("light list = %#v, want one message with uid 7", light)
+	}
+	if len(light[0].Raw) != 0 {
+		t.Fatalf("light list loaded raw message: %q", light[0].Raw)
+	}
+
+	full, err := db.ListMailboxMessages(context.Background(), mailboxID, "INBOX", imapserver.MessageFields{
+		UID: true, Flags: true, InternalDate: true, Size: true, Raw: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full) != 1 {
+		t.Fatalf("full list = %d messages, want 1", len(full))
+	}
+	message := full[0]
+	if string(message.Raw) != string(raw) || message.Size != uint32(len(raw)) {
+		t.Fatalf("full message raw/size = %q/%d, want %q/%d", message.Raw, message.Size, raw, len(raw))
+	}
+	if message.InternalDate.IsZero() {
+		t.Fatal("full message internal date missing")
+	}
+}
 
 func insertProtocolFixture(t *testing.T, db *Store, now time.Time) (mailboxID, batchID string) {
 	t.Helper()

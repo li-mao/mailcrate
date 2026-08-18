@@ -22,10 +22,22 @@ type Message struct {
 	Raw          []byte
 	Flags        []string
 	InternalDate time.Time
+	Size         uint32
+}
+
+// MessageFields selects which columns ListMailboxMessages must load. UID is
+// always included; Raw should only be requested when the caller needs the
+// message body or headers.
+type MessageFields struct {
+	UID          bool
+	Flags        bool
+	InternalDate bool
+	Size         bool
+	Raw          bool
 }
 
 type Repository interface {
-	ListMailboxMessages(context.Context, string, string) ([]Message, error)
+	ListMailboxMessages(context.Context, string, string, MessageFields) ([]Message, error)
 	AppendMailboxMessage(context.Context, string, string, []byte, []string, time.Time) error
 	UpdateMailboxMessageFlags(context.Context, string, string, []uint32, imap.FlagsOp, []string, time.Time) error
 	CopyMailboxMessages(context.Context, string, string, []uint32, string, time.Time) error
@@ -98,18 +110,35 @@ func (m *mailbox) Info() (*imap.MailboxInfo, error) {
 	return info, nil
 }
 
-func (m *mailbox) messages() ([]Message, error) {
-	return m.user.repository.ListMailboxMessages(context.Background(), m.user.account.MailboxID, m.name)
+func (m *mailbox) messages(fields MessageFields) ([]Message, error) {
+	return m.user.repository.ListMailboxMessages(context.Background(), m.user.account.MailboxID, m.name, fields)
 }
 
 func (m *mailbox) Status(items []imap.StatusItem) (*imap.MailboxStatus, error) {
-	messages, err := m.messages()
-	if err != nil {
-		return nil, err
-	}
 	status := imap.NewMailboxStatus(m.name, items)
 	status.Flags = []string{}
 	status.PermanentFlags = []string{imap.SeenFlag, imap.DeletedFlag}
+	needsMessages := false
+	for _, item := range items {
+		switch item {
+		case imap.StatusMessages, imap.StatusRecent, imap.StatusUnseen, imap.StatusUidNext:
+			needsMessages = true
+		}
+	}
+	var messages []Message
+	if needsMessages {
+		var err error
+		messages, err = m.messages(MessageFields{UID: true, Flags: true})
+		if err != nil {
+			return nil, err
+		}
+	}
+	maxUID := uint32(0)
+	for _, message := range messages {
+		if message.UID > maxUID {
+			maxUID = message.UID
+		}
+	}
 	for _, item := range items {
 		switch item {
 		case imap.StatusMessages:
@@ -123,7 +152,7 @@ func (m *mailbox) Status(items []imap.StatusItem) (*imap.MailboxStatus, error) {
 				}
 			}
 		case imap.StatusUidNext:
-			status.UidNext = uint32(len(messages) + 1)
+			status.UidNext = maxUID + 1
 		case imap.StatusUidValidity:
 			status.UidValidity = 1
 		}
@@ -136,7 +165,24 @@ func (m *mailbox) Check() error             { return nil }
 
 func (m *mailbox) ListMessages(uid bool, seqset *imap.SeqSet, items []imap.FetchItem, ch chan<- *imap.Message) error {
 	defer close(ch)
-	messages, err := m.messages()
+	fields := MessageFields{UID: true}
+	for _, item := range items {
+		switch item {
+		case imap.FetchFlags:
+			fields.Flags = true
+		case imap.FetchInternalDate:
+			fields.InternalDate = true
+		case imap.FetchRFC822Size:
+			fields.Size = true
+		case imap.FetchEnvelope, imap.FetchBody, imap.FetchBodyStructure, imap.FetchRFC822:
+			fields.Raw = true
+		default:
+			if _, err := imap.ParseBodySectionName(item); err == nil {
+				fields.Raw = true
+			}
+		}
+	}
+	messages, err := m.messages(fields)
 	if err != nil {
 		return err
 	}
@@ -163,12 +209,18 @@ func fetchMessage(seq uint32, stored Message, items []imap.FetchItem) (*imap.Mes
 	for _, item := range items {
 		switch item {
 		case imap.FetchEnvelope:
+			if len(stored.Raw) == 0 {
+				return nil, errors.New("raw message not loaded for envelope fetch")
+			}
 			hdr, _, err := headerAndBody(stored.Raw)
 			if err != nil {
 				return nil, err
 			}
 			fetched.Envelope, _ = backendutil.FetchEnvelope(hdr)
 		case imap.FetchBody, imap.FetchBodyStructure:
+			if len(stored.Raw) == 0 {
+				return nil, errors.New("raw message not loaded for body fetch")
+			}
 			hdr, body, err := headerAndBody(stored.Raw)
 			if err != nil {
 				return nil, err
@@ -179,13 +231,19 @@ func fetchMessage(seq uint32, stored Message, items []imap.FetchItem) (*imap.Mes
 		case imap.FetchInternalDate:
 			fetched.InternalDate = stored.InternalDate
 		case imap.FetchRFC822Size:
-			fetched.Size = uint32(len(stored.Raw))
+			fetched.Size = stored.Size
+			if fetched.Size == 0 {
+				fetched.Size = uint32(len(stored.Raw))
+			}
 		case imap.FetchUid:
 			fetched.Uid = stored.UID
 		default:
 			section, err := imap.ParseBodySectionName(item)
 			if err != nil {
 				break
+			}
+			if len(stored.Raw) == 0 {
+				return nil, errors.New("raw message not loaded for body section fetch")
 			}
 			hdr, body, err := headerAndBody(stored.Raw)
 			if err != nil {
@@ -208,7 +266,7 @@ func headerAndBody(raw []byte) (textproto.Header, io.Reader, error) {
 }
 
 func (m *mailbox) SearchMessages(uid bool, criteria *imap.SearchCriteria) ([]uint32, error) {
-	messages, err := m.messages()
+	messages, err := m.messages(MessageFields{UID: true, Flags: true})
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +380,7 @@ func (m *mailbox) Expunge() error {
 // resolveUIDs maps a sequence set to the stored message UIDs of this mailbox,
 // interpreting the set as UIDs or sequence numbers as requested.
 func (m *mailbox) resolveUIDs(uid bool, seqset *imap.SeqSet) ([]uint32, error) {
-	messages, err := m.messages()
+	messages, err := m.messages(MessageFields{UID: true})
 	if err != nil {
 		return nil, err
 	}
