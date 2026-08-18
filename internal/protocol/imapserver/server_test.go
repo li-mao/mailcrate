@@ -1,6 +1,7 @@
 package imapserver
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"testing"
@@ -16,14 +17,44 @@ type fakeRepository struct {
 	copyCalls []copyCall
 	moveCalls []copyCall
 	expunges  []string
+	appends   []appendCall
 }
 
 func (r *fakeRepository) ListMailboxMessages(_ context.Context, mailboxID, folder string) ([]Message, error) {
 	return r.messages[mailboxID+"|"+folder], nil
 }
 
-func (r *fakeRepository) AppendMailboxMessage(_ context.Context, _ string, _ string, _ []byte, _ []string, _ time.Time) error {
+func (r *fakeRepository) AppendMailboxMessage(_ context.Context, mailboxID, folder string, _ []byte, flags []string, date time.Time) error {
+	r.appends = append(r.appends, appendCall{mailboxID: mailboxID, folder: folder, flags: flags, date: date})
 	return nil
+}
+
+type appendCall struct {
+	mailboxID string
+	folder    string
+	flags     []string
+	date      time.Time
+}
+
+func TestMailboxCreateMessageDefaultsZeroDateToNow(t *testing.T) {
+	before := time.Now().UTC()
+	repository := &fakeRepository{}
+	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "Sent")
+	raw := []byte("Subject: test\r\n\r\nbody")
+	if err := mbox.CreateMessage(nil, time.Time{}, bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.appends) != 1 {
+		t.Fatalf("appends = %d, want 1", len(repository.appends))
+	}
+	call := repository.appends[0]
+	if call.mailboxID != "mailbox-1" || call.folder != "Sent" {
+		t.Fatalf("append target = %s/%s, want mailbox-1/Sent", call.mailboxID, call.folder)
+	}
+	after := time.Now().UTC()
+	if call.date.IsZero() || call.date.Before(before.Add(-time.Second)) || call.date.After(after.Add(time.Second)) {
+		t.Fatalf("append date = %v, want now between %v and %v", call.date, before, after)
+	}
 }
 
 func TestMailboxStatusReportsRequestedItems(t *testing.T) {

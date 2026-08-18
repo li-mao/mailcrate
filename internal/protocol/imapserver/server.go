@@ -270,6 +270,9 @@ func (m *mailbox) CreateMessage(flags []string, date time.Time, body imap.Litera
 	if len(raw) > 16*1024 {
 		return errors.New("message exceeds 16 KiB")
 	}
+	if date.IsZero() {
+		date = time.Now().UTC()
+	}
 	return m.user.repository.AppendMailboxMessage(context.Background(), m.user.account.MailboxID, m.name, raw, flags, date)
 }
 
