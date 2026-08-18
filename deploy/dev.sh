@@ -60,13 +60,17 @@ if [[ $DRY_RUN -eq 0 ]]; then
   chmod +x "$PKG/prod.sh"
 fi
 echo "packaged: $PKG"
-test -f "$PKG/mailcrate"
-test -f "$PKG/web/dist/index.html"
-test -f "$PKG/prod.sh"
+if [[ $DRY_RUN -eq 0 ]]; then
+  test -f "$PKG/mailcrate"
+  test -f "$PKG/web/dist/index.html"
+  test -f "$PKG/prod.sh"
+fi
 
 # 3. Local smoke test
 if [[ $SKIP_SMOKE -eq 1 ]]; then
   echo "skipping local smoke test"
+elif [[ $DRY_RUN -eq 1 ]]; then
+  echo "[dry-run] local smoke test would run (health + web 200)"
 else
   if ! redis-cli -u "$REDIS_URL" ping >/dev/null 2>&1; then
     echo "local Redis unreachable at $REDIS_URL (start it or pass --skip-smoke)" >&2
@@ -123,3 +127,23 @@ else
     exit 1
   fi
 fi
+
+# 4. Upload
+require_var DEPLOY_USER "$DEPLOY_USER"
+require_var DEPLOY_HOST "$DEPLOY_HOST"
+SSH_TARGET="$DEPLOY_USER@$DEPLOY_HOST"
+if [[ $SKIP_UPLOAD -eq 1 ]]; then
+  echo "skipping upload (--skip-upload)"
+else
+  run ssh -p "$DEPLOY_PORT" "$SSH_TARGET" "mkdir -p ~/$DEPLOY_STAGE/$VER"
+  if command -v rsync >/dev/null 2>&1; then
+    run rsync -az -e "ssh -p $DEPLOY_PORT" "$PKG/" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
+  else
+    run scp -P "$DEPLOY_PORT" -r "$PKG/mailcrate" "$PKG/web" "$PKG/prod.sh" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
+  fi
+fi
+
+echo
+echo "=== next step on the server ==="
+echo "ssh -p $DEPLOY_PORT $SSH_TARGET"
+echo "sudo bash ~/$DEPLOY_STAGE/$VER/prod.sh"
