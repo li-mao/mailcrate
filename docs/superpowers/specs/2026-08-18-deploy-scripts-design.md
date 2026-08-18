@@ -54,7 +54,9 @@
 3. 本地冒烟：用临时 `file:` 数据库 + 冒烟端口 + 本地 Redis 启动打包后的
    二进制，轮询 `/health/ready` 返回 ok、首页返回 200，然后停止并清理。
    冒烟失败直接退出（退出码非 0），不执行上传。
-4. 上传：`ssh mkdir -p $DEPLOY_STAGE/$VER`，scp 二进制、`web/dist/`、`prod.sh`。
+4. 上传：`ssh mkdir -p $DEPLOY_STAGE/$VER`，优先用 `rsync -z`（压缩、断点
+   续传）同步二进制、`web/dist/`、`prod.sh`，没有 rsync 时回退 `scp`。
+   发布包整体约 20MB（Go 二进制 + 前端产物），对个人项目完全够快。
 5. 打印服务器侧命令：
    `sudo bash ~/mailcrate/stage/$VER/prod.sh`
 
