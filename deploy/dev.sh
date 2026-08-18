@@ -136,10 +136,18 @@ if [[ $SKIP_UPLOAD -eq 1 ]]; then
   echo "skipping upload (--skip-upload)"
 else
   run ssh -p "$DEPLOY_PORT" "$SSH_TARGET" "mkdir -p ~/$DEPLOY_STAGE/$VER"
-  if command -v rsync >/dev/null 2>&1; then
+  remote_rsync=0
+  if command -v rsync >/dev/null 2>&1 && [[ $DRY_RUN -eq 0 ]] \
+    && ssh -p "$DEPLOY_PORT" "$SSH_TARGET" 'command -v rsync >/dev/null 2>&1' 2>/dev/null; then
+    remote_rsync=1
+  elif command -v rsync >/dev/null 2>&1 && [[ $DRY_RUN -eq 1 ]]; then
+    remote_rsync=1
+  fi
+  if [[ $remote_rsync -eq 1 ]]; then
     run rsync -az -e "ssh -p $DEPLOY_PORT" "$PKG/" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
   else
     run scp -P "$DEPLOY_PORT" -r "$PKG/mailcrate" "$PKG/web" "$PKG/prod.sh" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
+    echo "note: rsync unavailable on the remote host; fell back to scp" >&2
   fi
 fi
 
