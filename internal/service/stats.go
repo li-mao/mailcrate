@@ -70,7 +70,7 @@ func NewStatsService(db StatsSource, cache RedisStatsSource, interval time.Durat
 		return nil, fmt.Errorf("stats service dependencies are required")
 	}
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = 30 * time.Minute
 	}
 	if dataDir == "" {
 		dataDir = "."

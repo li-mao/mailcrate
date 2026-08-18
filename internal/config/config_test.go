@@ -24,8 +24,8 @@ func TestLoadDefaultsAdminStatsInterval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.AdminStatsInterval != 5*time.Minute {
-		t.Fatalf("default admin stats interval = %v, want 5m", config.AdminStatsInterval)
+	if config.AdminStatsInterval != 30*time.Minute {
+		t.Fatalf("default admin stats interval = %v, want 30m", config.AdminStatsInterval)
 	}
 }
 

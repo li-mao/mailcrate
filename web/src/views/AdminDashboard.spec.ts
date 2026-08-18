@@ -12,7 +12,7 @@ const sensitiveValues = {
 }
 
 const statsSnapshot = {
-  generated_at: '2026-08-01T00:00:00Z', interval_seconds: 300,
+  generated_at: '2026-08-01T00:00:00Z', interval_seconds: 1800,
   redis: { used_memory_bytes: 2097152, connected_clients: 1, keys: 2 },
   database: {
     size_bytes: 4096, users: 2, admins: 1, batches: 1, formal_batches: 1,
@@ -374,7 +374,7 @@ describe('AdminDashboard', () => {
     expect(screen.getByText('12.5%')).toBeVisible()
     expect(screen.getByText('2.0 MB')).toBeVisible()
     expect(screen.getByText(/4 核 \/ 进程内存 8\.0 MB/)).toBeVisible()
-    expect(screen.getByText(/每 5 分钟自动更新/)).toBeVisible()
+    expect(screen.getByText(/每 30 分钟自动更新/)).toBeVisible()
     expect(screen.getByText(/用户 2/)).toBeVisible()
     expect(screen.getByRole('link', { name: 'me@devbug.site' })).toHaveAttribute('href', 'mailto:me@devbug.site')
   })

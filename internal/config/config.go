@@ -81,7 +81,7 @@ func Load() (Config, error) {
 		RedisURL:             os.Getenv("REDIS_URL"),
 		SessionSecret:        os.Getenv("SESSION_SECRET"),
 		ActivationCodePepper: os.Getenv("ACTIVATION_CODE_PEPPER"),
-		AdminStatsInterval:   envDurationOr("ADMIN_STATS_INTERVAL", 5*time.Minute),
+		AdminStatsInterval:   envDurationOr("ADMIN_STATS_INTERVAL", 30*time.Minute),
 		BootstrapAdmin:       bootstrapUser("BOOTSTRAP_ADMIN"),
 		BootstrapUsers: []BootstrapUser{
 			bootstrapUser("BOOTSTRAP_USER_1"),

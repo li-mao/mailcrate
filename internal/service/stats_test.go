@@ -30,7 +30,7 @@ func (f *fakeStatsCache) Stats(context.Context) (redis.Stats, error) {
 func TestStatsServiceSamplePopulatesSnapshot(t *testing.T) {
 	db := &fakeStatsDB{stats: store.DatabaseStats{Users: 3, Mailboxes: 10, SizeBytes: 4096}}
 	cache := &fakeStatsCache{stats: redis.Stats{Keys: 5, UsedMemoryBytes: 1024}}
-	service, err := NewStatsService(db, cache, 5*time.Minute, t.TempDir())
+	service, err := NewStatsService(db, cache, 30*time.Minute, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

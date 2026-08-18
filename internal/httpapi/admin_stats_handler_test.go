@@ -36,7 +36,7 @@ func TestAdminStatsEndpointRequiresAdminAndReturnsSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &fakeAdminStats{snapshot: service.AdminStats{
-		IntervalSeconds: 300,
+		IntervalSeconds: 1800,
 		Database:        store.DatabaseStats{Users: 2},
 	}}
 	router := NewRouter(auth, nil, nil, nil, nil, sessions, Config{
