@@ -63,14 +63,14 @@ async function redeemCapacity() {
     <div v-if="batch.daily?.length" class="table-wrap">
       <h3>每日额度</h3>
       <table>
-        <thead><tr><th>日期</th><th>邮箱单元</th><th>发件单元</th><th>单邮箱每小时</th><th>批次每日</th></tr></thead>
+        <thead><tr><th>日期</th><th>邮箱单元</th><th>发件单元</th><th>单邮箱每小时（封）</th><th>批次每日（封）</th></tr></thead>
         <tbody>
           <tr v-for="daily in preview.enabled ? preview.dailyAfter : batch.daily" :key="daily.date">
             <td data-label="日期">{{ daily.date }}</td>
             <td data-label="邮箱单元">{{ daily.mailbox_units }}</td>
             <td data-label="发件单元">{{ daily.sending_units }}</td>
-            <td data-label="单邮箱每小时">{{ daily.mailbox_hourly_limit }}</td>
-            <td data-label="批次每日">{{ daily.batch_daily_limit }}</td>
+            <td data-label="单邮箱每小时（封）">{{ daily.mailbox_hourly_limit }}</td>
+            <td data-label="批次每日（封）">{{ daily.batch_daily_limit }}</td>
           </tr>
         </tbody>
       </table>

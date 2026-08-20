@@ -158,11 +158,15 @@ codes when distribution is cancelled or exposure is suspected.
 
 Mailbox capacity is limited to 99 added units, for 500 mailboxes total. Sending
 capacity may add at most two layers per covered date (the `MAX_SENDING_MULTIPLIER`
-cap minus one; default 3 gives a maximum 3x total multiplier). A same-day
-redemption raises the remaining quota without clearing prior use. SMTP quotas
-are enforced in Redis (trial hourly/lifetime and formal hourly/daily) with
-compensation on storage failure and a periodic reconciliation worker; only
-advertise limits that match these enforced values.
+cap minus one; default 3 gives a maximum 3x total multiplier). Quota is counted
+per recipient: a message to N recipients consumes N units (one message to 4
+people = 4), and each unit is one stored INBOX copy. A base formal batch (5
+mailboxes) therefore allows 15 units per mailbox per hour and 100 units per
+day shared across the batch. A same-day redemption raises the remaining quota
+without clearing prior use. SMTP quotas are enforced in Redis (trial
+hourly/lifetime and formal hourly/daily) with compensation on storage failure
+and a periodic reconciliation worker; only advertise limits that match these
+enforced values.
 
 ## Audit, Logs, and Alerts
 

@@ -69,11 +69,14 @@ must not have a trailing slash.
 formal and unit codes. Use independent random values and do not reuse a
 bootstrap password, Turso token, or Redis credential.
 
-Sending quotas are performance-tunable. `MAILBOX_HOURLY_BASE` (default 15) is
-the per-mailbox hourly base, `MAILBOX_DAILY_UNIT_BASE` (default 100) is the
-daily base per five-mailbox unit, and `MAX_SENDING_MULTIPLIER` (default 3)
-caps the sending multiplier (sending units are capped at multiplier minus
-one). Raise them as machine capacity grows.
+Sending quotas are counted per recipient: a message to N recipients consumes
+N of the quota (1 message to 4 people = 4 units), and each unit corresponds to
+one stored INBOX copy. Displayed limits use message terms, so `MAILBOX_HOURLY_BASE`
+(default 15) is the per-mailbox hourly cap, `MAILBOX_DAILY_UNIT_BASE` (default
+100) is the whole-batch daily cap per five-mailbox unit (5 mailboxes share 100
+per day), and `MAX_SENDING_MULTIPLIER` (default 3) caps the sending multiplier
+(sending units are capped at multiplier minus one). A group send is prorated:
+one message to N recipients counts as N. Raise them as machine capacity grows.
 
 `ADMIN_STATS_INTERVAL` (default `30m`) controls how often the admin runtime
 panel refreshes its snapshot (Redis/database counts, CPU, disk).

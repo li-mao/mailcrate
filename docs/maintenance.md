@@ -50,12 +50,16 @@
 
 代码事实（`internal/mail/service.go` 的 `quotaPlan`）：
 
+- 计费单位是**收件人**：1 封发给 N 人 = N 点 = N 份 INBOX 副本。显示层按
+  “封数”表述，群发按收件人数折算。
 - 试用批次：每邮箱每小时 5 封（`trialHourlyLimit`），整批生命周期 20 封
   （`trialLifetimeLimit`）。
 - 正式批次：
-  - 小时：`MAILBOX_HOURLY_BASE × (1 + SendingUnits)`，倍率上限
+  - 每邮箱每小时：`MAILBOX_HOURLY_BASE × (1 + SendingUnits)`（默认 15），
+    倍率上限
     `MAX_SENDING_MULTIPLIER`（默认 3，即最多加 2 层）；
-  - 每天：`MAILBOX_DAILY_UNIT_BASE × MailboxUnits × 倍率`。
+  - 整批每天（5 个邮箱共享）：`MAILBOX_DAILY_UNIT_BASE × MailboxUnits ×
+    倍率`（默认 100）。
 - 邮箱单元：1 个码 = 5 个邮箱（`formalMailboxCount`），上限 99 单元 /
   500 邮箱；发送单元按天生效，上限 `MAX_SENDING_MULTIPLIER - 1`（默认 2）。
 - Redis 计数器只增（预留）与只降（修复）：`ReserveQuota` 原子检查全部上限，
