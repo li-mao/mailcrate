@@ -85,7 +85,7 @@ h2 { margin-bottom: 0; font-size: 17px; line-height: 1.35; letter-spacing: 0; }
 dt { margin-bottom: 4px; color: var(--muted); font-size: 11px; }
 dd { margin: 0; font-size: 13px; font-weight: 650; }
 .quota-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 12px; }
-.quota-strip span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font-size: 11px; }
+.quota-strip span { padding: 5px 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 12px; }
 .pagination .button {
   min-width: 0;

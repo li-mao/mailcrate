@@ -83,7 +83,7 @@ async function copyPassword(mailbox: MailboxView) {
     <div class="quota-strip">
       <span>单邮箱每小时 <strong>{{ quota.mailbox_hourly_limit }} 封</strong></span>
       <span v-if="quota.batch_lifetime_limit">批次生命周期 <strong>{{ quota.batch_lifetime_limit }} 封</strong></span>
-      <span v-if="quota.batch_daily_limit">整批每日 <strong>{{ quota.batch_daily_limit }} 封</strong><small class="muted">（共享）</small></span>
+      <span v-if="quota.batch_daily_limit">整批每日 <strong>{{ quota.batch_daily_limit }} 封</strong>（共享）</span>
       <small class="muted">群发按收件人数折算：1 封发给 N 人 = N 封</small>
       <button v-if="onExport" class="button secondary" type="button" @click="onExport"><Download :size="14" />下载邮箱配置</button>
     </div>
