@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -226,40 +227,26 @@ func applyFlagsOperation(current string, op imap.FlagsOp, flags []string) string
 	case imap.SetFlags:
 		existing = nil
 		for _, flag := range flags {
-			existing = appendUnique(existing, flag)
+			if !slices.Contains(existing, flag) {
+				existing = append(existing, flag)
+			}
 		}
 	case imap.AddFlags:
 		for _, flag := range flags {
-			existing = appendUnique(existing, flag)
+			if !slices.Contains(existing, flag) {
+				existing = append(existing, flag)
+			}
 		}
 	case imap.RemoveFlags:
 		filtered := existing[:0]
 		for _, flag := range existing {
-			if !containsString(flags, flag) {
+			if !slices.Contains(flags, flag) {
 				filtered = append(filtered, flag)
 			}
 		}
 		existing = filtered
 	}
 	return strings.Join(existing, " ")
-}
-
-func appendUnique(values []string, candidate string) []string {
-	for _, value := range values {
-		if value == candidate {
-			return values
-		}
-	}
-	return append(values, candidate)
-}
-
-func containsString(values []string, candidate string) bool {
-	for _, value := range values {
-		if value == candidate {
-			return true
-		}
-	}
-	return false
 }
 
 // CopyMailboxMessages copies the selected messages to the end of the
@@ -380,18 +367,13 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (
 	quota.Kind = domain.BatchKind(kind)
 	quota.MailboxCount = mailboxCount
 	quota.ExpiresAt = fromUnixNano(expiresAt)
-	if err := s.WithTx(ctx, func(tx store.Tx) error {
-		redemptions, err := tx.ListRedemptions(ctx, batchID)
-		if err != nil {
-			return err
-		}
-		today := shanghai.Date(now)
-		quota.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
-		quota.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
-		return nil
-	}); err != nil {
+	redemptions, err := s.ListRedemptions(ctx, batchID)
+	if err != nil {
 		return mailservice.BatchQuota{}, fmt.Errorf("load batch quota redemptions: %w", err)
 	}
+	today := shanghai.Date(now)
+	quota.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
+	quota.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
 	return quota, nil
 }
 
@@ -587,7 +569,7 @@ func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, fold
 			rows.Close()
 			return fmt.Errorf("scan protocol expunge candidate: %w", err)
 		}
-		if containsString(strings.Fields(flags), "\\Deleted") {
+		if slices.Contains(strings.Fields(flags), "\\Deleted") {
 			uids = append(uids, uid)
 		}
 	}

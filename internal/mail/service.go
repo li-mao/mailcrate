@@ -26,6 +26,13 @@ var (
 	ErrQuotaExceeded       = errors.New("mail: delivery quota exceeded")
 )
 
+const (
+	// trialHourlyLimit and trialLifetimeLimit are the fixed SMTP delivery
+	// quotas for trial batches: per-mailbox hourly and whole-batch lifetime.
+	trialHourlyLimit   = 5
+	trialLifetimeLimit = 20
+)
+
 type Account struct {
 	MailboxID    string
 	BatchID      string
@@ -200,7 +207,7 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 				hourKey,
 				fmt.Sprintf("quota:batch:%s:lifetime", account.BatchID),
 			},
-			[]int64{5, 20},
+			[]int64{trialHourlyLimit, trialLifetimeLimit},
 			[]time.Duration{hourTTL, quota.ExpiresAt.Sub(now)},
 			nil
 	case domain.BatchFormal:

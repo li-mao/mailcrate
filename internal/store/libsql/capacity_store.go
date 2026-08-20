@@ -204,6 +204,24 @@ func (t transaction) ListRedemptions(ctx context.Context, batchID string) ([]dom
 		return nil, fmt.Errorf("list unit redemptions: %w", err)
 	}
 	defer rows.Close()
+	return scanUnitRedemptions(rows)
+}
+
+// ListRedemptions returns the unit-code redemptions of one batch outside a
+// transaction, used by read-only quota lookups on the SMTP delivery path.
+func (s *Store) ListRedemptions(ctx context.Context, batchID string) ([]domain.UnitRedemption, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT code_id, user_id, batch_id, purpose, redemption_group, start_date, end_date, units, redeemed_at
+		FROM unit_redemptions WHERE batch_id = ? ORDER BY redeemed_at, code_id
+	`, batchID)
+	if err != nil {
+		return nil, fmt.Errorf("list unit redemptions: %w", err)
+	}
+	defer rows.Close()
+	return scanUnitRedemptions(rows)
+}
+
+func scanUnitRedemptions(rows *sql.Rows) ([]domain.UnitRedemption, error) {
 	redemptions := make([]domain.UnitRedemption, 0)
 	for rows.Next() {
 		var redemption domain.UnitRedemption
