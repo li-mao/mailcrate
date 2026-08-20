@@ -18,6 +18,8 @@ import (
 	"github.com/limao/mailcrate/internal/store"
 )
 
+// LookupMailbox 仅为活跃批次中的邮箱返回协议凭据。已过期或已清理的批次
+// 永远不能用于协议登录。
 func (s *Store) LookupMailbox(ctx context.Context, address string, now time.Time) (mailservice.Account, error) {
 	var account mailservice.Account
 	var normalizedAddress string
@@ -37,9 +39,9 @@ func (s *Store) LookupMailbox(ctx context.Context, address string, now time.Time
 	return account, nil
 }
 
-// StoreDelivery persists one message and one INBOX copy per recipient in one
-// transaction. The protocol service has already applied policy checks; the
-// transaction repeats the batch lookup so concurrent expiry cannot leak mail.
+// StoreDelivery 在一个事务内持久化一条消息，并为每个收件人在 INBOX 中写入
+// 一份副本。协议层已完成策略校验；事务内重复校验批次，避免并发到期导致
+// 邮件泄漏。
 func (s *Store) StoreDelivery(ctx context.Context, delivery mailservice.Delivery) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx, ok := tx.(transaction)
@@ -187,9 +189,8 @@ func (s *Store) AppendMailboxMessage(ctx context.Context, mailboxID, folder stri
 	})
 }
 
-// UpdateMailboxMessageFlags applies a flags operation to the selected messages
-// of one folder. The batch must still be live or the operation fails without
-// changing any rows.
+// UpdateMailboxMessageFlags 对指定文件夹中选中的消息应用一次 flags 操作。
+// 批次必须仍然有效，否则操作失败且不修改任何行。
 func (s *Store) UpdateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imap.FlagsOp, flags []string, now time.Time) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
@@ -249,9 +250,8 @@ func applyFlagsOperation(current string, op imap.FlagsOp, flags []string) string
 	return strings.Join(existing, " ")
 }
 
-// CopyMailboxMessages copies the selected messages to the end of the
-// destination folder, preserving flags and internal dates and allocating new
-// UIDs. The batch must still be live.
+// CopyMailboxMessages 将选中的消息复制到目标文件夹末尾，保留 flags 与内部
+// 日期，并为副本分配新的 UID。批次必须仍然有效。
 func (s *Store) CopyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
@@ -259,8 +259,8 @@ func (s *Store) CopyMailboxMessages(ctx context.Context, mailboxID, sourceFolder
 	})
 }
 
-// MoveMailboxMessages copies the selected messages to the destination folder
-// and removes them from the source folder in one transaction.
+// MoveMailboxMessages 在一个事务内将选中的消息复制到目标文件夹，并从源
+// 文件夹删除。
 func (s *Store) MoveMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
@@ -334,9 +334,8 @@ func (t transaction) copyMailboxMessages(ctx context.Context, mailboxID, sourceF
 	return nil
 }
 
-// ExpungeMailboxMessages permanently removes every message carrying the
-// \Deleted flag from the folder, then deletes raw message rows that no longer
-// have any folder reference in the same batch. The batch must still be live.
+// ExpungeMailboxMessages 永久删除文件夹中带有 \Deleted 标志的消息，然后
+// 删除同一批次内已无任何文件夹引用的原始消息行。批次必须仍然有效。
 func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
@@ -344,8 +343,7 @@ func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder st
 	})
 }
 
-// BatchQuota returns the quota-relevant state of a batch for the mail
-// delivery policy.
+// BatchQuota 返回邮件投递策略所需的批次配额状态。
 func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (mailservice.BatchQuota, error) {
 	var quota mailservice.BatchQuota
 	var kind string
@@ -377,9 +375,8 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (
 	return quota, nil
 }
 
-// activeUnits sums the units of distinct redemption groups whose window
-// covers the given Shanghai calendar day. Calendar strings compare
-// lexicographically, so no timezone conversion is needed per row.
+// activeUnits 汇总窗口覆盖指定上海日历日的、去重后的 redemption 组的单元
+// 数。日历字符串按字典序比较，因此无需逐行做时区转换。
 func activeUnits(redemptions []domain.UnitRedemption, today string, purpose domain.UnitPurpose) int {
 	units := 0
 	seen := make(map[string]bool)
@@ -396,8 +393,7 @@ func activeUnits(redemptions []domain.UnitRedemption, today string, purpose doma
 	return units
 }
 
-// ListLiveBatches returns the quota-relevant state of every batch that is not
-// expired and not cleaned.
+// ListLiveBatches 返回所有未过期且未清理批次的配额状态。
 func (s *Store) ListLiveBatches(ctx context.Context, now time.Time) ([]mailservice.BatchQuota, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, kind, expires_at FROM batches
@@ -425,8 +421,8 @@ func (s *Store) ListLiveBatches(ctx context.Context, now time.Time) ([]mailservi
 	return batches, nil
 }
 
-// QuotaUsage counts successful deliveries for a batch: INBOX copies over the
-// whole batch lifetime and since dayStart.
+// QuotaUsage 统计一个批次成功投递的数量：整个批次生命周期内以及自
+// dayStart 起的 INBOX 副本数。
 func (s *Store) QuotaUsage(ctx context.Context, batchID string, dayStart time.Time) (int, int, error) {
 	var lifetime, day int
 	err := s.db.QueryRowContext(ctx, `
@@ -444,9 +440,8 @@ func (s *Store) QuotaUsage(ctx context.Context, batchID string, dayStart time.Ti
 	return lifetime, day, nil
 }
 
-// CleanupExpiredBatches deletes expired and uncleaned batches and their
-// cascade data, returning the number cleaned. The delete claim is atomic per
-// batch, so concurrent application instances cannot double-clean.
+// CleanupExpiredBatches 删除已过期且未清理的批次及其级联数据，返回清理
+// 数量。删除声明按批次原子执行，并发应用实例不会重复清理。
 func (s *Store) CleanupExpiredBatches(ctx context.Context, now time.Time, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -503,8 +498,8 @@ func (s *Store) CleanupExpiredBatches(ctx context.Context, now time.Time, limit 
 	return cleaned, nil
 }
 
-// CleanupExpiredMailboxes deletes mailboxes whose rental window has ended in
-// batches that are still live. Message rows cascade with the mailbox.
+// CleanupExpiredMailboxes 删除仍处于活跃批次中、租期已结束的邮箱。消息行
+// 随邮箱级联删除。
 func (s *Store) CleanupExpiredMailboxes(ctx context.Context, now time.Time, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
@@ -606,8 +601,8 @@ func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, fold
 	return nil
 }
 
-// protocolBatchID returns the live batch of the mailbox or ErrNotFound when
-// the mailbox is missing or its batch is expired or already cleaned.
+// protocolBatchID 返回邮箱所属的活跃批次；当邮箱不存在或其批次已过期/已
+// 清理时返回 ErrNotFound。
 func (t transaction) protocolBatchID(ctx context.Context, mailboxID string, now time.Time) (string, error) {
 	var batchID string
 	err := t.tx.QueryRowContext(ctx, `
@@ -622,6 +617,3 @@ func (t transaction) protocolBatchID(ctx context.Context, mailboxID string, now 
 	}
 	return batchID, nil
 }
-
-// Ping checks that the local libSQL or remote Turso dependency can execute a
-// request. The returned error deliberately excludes endpoint details.

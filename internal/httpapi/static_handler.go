@@ -24,8 +24,8 @@ type staticAsset struct {
 	modified time.Time
 }
 
-// NewSPAHandler serves a built Vue directory and fails construction unless a
-// regular index.html is present. Assets are read only from the provided root.
+// NewSPAHandler 提供已构建的 Vue 目录；除非存在常规 index.html，否则构造
+// 失败。资源只能从提供的根目录读取。
 func NewSPAHandler(root string) (http.Handler, error) {
 	return newSPAHandler(root, os.OpenRoot)
 }

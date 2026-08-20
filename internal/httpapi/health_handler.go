@@ -9,7 +9,7 @@ import (
 
 const defaultReadinessTimeout = 2 * time.Second
 
-// ReadinessChecker is the minimal dependency contract used by /health/ready.
+// ReadinessChecker 是 /health/ready 使用的最小依赖契约。
 type ReadinessChecker interface {
 	Ping(context.Context) error
 }

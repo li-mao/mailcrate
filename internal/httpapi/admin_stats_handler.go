@@ -8,7 +8,7 @@ import (
 	"github.com/limao/mailcrate/internal/service"
 )
 
-// AdminStatsProvider serves the periodic admin runtime snapshot.
+// AdminStatsProvider 提供周期采集的管理员运行时快照。
 type AdminStatsProvider interface {
 	Snapshot() service.AdminStats
 }

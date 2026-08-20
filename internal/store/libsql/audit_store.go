@@ -10,6 +10,8 @@ import (
 	"github.com/limao/mailcrate/internal/store"
 )
 
+// InsertAuditEvent 记录一条安全相关动作。元数据不得包含凭据、明文码或
+// 消息内容。
 func (s *Store) InsertAuditEvent(ctx context.Context, event domain.AuditEvent) error {
 	if event.ID == "" || event.Action == "" || event.SubjectType == "" || event.SubjectID == "" {
 		return store.ErrConflict
@@ -35,7 +37,7 @@ func (s *Store) InsertAuditEvent(ctx context.Context, event domain.AuditEvent) e
 	return nil
 }
 
-// ListAuditEvents returns recent events, newest first, with pagination.
+// ListAuditEvents 返回最近的事件，按时间倒序并支持分页。
 func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domain.AuditEvent, int, error) {
 	if limit <= 0 {
 		limit = 50
@@ -80,8 +82,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]domai
 	return events, total, nil
 }
 
-// PruneAuditEvents deletes events created before the cutoff, returning the
-// number removed.
+// PruneAuditEvents 删除创建时间早于截止时间的事件，返回删除数量。
 func (s *Store) PruneAuditEvents(ctx context.Context, before time.Time) (int, error) {
 	result, err := s.db.ExecContext(ctx, `DELETE FROM audit_events WHERE created_at < ?`, unixNano(before))
 	if err != nil {

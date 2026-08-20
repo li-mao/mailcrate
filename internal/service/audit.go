@@ -9,13 +9,13 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 )
 
-// AuditStore persists security-relevant control-plane events.
+// AuditStore 持久化与安全相关的控制面事件。
 type AuditStore interface {
 	InsertAuditEvent(context.Context, domain.AuditEvent) error
 	ListAuditEvents(context.Context, int, int) ([]domain.AuditEvent, int, error)
 }
 
-// AuditEventView is the non-secret shape exposed to the administrator console.
+// AuditEventView 是面向管理员控制台暴露的非机密视图。
 type AuditEventView struct {
 	ID            string            `json:"id"`
 	ActorUserID   string            `json:"actor_user_id"`
@@ -27,15 +27,15 @@ type AuditEventView struct {
 	CreatedAt     time.Time         `json:"created_at"`
 }
 
-// AuditService records and queries security events. Metadata must never
-// contain credentials, plaintext codes, or message content.
+// AuditService 记录与查询安全事件。元数据绝不能包含凭据、明文码或消息
+// 内容。
 type AuditService struct {
 	store AuditStore
 	users UserStore
 	clock clock.Clock
 }
 
-// NewAuditService constructs the audit workflow.
+// NewAuditService 构造审计工作流。
 func NewAuditService(store AuditStore, users UserStore, timeSource clock.Clock) (*AuditService, error) {
 	if store == nil || users == nil || timeSource == nil {
 		return nil, fmt.Errorf("audit dependencies are required")
@@ -43,7 +43,7 @@ func NewAuditService(store AuditStore, users UserStore, timeSource clock.Clock) 
 	return &AuditService{store: store, users: users, clock: timeSource}, nil
 }
 
-// Record appends one event. A zero actorID records an anonymous action.
+// Record 追加一条事件。空 actorID 记录为匿名动作。
 func (s *AuditService) Record(ctx context.Context, actorID, action, subjectType, subjectID string, metadata map[string]string) error {
 	id, err := domain.Generate(16)
 	if err != nil {
@@ -60,7 +60,7 @@ func (s *AuditService) Record(ctx context.Context, actorID, action, subjectType,
 	return nil
 }
 
-// List returns the newest events for an administrator with a hasMore flag.
+// List 返回管理员可见的最新事件，并带 hasMore 标记。
 func (s *AuditService) List(ctx context.Context, actorID string, limit, offset int) ([]AuditEventView, bool, int, error) {
 	actor, err := s.users.GetUserByID(ctx, actorID)
 	if err != nil {

@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// This catches an accidental regression to plaintext storage or a verifier
-// that accepts a candidate other than the password used to make the hash.
+// 该测试捕捉意外回归到明文存储，或校验器接受非生成哈希所用密码的候选值
+// 的情况。
 func TestHashNeverStoresPlaintextAndVerifies(t *testing.T) {
 	const password = "correct horse battery staple"
 
@@ -29,8 +29,7 @@ func TestHashNeverStoresPlaintextAndVerifies(t *testing.T) {
 	}
 }
 
-// This catches a token generator that returns predictable text or the wrong
-// amount of entropy for the requested byte count.
+// 该测试捕捉令牌生成器返回可预测文本，或返回的熵与请求字节数不符的情况。
 func TestGenerateReturnsURLSafeRandomBytes(t *testing.T) {
 	first, err := Generate(32)
 	if err != nil {
@@ -52,15 +51,14 @@ func TestGenerateReturnsURLSafeRandomBytes(t *testing.T) {
 	}
 }
 
-// This catches accepting a nonsensical entropy request and silently returning
-// a token with no random bytes.
+// 该测试捕捉接受无意义的熵请求并静默返回不含随机字节的令牌的情况。
 func TestGenerateRejectsNonPositiveByteCount(t *testing.T) {
 	if _, err := Generate(0); err == nil {
 		t.Fatal("Generate(0) succeeded")
 	}
 }
 
-// This catches malformed persisted hashes being treated as valid passwords.
+// 该测试捕捉把畸形持久化哈希当作有效密码的情况。
 func TestVerifyRejectsMalformedEncoding(t *testing.T) {
 	tests := []string{
 		"$argon2id$v=19$m=1,t=1,p=1$not-base64$not-base64",
@@ -77,8 +75,8 @@ func TestVerifyRejectsMalformedEncoding(t *testing.T) {
 	}
 }
 
-// This catches parsing an attacker-controlled number of delimiter-separated
-// fields before rejecting an oversized persisted hash.
+// 该测试捕捉在拒绝超长持久化哈希之前，先解析攻击者控制的定界符字段数量
+// 的情况。
 func TestVerifyRejectsOversizedEncodingWithoutSegmentAllocation(t *testing.T) {
 	encoded := strings.Repeat("$", 257)
 	allocations := testing.AllocsPerRun(10, func() {

@@ -1,6 +1,5 @@
-// Package limits caps the number of concurrently accepted protocol
-// connections. Every application instance enforces its own cap, so total
-// capacity scales horizontally with the number of instances.
+// Package limits 限制并发接受的协议连接数。每个应用实例各自执行上限，
+// 因此总容量随实例数量水平扩展。
 package limits
 
 import (
@@ -8,17 +7,16 @@ import (
 	"sync"
 )
 
-// Listener accepts at most max concurrent connections. When the cap is
-// reached, newly accepted connections are handed to reject and closed
-// immediately instead of being returned.
+// Listener 最多接受 max 个并发连接。达到上限时，新接受的连接交给 reject
+// 并立即关闭，而不是返回给调用方。
 type Listener struct {
 	net.Listener
 	sem    chan struct{}
 	reject func(net.Conn)
 }
 
-// NewListener wraps listener with a connection cap. A max of zero or less
-// disables the cap and returns listener unchanged. reject may be nil.
+// NewListener 用连接上限包装 listener。max 小于等于零时禁用上限并原样
+// 返回 listener。reject 可以为 nil。
 func NewListener(listener net.Listener, max int, reject func(net.Conn)) net.Listener {
 	if listener == nil || max <= 0 {
 		return listener
@@ -29,9 +27,8 @@ func NewListener(listener net.Listener, max int, reject func(net.Conn)) net.List
 	return &Listener{Listener: listener, sem: make(chan struct{}, max), reject: reject}
 }
 
-// Accept returns the next connection when a slot is free. When the cap is
-// full, the connection is rejected and closed and Accept keeps waiting for
-// the next one.
+// Accept 在有空闲槽位时返回下一个连接。上限已满时，连接被拒绝并关闭，
+// Accept 继续等待下一个连接。
 func (l *Listener) Accept() (net.Conn, error) {
 	for {
 		conn, err := l.Listener.Accept()

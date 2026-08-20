@@ -1,5 +1,5 @@
-// Package redis implements cache.Cache using Redis-compatible servers,
-// including Upstash endpoints supplied as rediss:// URLs.
+// Package redis 使用兼容 Redis 的服务器（包括以 rediss:// URL 提供的
+// Upstash 端点）实现 cache.Cache。
 package redis
 
 import (
@@ -61,22 +61,22 @@ end
 return 0`
 )
 
-// Cache uses go-redis's concurrency-safe connection pool for one endpoint.
+// Cache 针对单个端点使用 go-redis 的并发安全连接池。
 type Cache struct {
 	client *goredis.Client
 }
 
 var _ cache.Cache = (*Cache)(nil)
 
-// Stats is a lightweight Redis runtime snapshot used by the admin panel.
+// Stats 是供管理面板使用的轻量 Redis 运行时快照。
 type Stats struct {
 	UsedMemoryBytes  int64 `json:"used_memory_bytes"`
 	ConnectedClients int64 `json:"connected_clients"`
 	Keys             int64 `json:"keys"`
 }
 
-// New constructs a pooled cache client from redis:// or rediss://. It does not
-// connect until the first command; go-redis configures TLS 1.2+ for rediss.
+// New 从 redis:// 或 rediss:// 构建带连接池的缓存客户端。它在第一条命令
+// 之前不会建立连接；go-redis 会为 rediss 配置 TLS 1.2+。
 func New(rawURL string) (*Cache, error) {
 	endpoint, err := url.Parse(rawURL)
 	if err != nil || (endpoint.Scheme != "redis" && endpoint.Scheme != "rediss") || endpoint.Hostname() == "" {
@@ -94,7 +94,7 @@ func New(rawURL string) (*Cache, error) {
 	return &Cache{client: goredis.NewClient(options)}, nil
 }
 
-// PutSession stores a user ID for the life of a hashed session token.
+// PutSession 在哈希会话令牌的有效期内存储用户 ID。
 func (c *Cache) PutSession(ctx context.Context, tokenHash, userID string, ttl time.Duration) error {
 	if ttl <= 0 {
 		return errInvalidTTL
@@ -105,7 +105,7 @@ func (c *Cache) PutSession(ctx context.Context, tokenHash, userID string, ttl ti
 	return mapCommandError(ctx, err)
 }
 
-// GetSession returns the user ID associated with a non-expired hashed token.
+// GetSession 返回与未过期的哈希令牌关联的用户 ID。
 func (c *Cache) GetSession(ctx context.Context, tokenHash string) (string, error) {
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
@@ -119,8 +119,8 @@ func (c *Cache) GetSession(ctx context.Context, tokenHash string) (string, error
 	return value, nil
 }
 
-// DeleteSession makes a session token unusable. Deleting a missing token is
-// successful, matching Redis DEL's idempotent behavior.
+// DeleteSession 使会话令牌失效。删除不存在的令牌同样成功，与 Redis DEL
+// 的幂等行为一致。
 func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
@@ -128,8 +128,8 @@ func (c *Cache) DeleteSession(ctx context.Context, tokenHash string) error {
 	return mapCommandError(ctx, err)
 }
 
-// PutValue stores an opaque short-lived value, used for OAuth state and other
-// one-shot tokens that do not need the session interface.
+// PutValue 存储一个不透明的短期值，用于 OAuth state 等不需要会话接口的
+// 一次性令牌。
 func (c *Cache) PutValue(ctx context.Context, key, value string, ttl time.Duration) error {
 	if key == "" {
 		return errInvalidKey
@@ -143,8 +143,7 @@ func (c *Cache) PutValue(ctx context.Context, key, value string, ttl time.Durati
 	return mapCommandError(ctx, err)
 }
 
-// GetValue returns an opaque stored value, reporting cache.ErrNotFound when
-// the key is missing or expired.
+// GetValue 返回不透明存储值；键不存在或已过期时返回 cache.ErrNotFound。
 func (c *Cache) GetValue(ctx context.Context, key string) (string, error) {
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
@@ -158,8 +157,8 @@ func (c *Cache) GetValue(ctx context.Context, key string) (string, error) {
 	return value, nil
 }
 
-// DeleteValue removes a stored value. Deleting a missing key is successful,
-// matching Redis DEL's idempotent behavior.
+// DeleteValue 删除存储值。删除不存在的键同样成功，与 Redis DEL 的幂等
+// 行为一致。
 func (c *Cache) DeleteValue(ctx context.Context, key string) error {
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
@@ -167,8 +166,8 @@ func (c *Cache) DeleteValue(ctx context.Context, key string) error {
 	return mapCommandError(ctx, err)
 }
 
-// Increment atomically increments key and assigns its TTL only when first
-// created, preserving a fixed rate-limit window under concurrent callers.
+// Increment 原子地递增 key，并且只在首次创建时设置 TTL，从而在并发调用
+// 下保持固定的限流窗口。
 func (c *Cache) Increment(ctx context.Context, key string, ttl time.Duration) (int64, error) {
 	seconds, err := ttlSeconds(ttl)
 	if err != nil {
@@ -183,9 +182,8 @@ func (c *Cache) Increment(ctx context.Context, key string, ttl time.Duration) (i
 	return value, nil
 }
 
-// ReserveQuota atomically checks every counter and increments them only when
-// no counter would exceed its limit, so concurrent deliveries cannot oversell
-// a quota window. TTLs are applied only when a counter is first created.
+// ReserveQuota 原子地检查所有计数器，并且只在没有任何计数器会超过其上限
+// 时才递增，因此并发投递不会超卖配额窗口。TTL 仅在计数器首次创建时设置。
 func (c *Cache) ReserveQuota(ctx context.Context, keys []string, limits []int64, amount int64, ttls []time.Duration) (bool, error) {
 	if len(keys) == 0 || len(keys) != len(limits) || len(keys) != len(ttls) || amount <= 0 {
 		return false, errInvalidQuota
@@ -212,8 +210,7 @@ func (c *Cache) ReserveQuota(ctx context.Context, keys []string, limits []int64,
 	return value == 1, nil
 }
 
-// ReleaseQuota decrements previously reserved counters, used to compensate a
-// reservation when the subsequent message storage fails.
+// ReleaseQuota 递减之前预留的计数器，用于在后续消息存储失败时补偿预留。
 func (c *Cache) ReleaseQuota(ctx context.Context, keys []string, amount int64) error {
 	if len(keys) == 0 || amount <= 0 {
 		return errInvalidQuota
@@ -224,9 +221,9 @@ func (c *Cache) ReleaseQuota(ctx context.Context, keys []string, amount int64) e
 	return mapCommandError(ctx, err)
 }
 
-// RepairQuota lowers a quota counter to expected when it has drifted above it
-// (for example after an uncompensated crash), resetting the window TTL. It
-// never raises a counter, so recorded usage is never forgiven.
+// RepairQuota 在配额计数器漂移到期望值之上时（例如发生未补偿的崩溃后）
+// 将其降低到期望值，并重置窗口 TTL。它从不调高计数器，因此已记录的用量
+// 不会被免除。
 func (c *Cache) RepairQuota(ctx context.Context, key string, expected int64, ttl time.Duration) error {
 	if key == "" || ttl <= 0 {
 		return errInvalidQuota
@@ -237,20 +234,19 @@ func (c *Cache) RepairQuota(ctx context.Context, key string, expected int64, ttl
 	return mapCommandError(ctx, err)
 }
 
-// Close releases all pooled Redis connections. The concrete cache exposes
-// lifecycle control without widening the shared cache.Cache interface.
+// Close 释放所有池化 Redis 连接。具体缓存类型在此暴露生命周期控制，而
+// 不扩大共享的 cache.Cache 接口。
 func (c *Cache) Close() error {
 	return c.client.Close()
 }
 
-// Ping checks the Redis-compatible dependency without exposing its endpoint
-// or command error to the HTTP boundary.
+// Ping 检查 Redis 兼容依赖，不向 HTTP 边界暴露端点或命令错误。
 func (c *Cache) Ping(ctx context.Context) error {
 	return mapCommandError(ctx, c.client.Ping(ctx).Err())
 }
 
-// Stats samples Redis INFO and key count. Fields absent from the INFO reply
-// (for example on limited managed endpoints) are reported as zero.
+// Stats 采样 Redis INFO 与键数量。INFO 回复中缺失的字段（例如受限制的
+// 托管端点）按零值报告。
 func (c *Cache) Stats(ctx context.Context) (Stats, error) {
 	info, err := c.client.Info(ctx).Result()
 	if err != nil {

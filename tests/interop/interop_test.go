@@ -1,5 +1,5 @@
-// Package interop drives real SMTP and IMAP protocol sessions the way
-// Thunderbird does, against the real store, Redis quota, and protocol servers.
+// Package interop 像 Thunderbird 一样驱动真实 SMTP 与 IMAP 协议会话，
+// 针对真实存储、Redis 配额与协议服务器运行。
 package interop
 
 import (

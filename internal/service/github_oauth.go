@@ -16,9 +16,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// OAuthStateStore persists one-shot OAuth state values. The Redis cache
-// implements it; the interface keeps the flow testable with memory stores and
-// independent of session semantics.
+// OAuthStateStore 持久化一次性 OAuth state 值。Redis 缓存实现了该接口；
+// 接口让流程可用内存存储测试，且与会话语义无关。
 type OAuthStateStore interface {
 	PutValue(ctx context.Context, key, value string, ttl time.Duration) error
 	GetValue(ctx context.Context, key string) (string, error)
@@ -31,13 +30,13 @@ const (
 )
 
 var (
-	// ErrGithubOAuthState means the state parameter was missing, replayed, or
-	// expired, so the browser should be sent back to the login page.
+	// ErrGithubOAuthState 表示 state 参数缺失、被重放或已过期，此时应让
+	// 浏览器回到登录页。
 	ErrGithubOAuthState = errors.New("github oauth state invalid or expired")
 )
 
-// GithubOAuthConfig carries the OAuth application settings. AuthBaseURL and
-// APIBaseURL default to GitHub and are overridable for tests and mirrors.
+// GithubOAuthConfig 承载 OAuth 应用配置。AuthBaseURL 与 APIBaseURL 默认
+// 指向 GitHub，可覆盖以用于测试与镜像。
 type GithubOAuthConfig struct {
 	ClientID     string
 	ClientSecret string
@@ -47,14 +46,14 @@ type GithubOAuthConfig struct {
 	StateTTL     time.Duration
 }
 
-// GitHubUser is the minimal profile returned by the GitHub /user endpoint.
+// GitHubUser 是 GitHub /user 端点返回的最小用户信息。
 type GitHubUser struct {
 	ID    int64  `json:"id"`
 	Login string `json:"login"`
 }
 
-// GithubOAuth runs the browser-redirect OAuth flow and hands authenticated
-// identities to AuthService. A nil pointer means the feature is disabled.
+// GithubOAuth 运行浏览器重定向 OAuth 流程，并把认证后的身份交给
+// AuthService。nil 指针表示该功能未启用。
 type GithubOAuth struct {
 	auth       *AuthService
 	states     OAuthStateStore
@@ -64,8 +63,8 @@ type GithubOAuth struct {
 	stateTTL   time.Duration
 }
 
-// NewGithubOAuth builds the flow when both client credentials are configured
-// and returns nil otherwise. Setting exactly one credential is an error.
+// NewGithubOAuth 在两个客户端凭据都配置时构建流程，否则返回 nil。只配置
+// 其中一个凭据属于错误。
 func NewGithubOAuth(auth *AuthService, states OAuthStateStore, config GithubOAuthConfig, timeSource clock.Clock) (*GithubOAuth, error) {
 	if auth == nil || states == nil || timeSource == nil {
 		return nil, fmt.Errorf("github oauth dependencies are required")
@@ -109,11 +108,10 @@ func NewGithubOAuth(auth *AuthService, states OAuthStateStore, config GithubOAut
 	}, nil
 }
 
-// Enabled reports whether the OAuth application is configured.
+// Enabled 报告 OAuth 应用是否已配置。
 func (o *GithubOAuth) Enabled() bool { return o != nil }
 
-// Begin stores a one-shot anti-CSRF state and returns the GitHub authorize
-// URL the browser should be redirected to.
+// Begin 存储一次性防 CSRF state，并返回浏览器应跳转的 GitHub 授权 URL。
 func (o *GithubOAuth) Begin(ctx context.Context) (state, authorizeURL string, err error) {
 	state, err = domain.Generate(24)
 	if err != nil {
@@ -125,8 +123,7 @@ func (o *GithubOAuth) Begin(ctx context.Context) (state, authorizeURL string, er
 	return state, o.config.AuthCodeURL(state), nil
 }
 
-// Complete exchanges the authorization code after verifying the state, then
-// signs in or creates the linked local account.
+// Complete 在验证 state 后交换授权码，然后登录或创建绑定的本地账号。
 func (o *GithubOAuth) Complete(ctx context.Context, state, code string) (Session, error) {
 	if state == "" || code == "" {
 		return Session{}, ErrGithubOAuthState

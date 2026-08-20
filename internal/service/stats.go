@@ -15,31 +15,31 @@ import (
 	"github.com/limao/mailcrate/internal/store"
 )
 
-// StatsSource supplies database row counts for the runtime snapshot.
+// StatsSource 提供运行时快照所需的数据库行数。
 type StatsSource interface {
 	DatabaseStats(context.Context) (store.DatabaseStats, error)
 }
 
-// RedisStatsSource supplies the Redis INFO snapshot.
+// RedisStatsSource 提供 Redis INFO 快照。
 type RedisStatsSource interface {
 	Stats(context.Context) (redis.Stats, error)
 }
 
-// DiskStats is a filesystem capacity snapshot of the data directory.
+// DiskStats 是数据目录的文件系统容量快照。
 type DiskStats struct {
 	TotalBytes     int64 `json:"total_bytes"`
 	UsedBytes      int64 `json:"used_bytes"`
 	AvailableBytes int64 `json:"available_bytes"`
 }
 
-// RuntimeStats is the process CPU and memory snapshot.
+// RuntimeStats 是进程 CPU 与内存快照。
 type RuntimeStats struct {
 	CPUPercent  float64 `json:"cpu_percent"`
 	Cores       int     `json:"cores"`
 	MemoryBytes uint64  `json:"memory_bytes"`
 }
 
-// AdminStats is the periodic admin runtime snapshot.
+// AdminStats 是周期采集的管理员运行时快照。
 type AdminStats struct {
 	GeneratedAt     time.Time           `json:"generated_at"`
 	IntervalSeconds int64               `json:"interval_seconds"`
@@ -49,9 +49,8 @@ type AdminStats struct {
 	Disk            DiskStats           `json:"disk"`
 }
 
-// StatsService periodically samples Redis, database, process CPU and disk
-// usage, keeping the last snapshot for the admin panel. Stats are never
-// computed on demand, so opening the panel costs no live queries.
+// StatsService 周期采样 Redis、数据库、进程 CPU 与磁盘用量，并为管理面板
+// 保留最近一次快照。统计从不按需计算，因此打开面板不会产生实时查询。
 type StatsService struct {
 	db       StatsSource
 	cache    RedisStatsSource
@@ -81,14 +80,14 @@ func NewStatsService(db StatsSource, cache RedisStatsSource, interval time.Durat
 	}, nil
 }
 
-// Snapshot returns the most recent collected stats.
+// Snapshot 返回最近一次采集的统计。
 func (s *StatsService) Snapshot() AdminStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.snapshot
 }
 
-// Run samples once immediately and then on every interval until ctx ends.
+// Run 立即采样一次，之后按固定间隔采样直到 ctx 结束。
 func (s *StatsService) Run(ctx context.Context) {
 	s.sample(ctx)
 	ticker := time.NewTicker(s.interval)
@@ -138,9 +137,9 @@ func (s *StatsService) sample(ctx context.Context) {
 	s.snapshot = snapshot
 }
 
-// readProcessCPUTicks sums utime/stime/cutime/cstime from /proc/self/stat in
-// clock ticks (Linux USER_HZ, conventionally 100). Non-Linux platforms return
-// zero and CPU percent stays zero.
+// readProcessCPUTicks 以时钟滴答（Linux USER_HZ，通常为 100）累加
+// /proc/self/stat 中的 utime/stime/cutime/cstime。非 Linux 平台返回零，
+// CPU 百分比保持为零。
 func readProcessCPUTicks() int64 {
 	data, err := os.ReadFile("/proc/self/stat")
 	if err != nil {
@@ -152,7 +151,7 @@ func readProcessCPUTicks() int64 {
 		return 0
 	}
 	rest := strings.Fields(text[closeIndex+1:])
-	// rest[0] is field 3 (state); utime is field 14.
+	// rest[0] 是第 3 个字段（state）；utime 是第 14 个字段。
 	if len(rest) < 15 {
 		return 0
 	}

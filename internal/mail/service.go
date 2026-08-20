@@ -27,8 +27,8 @@ var (
 )
 
 const (
-	// trialHourlyLimit and trialLifetimeLimit are the fixed SMTP delivery
-	// quotas for trial batches: per-mailbox hourly and whole-batch lifetime.
+	// trialHourlyLimit 与 trialLifetimeLimit 是试用批次的固定 SMTP 投递
+	// 配额：每邮箱每小时与整个批次生命周期。
 	trialHourlyLimit   = 5
 	trialLifetimeLimit = 20
 )
@@ -48,7 +48,7 @@ type Delivery struct {
 	CreatedAt  time.Time
 }
 
-// BatchQuota is the quota-relevant state of a live batch.
+// BatchQuota 是有效批次的配额相关状态。
 type BatchQuota struct {
 	ID           string
 	Kind         domain.BatchKind
@@ -58,7 +58,7 @@ type BatchQuota struct {
 	ExpiresAt    time.Time
 }
 
-// QuotaStore atomically reserves and releases delivery quota counters.
+// QuotaStore 原子地预留与释放投递配额计数器。
 type QuotaStore interface {
 	ReserveQuota(context.Context, []string, []int64, int64, []time.Duration) (bool, error)
 	ReleaseQuota(context.Context, []string, int64) error
@@ -147,9 +147,8 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 	return nil
 }
 
-// ReconcileQuota lowers each live batch's Redis counters to the usage recorded
-// in the database, repairing reservations that were never compensated after a
-// crash. It never raises a counter, so real usage is never forgiven.
+// ReconcileQuota 将每个有效批次的 Redis 计数器降低到数据库记录的用量，
+// 修复崩溃后从未补偿的预留。它从不调高计数器，因此真实用量不会被免除。
 func (s *Service) ReconcileQuota(ctx context.Context) error {
 	if s.quota == nil {
 		return ErrQuotaUnavailable
@@ -188,8 +187,8 @@ func (s *Service) ReconcileQuota(ctx context.Context) error {
 	return nil
 }
 
-// quotaPlan builds the Redis counters, limits and TTLs for one delivery,
-// following the documented trial and formal quota formulas.
+// quotaPlan 按已文档化的试用与正式配额公式，为一次投递构建 Redis 计数器、
+// 上限与 TTL。
 func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) ([]string, []int64, []time.Duration, error) {
 	if s.quota == nil {
 		return nil, nil, nil, ErrQuotaUnavailable
@@ -239,15 +238,14 @@ func validMIME(raw []byte) bool {
 	return !hasAttachment(message.Header, message.Body)
 }
 
-// headerReader is satisfied by both net/mail.Header and textproto.MIMEHeader.
+// headerReader 由 net/mail.Header 与 textproto.MIMEHeader 共同满足。
 type headerReader interface {
 	Get(string) string
 }
 
-// hasAttachment reports whether the MIME tree contains an attachment: a part
-// with an attachment disposition or a filename/name parameter. The message
-// structure itself is not restricted; any multipart nesting is allowed as long
-// as no part is an attachment.
+// hasAttachment 报告 MIME 树是否包含附件：带有附件处置或 filename/name
+// 参数的部件。消息结构本身不受限制；只要没有任何部件是附件，任意
+// multipart 嵌套都允许。
 func hasAttachment(header headerReader, body io.Reader) bool {
 	if isAttachmentHeader(header) {
 		return true

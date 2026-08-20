@@ -1,4 +1,4 @@
-// Package store defines persistence operations used by control-plane services.
+// Package store 定义控制面服务使用的持久化操作。
 package store
 
 import (
@@ -9,18 +9,16 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 )
 
-// ErrNotFound is returned when a requested row does not exist or is no longer
-// eligible for the requested operation.
+// ErrNotFound 在请求的行不存在或已不再符合请求操作的条件时返回。
 var ErrNotFound = errors.New("store: not found")
 
-// ErrAlreadyExists is returned when a globally unique identifier conflicts
-// with an existing row.
+// ErrAlreadyExists 在全局唯一标识与现有行冲突时返回。
 var ErrAlreadyExists = errors.New("store: already exists")
 
-// ErrConflict is returned when a write would violate current persisted state.
+// ErrConflict 在写入会违反当前持久化状态时返回。
 var ErrConflict = errors.New("store: conflict")
 
-// AdminBatchMetadata is the non-secret lifecycle state exposed to operators.
+// AdminBatchMetadata 是面向运维暴露的非机密生命周期状态。
 type AdminBatchMetadata struct {
 	ID           string
 	Kind         domain.BatchKind
@@ -31,8 +29,7 @@ type AdminBatchMetadata struct {
 	SendingUnits int
 }
 
-// AdminUserMetadata intentionally excludes credentials, mailbox addresses,
-// activation codes, and message data.
+// AdminUserMetadata 刻意排除凭据、邮箱地址、激活码与消息数据。
 type AdminUserMetadata struct {
 	ID        string
 	Username  string
@@ -41,8 +38,7 @@ type AdminUserMetadata struct {
 	Batch     *AdminBatchMetadata
 }
 
-// DatabaseStats is a snapshot of row counts and physical database size used
-// by the admin runtime panel.
+// DatabaseStats 是管理运行时面板使用的行数与数据库物理大小快照。
 type DatabaseStats struct {
 	SizeBytes       int64 `json:"size_bytes"`
 	Users           int64 `json:"users"`
@@ -58,7 +54,7 @@ type DatabaseStats struct {
 	AuditEvents     int64 `json:"audit_events"`
 }
 
-// Store executes a function in one database transaction.
+// Store 在一个数据库事务中执行函数。
 type Store interface {
 	WithTx(context.Context, func(Tx) error) error
 	GetUserByUsername(context.Context, string) (domain.User, error)
@@ -76,8 +72,7 @@ type Store interface {
 	DatabaseStats(context.Context) (DatabaseStats, error)
 }
 
-// Tx is the transaction boundary needed by assignment, lifecycle, and
-// activation services.
+// Tx 是分配、生命周期与激活服务所需的事务边界。
 type Tx interface {
 	GetUserForUpdate(context.Context, string) (domain.User, error)
 	GetUncleanedBatch(context.Context, string) (*domain.Batch, error)

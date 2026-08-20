@@ -1,4 +1,4 @@
-// Package service implements control-plane business workflows.
+// Package service 实现控制面业务流程。
 package service
 
 import (
@@ -17,19 +17,18 @@ import (
 )
 
 var (
-	// ErrInvalidCredentials intentionally covers both unknown users and wrong
-	// passwords so callers cannot enumerate accounts.
+	// ErrInvalidCredentials 刻意同时覆盖未知用户与错误密码，使调用方无法
+	// 枚举账号。
 	ErrInvalidCredentials = errors.New("invalid username or password")
-	// ErrUnauthenticated means the session is missing, expired, or orphaned.
+	// ErrUnauthenticated 表示会话缺失、已过期或已失效。
 	ErrUnauthenticated = errors.New("authentication required")
-	// ErrUserNotFound is exposed for UserStore implementations and tests.
+	// ErrUserNotFound 供 UserStore 实现与测试使用。
 	ErrUserNotFound = store.ErrNotFound
 )
 
 const sessionTokenBytes = 32
 
-// UserStore is the account persistence boundary used by authentication and
-// bootstrap services.
+// UserStore 是认证与 bootstrap 服务使用的账号持久化边界。
 type UserStore interface {
 	GetUserByUsername(context.Context, string) (domain.User, error)
 	GetUserByID(context.Context, string) (domain.User, error)
@@ -38,15 +37,13 @@ type UserStore interface {
 	LinkExternalIdentity(context.Context, string, string, domain.User) (domain.User, error)
 }
 
-// Session is returned to the HTTP boundary. Token must only be written to the
-// secure session cookie.
+// Session 返回给 HTTP 边界。Token 只能写入安全会话 Cookie。
 type Session struct {
 	Token     string
 	ExpiresAt time.Time
 }
 
-// AuthService authenticates passwords and manages opaque server-side
-// sessions.
+// AuthService 认证密码并管理不透明的服务端会话。
 type AuthService struct {
 	users             UserStore
 	sessions          cache.Cache
@@ -57,8 +54,8 @@ type AuthService struct {
 	audit             *AuditService
 }
 
-// NewAuthService constructs authentication with a same-cost dummy password
-// hash for unknown-user login attempts.
+// NewAuthService 构造认证服务，并为未知用户的登录尝试准备相同成本的伪
+// 密码哈希。
 func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Clock, sessionTTL time.Duration) (*AuthService, error) {
 	if users == nil || sessions == nil || timeSource == nil {
 		return nil, fmt.Errorf("authentication dependencies are required")
@@ -76,20 +73,20 @@ func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Cloc
 	}, nil
 }
 
-// WithTOTP enables two-factor enforcement for logins.
+// WithTOTP 启用登录的双因素校验。
 func (s *AuthService) WithTOTP(totps *TOTPService) *AuthService {
 	s.totps = totps
 	return s
 }
 
-// WithAudit enables best-effort security event recording.
+// WithAudit 启用尽力而为的安全事件记录。
 func (s *AuthService) WithAudit(audit *AuditService) *AuthService {
 	s.audit = audit
 	return s
 }
 
-// Login verifies a normalized username, an optional two-factor code, and
-// stores only the SHA-256 hash of a new random token in the session cache.
+// Login 校验规范化用户名与可选的二因素码，并且只在会话缓存中存储新随机
+// 令牌的 SHA-256 哈希。
 func (s *AuthService) Login(ctx context.Context, username, password, code string) (Session, error) {
 	user, err := s.users.GetUserByUsername(ctx, normalizeUsername(username))
 	if errors.Is(err, store.ErrNotFound) {
@@ -126,10 +123,9 @@ func (s *AuthService) Login(ctx context.Context, username, password, code string
 	return session, nil
 }
 
-// LoginWithGithub signs in (or creates) the account bound to a federated
-// identity. A first-time GitHub visitor gets a normal user account named after
-// their GitHub login; when that username is already taken the account is
-// suffixed so the identity binding stays unique.
+// LoginWithGithub 登录（或创建）与联邦身份绑定的账号。首次访问的 GitHub
+// 用户会获得以其 GitHub 登录名命名的普通用户账号；当该用户名已被占用时
+// 追加后缀，保证身份绑定唯一。
 func (s *AuthService) LoginWithGithub(ctx context.Context, provider, subject, suggestedUsername string) (Session, error) {
 	user, err := s.users.GetUserByExternalIdentity(ctx, provider, subject)
 	if err == nil {
@@ -173,8 +169,8 @@ func (s *AuthService) createSession(ctx context.Context, userID string) (Session
 	return Session{Token: rawToken, ExpiresAt: s.clock.Now().Add(s.sessionTTL)}, nil
 }
 
-// uniqueUsername returns the suggested username when free, otherwise appends
-// the smallest suffix that avoids an existing account.
+// uniqueUsername 在建议用户名空闲时直接返回，否则追加能避开现有账号的
+// 最小后缀。
 func uniqueUsername(ctx context.Context, users UserStore, suggested string) string {
 	base := sanitizeUsername(suggested)
 	if base == "" {
@@ -191,8 +187,8 @@ func uniqueUsername(ctx context.Context, users UserStore, suggested string) stri
 	return base
 }
 
-// sanitizeUsername lowers the case and keeps characters that are safe for
-// control-plane usernames, collapsing separators to a single dash.
+// sanitizeUsername 转小写并只保留控制面用户名安全字符，将连续分隔符折叠
+// 为单个短横线。
 func sanitizeUsername(raw string) string {
 	var builder strings.Builder
 	previousDash := false
@@ -212,7 +208,7 @@ func sanitizeUsername(raw string) string {
 	return strings.Trim(builder.String(), "-")
 }
 
-// Authenticate resolves a raw cookie token to its current user.
+// Authenticate 将原始 Cookie 令牌解析为当前用户。
 func (s *AuthService) Authenticate(ctx context.Context, rawToken string) (domain.User, error) {
 	if rawToken == "" {
 		return domain.User{}, ErrUnauthenticated
@@ -234,7 +230,7 @@ func (s *AuthService) Authenticate(ctx context.Context, rawToken string) (domain
 	return user, nil
 }
 
-// Logout invalidates the server-side session associated with a raw token.
+// Logout 使与原始令牌关联的服务端会话失效。
 func (s *AuthService) Logout(ctx context.Context, rawToken string) error {
 	if rawToken == "" {
 		return nil

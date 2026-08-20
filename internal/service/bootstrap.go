@@ -11,22 +11,21 @@ import (
 	"github.com/limao/mailcrate/internal/store"
 )
 
-// BootstrapCredential is a startup-only plaintext credential. Callers must
-// never log or retain these values after Bootstrap returns.
+// BootstrapCredential 是仅启动时使用的明文凭据。Bootstrap 返回后调用方
+// 绝不能记录或保留这些值。
 type BootstrapCredential struct {
 	Username string
 	Password string
 }
 
-// BootstrapConfig contains exactly one administrator and three user accounts.
+// BootstrapConfig 包含恰好一个管理员与三个用户账号。
 type BootstrapConfig struct {
 	Admin BootstrapCredential
 	Users []BootstrapCredential
 }
 
-// Bootstrap idempotently creates missing configured accounts. Existing rows
-// are never updated, which prevents configuration drift from changing roles or
-// passwords.
+// Bootstrap 幂等地创建缺失的已配置账号。已有行永不被更新，避免配置漂移
+// 改变角色或密码。
 func Bootstrap(ctx context.Context, users UserStore, configuration BootstrapConfig, timeSource clock.Clock) error {
 	accounts, err := validateBootstrapConfig(configuration)
 	if err != nil {

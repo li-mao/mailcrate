@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// This catches a model regression that drops or changes the fields needed to
-// enforce a batch's lifecycle in the storage layer.
+// 该测试捕捉模型回归：丢失或改变存储层强制执行批次生命周期所需字段的
+// 情况。
 func TestBatchCarriesLifecycleState(t *testing.T) {
 	createdAt := time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC)
 	batch := Batch{

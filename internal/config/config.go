@@ -1,4 +1,4 @@
-// Package config loads the service configuration from environment variables.
+// Package config 从环境变量加载服务配置。
 package config
 
 import (
@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Config contains all process configuration needed by the control plane.
+// Config 包含控制面所需的全部进程配置。
 type Config struct {
 	AppEnv               string
 	HTTPAddr             string
@@ -43,14 +43,14 @@ type Config struct {
 	GithubClientSecret   string
 }
 
-// BootstrapUser is an account created when the service is first initialized.
+// BootstrapUser 是服务首次初始化时创建的账号。
 type BootstrapUser struct {
 	Username string
 	Password string
 }
 
-// Load reads configuration from the environment. Production requires all
-// service dependencies and the administrator plus three user bootstrap accounts.
+// Load 从环境读取配置。生产环境要求所有服务依赖，以及一个管理员加三个
+// 用户 bootstrap 账号。
 func Load() (Config, error) {
 	appEnv, appEnvSet := os.LookupEnv("APP_ENV")
 	if !appEnvSet {
@@ -171,10 +171,9 @@ func validateGithubOAuth(config Config) error {
 	return nil
 }
 
-// ValidateServer checks the dependencies used by the executable. Load keeps
-// development configuration permissive for library tools, while the server
-// fails before attempting database or Redis connections when required local
-// settings are absent.
+// ValidateServer 检查可执行文件使用的依赖。Load 为库工具保留宽松的开发
+// 配置；而服务器在缺少必需本地设置时，会在尝试连接数据库或 Redis 之前
+// 失败。
 func ValidateServer(config Config) error {
 	if err := validateAppEnv(config.AppEnv); err != nil {
 		return err

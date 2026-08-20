@@ -37,7 +37,7 @@ func TestReserveQuotaRejectsWhenAnyCounterWouldExceed(t *testing.T) {
 	if ok, err := c.ReserveQuota(ctx, keys, limits, 1, ttls); ok || err != nil {
 		t.Fatalf("second reserve = %t, %v, want false", ok, err)
 	}
-	// The failed reservation must not have consumed the hour counter either.
+	// 失败的预留同样不得消耗小时计数器。
 	if ok, err := c.ReserveQuota(ctx, keys, []int64{10, 3}, 1, ttls); err != nil || !ok {
 		t.Fatalf("reserve with raised lifetime limit = %t, %v", ok, err)
 	}
@@ -72,8 +72,8 @@ func TestReleaseQuotaDecrementsReservedUnits(t *testing.T) {
 	if err := c.ReleaseQuota(ctx, keys, 2); err != nil {
 		t.Fatal(err)
 	}
-	// Without the release the counter would be 3 and this reservation would
-	// exceed the limit of 5, so success proves the decrement took effect.
+	// 若不释放，计数器将变为 3，本次预留会超过 5 的上限；因此成功即证明
+	// 递减已生效。
 	if ok, err := c.ReserveQuota(ctx, keys, limits, 4, ttls); err != nil || !ok {
 		t.Fatalf("reserve 4 after release = %t, %v, want true", ok, err)
 	}

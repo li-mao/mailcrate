@@ -27,9 +27,9 @@ func windowEnd(now time.Time, days int) (time.Time, error) {
 	return start.AddDate(0, 0, days).UTC(), nil
 }
 
-// perDayUnits returns, for each date, the active mailbox units (base 1 plus
-// redeemed mailbox groups) and sending units (redeemed sending groups). Every
-// code of one redemption action shares a group, so groups are counted once.
+// perDayUnits 返回每天生效的邮箱单元数（基础 1 加上已兑换邮箱组）与发送
+// 单元数（已兑换发送组）。同一次兑换动作中的每个码共享一组，因此每个组
+// 只计一次。
 func perDayUnits(redemptions []domain.UnitRedemption, dates []ShanghaiDate) (map[ShanghaiDate]int, map[ShanghaiDate]int) {
 	mailboxUnits := make(map[ShanghaiDate]int, len(dates))
 	sendingUnits := make(map[ShanghaiDate]int, len(dates))
@@ -46,7 +46,7 @@ func perDayUnits(redemptions []domain.UnitRedemption, dates []ShanghaiDate) (map
 			continue
 		}
 		for date := range mailboxUnits {
-			// The window covers [start, end): day >= start && day < end.
+			// 窗口覆盖 [start, end)：day >= start && day < end。
 			if shanghai.Covers(string(date), *redemption.StartDate, *redemption.EndDate) {
 				if redemption.Purpose == domain.UnitPurposeMailbox {
 					mailboxUnits[date] += redemption.Units
@@ -59,10 +59,9 @@ func perDayUnits(redemptions []domain.UnitRedemption, dates []ShanghaiDate) (map
 	return mailboxUnits, sendingUnits
 }
 
-// validateWindowCapacity checks per-day concurrency caps for the redemption
-// window and that the batch expiry never exceeds the 30-day lifetime cap. It
-// returns the batch expiry after this redemption (the latest redemption
-// window end, or the window end for the first redemption).
+// validateWindowCapacity 检查兑换窗口的每日并发上限，并确保批次到期时间
+// 不超过 30 天生命周期上限。它返回本次兑换后的批次到期时间（最近一次兑换
+// 窗口的结束时间；首次兑换则为本次窗口结束时间）。
 func (s *CapacityService) validateWindowCapacity(existing []domain.UnitRedemption, request CapacityRequest, batch domain.Batch, mailboxCount int, now time.Time) (time.Time, error) {
 	dates, err := windowDates(now, request.Days)
 	if err != nil {

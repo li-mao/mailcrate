@@ -30,20 +30,20 @@ const (
 
 var activationCodeEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// CodeStore is the persistence boundary for unit-code generation.
+// CodeStore 是单元码生成所需的持久化边界。
 type CodeStore interface {
 	GetUserByID(context.Context, string) (domain.User, error)
 	WithTx(context.Context, func(store.Tx) error) error
 }
 
-// PlainCode is returned only by the generation call that creates its digest.
+// PlainCode 仅由创建其摘要的生成调用返回。
 type PlainCode struct {
 	ID        string    `json:"id"`
 	Code      string    `json:"code"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// CodeService owns unit activation-code generation and disabling.
+// CodeService 负责单元激活码的生成与禁用。
 type CodeService struct {
 	codes      CodeStore
 	clock      clock.Clock
@@ -54,7 +54,7 @@ type CodeService struct {
 	audit      *AuditService
 }
 
-// WithAudit enables best-effort security event recording.
+// WithAudit 启用尽力而为的安全事件记录。
 func (s *CodeService) WithAudit(audit *AuditService) *CodeService {
 	s.audit = audit
 	return s
@@ -92,8 +92,8 @@ func NewCodeService(codes CodeStore, timeSource clock.Clock, mailDomain, pepper 
 	}, nil
 }
 
-// GenerateActivationCodes creates between one and one hundred unit codes.
-// The returned plaintext values cannot be recovered from persistence.
+// GenerateActivationCodes 创建 1 到 100 个单元码。返回的明文值无法从
+// 持久化数据中恢复。
 func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID string, count int) ([]PlainCode, error) {
 	if count < 1 || count > 100 {
 		return nil, ErrActivationCodeCountInvalid
@@ -141,8 +141,8 @@ func (s *CodeService) GenerateActivationCodes(ctx context.Context, adminID strin
 	return plainCodes, nil
 }
 
-// DisableActivationCode irreversibly disables one unused code. Missing,
-// already-disabled, and redeemed IDs share one service error.
+// DisableActivationCode 不可逆地禁用一枚未使用的码。不存在的、已禁用的
+// 与已兑换的 ID 统一返回同一个服务错误。
 func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID string) error {
 	err := s.codes.WithTx(ctx, func(tx store.Tx) error {
 		admin, err := tx.GetUserForUpdate(ctx, adminID)
@@ -170,9 +170,8 @@ func (s *CodeService) DisableActivationCode(ctx context.Context, adminID, codeID
 	return nil
 }
 
-// UpgradeToFormal replaces the current live trial with a formal batch without
-// requiring an activation code. It is free and repeatable whenever a live
-// trial exists; the formal expiry window stays fixed.
+// UpgradeToFormal 将当前有效的试用批次替换为正式批次，无需激活码。只要有
+// 有效试用批次即可免费重复升级；正式批次的有效期窗口保持固定。
 func (s *CodeService) UpgradeToFormal(ctx context.Context, userID string) (BatchView, error) {
 	now := s.clock.Now().UTC()
 	var pendingView BatchView
@@ -207,8 +206,8 @@ func (s *CodeService) UpgradeToFormal(ctx context.Context, userID string) (Batch
 	return pendingView, nil
 }
 
-// replaceTrialWithFormal deletes the user's live trial batch and creates the
-// fixed seven-day formal batch with five mailboxes.
+// replaceTrialWithFormal 删除用户当前有效的试用批次，并创建固定的七天
+// 正式批次（5 个邮箱）。
 func (s *CodeService) replaceTrialWithFormal(ctx context.Context, tx store.Tx, user domain.User, now time.Time) (domain.Batch, []domain.Mailbox, error) {
 	trial, err := tx.GetActiveBatch(ctx, user.ID, now)
 	if err != nil {

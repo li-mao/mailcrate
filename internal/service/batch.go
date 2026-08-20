@@ -25,14 +25,13 @@ const (
 	mailboxPasswordBytes = 18
 )
 
-// BatchStore is the persistence boundary for user-scoped mailbox lifecycle operations.
+// BatchStore 是用户维度邮箱生命周期操作的持久化边界。
 type BatchStore interface {
 	GetUserByID(context.Context, string) (domain.User, error)
 	WithTx(context.Context, func(store.Tx) error) error
 }
 
-// MailboxView is the owner-scoped mailbox management representation.
-// BatchService owns trial lifecycle and mailbox credential rotation.
+// BatchService 负责试用生命周期与邮箱凭据轮换。
 type BatchService struct {
 	batches    BatchStore
 	clock      clock.Clock
@@ -42,7 +41,7 @@ type BatchService struct {
 	audit      *AuditService
 }
 
-// WithAudit enables best-effort security event recording.
+// WithAudit 启用尽力而为的安全事件记录。
 func (s *BatchService) WithAudit(audit *AuditService) *BatchService {
 	s.audit = audit
 	return s
@@ -74,7 +73,7 @@ func NewBatchService(batches BatchStore, timeSource clock.Clock, mailDomain stri
 	return &BatchService{batches: batches, clock: timeSource, mailDomain: mailDomain, protocol: protocol, policy: policy}, nil
 }
 
-// EnsureTrial returns the current live batch, creating a trial only when none exists.
+// EnsureTrial 返回当前有效批次，仅在没有批次时创建试用批次。
 func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchView, error) {
 	user, err := s.batches.GetUserByID(ctx, userID)
 	if err != nil {
@@ -132,7 +131,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 	return view, nil
 }
 
-// Current returns the current live batch without creating one.
+// Current 返回当前有效批次，不创建新批次。
 func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, error) {
 	user, err := s.batches.GetUserByID(ctx, userID)
 	if err != nil {
@@ -171,8 +170,7 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 	return view, nil
 }
 
-// ResetMailboxPassword rotates one mailbox credential without changing any
-// mailbox or batch metadata.
+// ResetMailboxPassword 轮换单个邮箱凭据，不修改任何邮箱或批次元数据。
 func (s *BatchService) ResetMailboxPassword(ctx context.Context, userID, mailboxID string) (CurrentMailboxCredential, error) {
 	now := s.clock.Now().UTC()
 	var credential CurrentMailboxCredential

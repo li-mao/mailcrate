@@ -13,25 +13,24 @@ import (
 )
 
 var (
-	// ErrTOTPRequired means the account has two-factor authentication enabled
-	// and the login must supply a code.
+	// ErrTOTPRequired 表示账号已启用双因素认证，登录必须提供验证码。
 	ErrTOTPRequired = errors.New("two-factor authentication required")
-	// ErrTOTPInvalid covers missing, pending, or wrong two-factor codes.
+	// ErrTOTPInvalid 覆盖缺失、待确认或错误的双因素验证码。
 	ErrTOTPInvalid = errors.New("two-factor authentication code invalid")
-	// ErrTOTPForbidden means only administrators can manage enrollments.
+	// ErrTOTPForbidden 表示只有管理员可以管理绑定。
 	ErrTOTPForbidden = errors.New("two-factor authentication forbidden")
 )
 
 const totpIssuer = "mailcrate.dev"
 
-// TOTPStore persists administrator two-factor enrollments.
+// TOTPStore 持久化管理员双因素绑定。
 type TOTPStore interface {
 	SetTOTPSecret(context.Context, string, string, bool, time.Time) error
 	GetTOTPSecret(context.Context, string) (string, bool, error)
 	DeleteTOTPSecret(context.Context, string) error
 }
 
-// TOTPService manages administrator two-factor authentication.
+// TOTPService 管理管理员双因素认证。
 type TOTPService struct {
 	users UserStore
 	totps TOTPStore
@@ -39,7 +38,7 @@ type TOTPService struct {
 	audit *AuditService
 }
 
-// NewTOTPService constructs the two-factor workflow.
+// NewTOTPService 构造双因素工作流。
 func NewTOTPService(users UserStore, totps TOTPStore, timeSource clock.Clock) (*TOTPService, error) {
 	if users == nil || totps == nil || timeSource == nil {
 		return nil, fmt.Errorf("totp dependencies are required")
@@ -47,14 +46,13 @@ func NewTOTPService(users UserStore, totps TOTPStore, timeSource clock.Clock) (*
 	return &TOTPService{users: users, totps: totps, clock: timeSource}, nil
 }
 
-// WithAudit enables best-effort security event recording.
+// WithAudit 启用尽力而为的安全事件记录。
 func (s *TOTPService) WithAudit(audit *AuditService) *TOTPService {
 	s.audit = audit
 	return s
 }
 
-// Enroll generates a new secret for an administrator and stores it as a
-// pending enrollment until a valid code confirms it.
+// Enroll 为管理员生成新密钥，并先存为待确认绑定，直到有效验证码确认。
 func (s *TOTPService) Enroll(ctx context.Context, userID string) (string, string, error) {
 	user, err := s.adminUser(ctx, userID)
 	if err != nil {
@@ -73,7 +71,7 @@ func (s *TOTPService) Enroll(ctx context.Context, userID string) (string, string
 	return secret, totp.URI(totpIssuer, user.Username, secret), nil
 }
 
-// Confirm activates the pending enrollment after a valid code.
+// Confirm 在验证码有效后激活待确认的绑定。
 func (s *TOTPService) Confirm(ctx context.Context, userID, code string) error {
 	if _, err := s.adminUser(ctx, userID); err != nil {
 		return err
@@ -98,7 +96,7 @@ func (s *TOTPService) Confirm(ctx context.Context, userID, code string) error {
 	return nil
 }
 
-// Disable removes the enrollment for an administrator.
+// Disable 移除管理员的绑定。
 func (s *TOTPService) Disable(ctx context.Context, userID string) error {
 	if _, err := s.adminUser(ctx, userID); err != nil {
 		return err
@@ -112,7 +110,7 @@ func (s *TOTPService) Disable(ctx context.Context, userID string) error {
 	return nil
 }
 
-// Status reports whether an active enrollment exists for the user.
+// Status 报告用户是否存在已激活的绑定。
 func (s *TOTPService) Status(ctx context.Context, userID string) (bool, error) {
 	_, confirmed, err := s.totps.GetTOTPSecret(ctx, userID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -124,12 +122,12 @@ func (s *TOTPService) Status(ctx context.Context, userID string) (bool, error) {
 	return confirmed, nil
 }
 
-// RequiresTOTP reports whether a login must supply a code.
+// RequiresTOTP 报告登录是否必须提供验证码。
 func (s *TOTPService) RequiresTOTP(ctx context.Context, userID string) (bool, error) {
 	return s.Status(ctx, userID)
 }
 
-// Verify checks a login code against an active enrollment.
+// Verify 校验登录验证码是否与已激活绑定匹配。
 func (s *TOTPService) Verify(ctx context.Context, userID, code string) error {
 	secret, confirmed, err := s.totps.GetTOTPSecret(ctx, userID)
 	if errors.Is(err, store.ErrNotFound) || !confirmed {

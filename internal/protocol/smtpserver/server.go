@@ -1,5 +1,5 @@
-// Package smtpserver adapts the mail policy service to go-smtp's protocol
-// server. It intentionally contains no persistence or batch policy logic.
+// Package smtpserver 把邮件策略服务适配到 go-smtp 的协议服务器。它刻意
+// 不包含持久化或批次策略逻辑。
 package smtpserver
 
 import (

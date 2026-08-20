@@ -2,7 +2,7 @@ package service
 
 import "strings"
 
-// ProtocolConfig is the application-wide mailbox protocol endpoint pair.
+// ProtocolConfig 是全局邮箱协议端点对。
 type ProtocolConfig struct {
 	SMTPHostname string
 	IMAPHostname string

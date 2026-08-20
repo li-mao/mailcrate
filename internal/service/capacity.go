@@ -54,7 +54,7 @@ type CapacityService struct {
 	audit      *AuditService
 }
 
-// WithAudit enables best-effort security event recording.
+// WithAudit 启用尽力而为的安全事件记录。
 func (s *CapacityService) WithAudit(audit *AuditService) *CapacityService {
 	s.audit = audit
 	return s

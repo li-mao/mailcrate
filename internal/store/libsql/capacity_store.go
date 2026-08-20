@@ -67,14 +67,12 @@ func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, user
 	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, now)
 }
 
-// maxCodesPerConsumption bounds one redemption request. The unit-day model
-// allows up to (99 mailbox + 2 sending) units over 30 days, so the legacy
-// 100-code cap would reject valid redemptions.
+// maxCodesPerConsumption 限制单次兑换请求的码数。单元日模型允许 30 天内
+// 最多 (99 邮箱 + 2 发送) 单元，因此旧的 100 码上限会拒绝合法兑换。
 const maxCodesPerConsumption = 4000
 
-// ConsumeCodes redeems every requested code and returns them in input order.
-// A savepoint keeps the operation atomic even when its caller handles a
-// rejection and continues the surrounding transaction.
+// ConsumeCodes 兑换请求中的所有码并按输入顺序返回。即使调用方处理拒绝后
+// 继续外层事务，savepoint 也能保证操作原子性。
 func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind domain.ActivationCodeKind, userID string, now time.Time) ([]domain.ActivationCode, error) {
 	if len(hashes) == 0 || len(hashes) > maxCodesPerConsumption {
 		return nil, store.ErrConflict
@@ -160,9 +158,8 @@ func (t transaction) rollbackConsumeCodes(ctx context.Context, cause error) erro
 	return errors.Join(cause, rollbackErr, releaseErr)
 }
 
-// InsertUnitRedemption records one consumed unit code for a redemption group.
-// The row's window and units describe the rented capacity; every code of one
-// redemption action shares the same group and window.
+// InsertUnitRedemption 为一个 redemption 组记录一个已消费的单元码。行的
+// 窗口与单元数描述租用的容量；同一次兑换动作中的每个码共享同一组与窗口。
 func (t transaction) InsertUnitRedemption(ctx context.Context, redemption domain.UnitRedemption) error {
 	if redemption.RedemptionGroup == "" || redemption.Units < 1 ||
 		redemption.StartDate == nil || redemption.EndDate == nil ||
@@ -207,8 +204,8 @@ func (t transaction) ListRedemptions(ctx context.Context, batchID string) ([]dom
 	return scanUnitRedemptions(rows)
 }
 
-// ListRedemptions returns the unit-code redemptions of one batch outside a
-// transaction, used by read-only quota lookups on the SMTP delivery path.
+// ListRedemptions 在事务外返回一个批次的单元码兑换记录，供 SMTP 投递路径
+// 上的只读配额查询使用。
 func (s *Store) ListRedemptions(ctx context.Context, batchID string) ([]domain.UnitRedemption, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT code_id, user_id, batch_id, purpose, redemption_group, start_date, end_date, units, redeemed_at
@@ -249,8 +246,3 @@ func optionalTime(value *time.Time) any {
 	}
 	return unixNano(*value)
 }
-
-// foreignKeyConnector initializes every newly opened physical connection.
-// Turso's driver exposes a database/sql driver.Connector, so this wrapper is
-// the connection hook that makes the SQLite PRAGMA connection-scoped rather
-// than relying on one pooled connection remaining alive.

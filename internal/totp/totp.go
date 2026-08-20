@@ -1,5 +1,5 @@
-// Package totp implements RFC 6238 time-based one-time passwords using SHA-1
-// and the standard six-digit, 30-second step.
+// Package totp 使用 SHA-1 与标准六位、30 秒步长实现 RFC 6238 基于时间的
+// 一次性密码。
 package totp
 
 import (
@@ -18,7 +18,7 @@ const periodSeconds = 30
 
 var encoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// NewSecret returns a random 160-bit base32 secret for an enrollment.
+// NewSecret 返回用于绑定的随机 160 位 base32 密钥。
 func NewSecret() (string, error) {
 	raw := make([]byte, 20)
 	if _, err := rand.Read(raw); err != nil {
@@ -27,7 +27,7 @@ func NewSecret() (string, error) {
 	return encoding.EncodeToString(raw), nil
 }
 
-// Code returns the six-digit code for secret at the given instant.
+// Code 返回 secret 在给定时刻对应的六位验证码。
 func Code(secret string, at time.Time) (string, error) {
 	key, err := encoding.DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
 	if err != nil {
@@ -46,7 +46,7 @@ func Code(secret string, at time.Time) (string, error) {
 	return fmt.Sprintf("%06d", code%1_000_000), nil
 }
 
-// Verify reports whether code matches secret within ±window time steps.
+// Verify 报告 code 是否在 ±window 个时间步内与 secret 匹配。
 func Verify(secret, code string, at time.Time, window int) (bool, error) {
 	for step := -window; step <= window; step++ {
 		current, err := Code(secret, at.Add(time.Duration(step)*periodSeconds*time.Second))
@@ -60,7 +60,7 @@ func Verify(secret, code string, at time.Time, window int) (bool, error) {
 	return false, nil
 }
 
-// URI returns the otpauth:// enrollment URI for authenticator apps.
+// URI 返回供身份验证器应用使用的 otpauth:// 绑定 URI。
 func URI(issuer, account, secret string) string {
 	query := url.Values{}
 	query.Set("secret", secret)

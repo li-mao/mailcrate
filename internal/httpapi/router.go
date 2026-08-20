@@ -1,4 +1,4 @@
-// Package httpapi exposes the control-plane JSON API.
+// Package httpapi 暴露控制面 JSON API。
 package httpapi
 
 import (
@@ -13,7 +13,7 @@ import (
 
 const defaultMaxBodyBytes int64 = 64 << 10
 
-// Config controls security policy at the HTTP boundary.
+// Config 控制 HTTP 边界的安全策略。
 type Config struct {
 	AppEnv            string
 	PublicOrigin      string
@@ -31,8 +31,7 @@ type Config struct {
 	Static            http.Handler
 }
 
-// NewRouter constructs the web routes with their security middleware.
-// Configuration validation happens before this boundary.
+// NewRouter 构建带安全中间件的 Web 路由。配置校验发生在该边界之前。
 func NewRouter(auth *service.AuthService, batches *service.BatchService, codes *service.CodeService, capacityService *service.CapacityService, admins *service.AdminService, limiter cache.Cache, configuration Config) http.Handler {
 	if configuration.MaxBodyBytes <= 0 {
 		configuration.MaxBodyBytes = defaultMaxBodyBytes

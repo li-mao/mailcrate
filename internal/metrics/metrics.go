@@ -1,5 +1,4 @@
-// Package metrics exposes a minimal Prometheus text-format registry without
-// external dependencies.
+// Package metrics 提供无外部依赖的最小 Prometheus 文本格式注册表。
 package metrics
 
 import (
@@ -13,19 +12,19 @@ import (
 	"sync/atomic"
 )
 
-// Metrics is an in-process registry of counters and gauges.
+// Metrics 是进程内计数器与仪表注册表。
 type Metrics struct {
 	mu       sync.Mutex
 	counters map[string]float64
 	gauges   map[string]float64
 }
 
-// New creates an empty registry.
+// New 创建空注册表。
 func New() *Metrics {
 	return &Metrics{counters: make(map[string]float64), gauges: make(map[string]float64)}
 }
 
-// Inc increments a counter with optional key=value label pairs.
+// Inc 递增计数器，可携带 key=value 标签对。
 func (m *Metrics) Inc(name string, labels ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -33,14 +32,14 @@ func (m *Metrics) Inc(name string, labels ...string) {
 	m.counters[key]++
 }
 
-// Set replaces a gauge value.
+// Set 替换仪表值。
 func (m *Metrics) Set(name string, value float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gauges[name] = value
 }
 
-// ServeHTTP writes the registry in Prometheus text exposition format.
+// ServeHTTP 以 Prometheus 文本暴露格式写出注册表。
 func (m *Metrics) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodGet {
 		response.Header().Set("Allow", "GET")
@@ -98,8 +97,8 @@ func metricKey(name string, labels []string) string {
 	return name + "{" + strings.Join(pairs, ",") + "}"
 }
 
-// TrackListener wraps a listener so accepted and active connections are
-// recorded as a counter and a gauge.
+// TrackListener 包装监听器，把已接受连接与活跃连接分别记录为计数器与
+// 仪表。
 func (m *Metrics) TrackListener(listener net.Listener, totalName, activeName string) net.Listener {
 	return &trackedListener{Listener: listener, metrics: m, total: totalName, active: activeName}
 }

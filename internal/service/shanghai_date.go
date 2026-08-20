@@ -6,7 +6,7 @@ import (
 	"github.com/limao/mailcrate/internal/shanghai"
 )
 
-// ShanghaiDate is a canonical calendar date in Asia/Shanghai.
+// ShanghaiDate 是 Asia/Shanghai 时区的规范日历日期。
 type ShanghaiDate string
 
 func shanghaiDate(instant time.Time) ShanghaiDate {

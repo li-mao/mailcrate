@@ -1,4 +1,4 @@
-// Package libsql implements the store contract for Turso and local SQLite.
+// Package libsql 实现 Turso 与本地 SQLite 的存储契约。
 package libsql
 
 import (
@@ -23,8 +23,8 @@ type Store struct {
 
 var _ store.Store = (*Store)(nil)
 
-// Open connects to databaseURL, applies all migrations, and returns a store.
-// authToken is used only for remote Turso URLs; local file URLs use no token.
+// Open 连接 databaseURL，应用全部迁移后返回存储实例。authToken 仅用于远程
+// Turso URL；本地 file URL 不使用令牌。
 func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 	options := make([]client.Option, 0, 1)
 	if authToken != "" {
@@ -43,13 +43,13 @@ func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// Close releases database resources.
+// Close 释放数据库资源。
 func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// LookupMailbox returns protocol credentials only for a mailbox in a live
-// batch. Expired and cleaned batches are never eligible for protocol login.
+// Ping 检查本地 libSQL 或远程 Turso 依赖能否执行请求。返回的错误刻意不
+// 包含端点细节。
 func (s *Store) Ping(ctx context.Context) error {
 	if err := s.db.PingContext(ctx); err != nil {
 		if contextError := ctx.Err(); contextError != nil {
@@ -60,7 +60,7 @@ func (s *Store) Ping(ctx context.Context) error {
 	return nil
 }
 
-// WithTx runs fn atomically. A returned callback error always rolls back.
+// WithTx 原子地运行 fn。回调返回错误时一律回滚。
 func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -76,8 +76,6 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 	return nil
 }
 
-// GetUserByUsername finds an account using SQLite's case-insensitive username
-// index. Callers normalize usernames before this boundary as well.
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
 	_, err := s.db.ExecContext(ctx, query, databaseArgs(args)...)
 	return err
@@ -107,6 +105,9 @@ func scanUser(row rowScanner) (domain.User, error) {
 	return user, nil
 }
 
+// foreignKeyConnector 在每次新建物理连接时执行初始化。Turso 驱动暴露的是
+// database/sql 的 driver.Connector，因此这个包装层作为连接钩子，让 SQLite
+// PRAGMA 只作用于当前连接，而不是依赖某条池化连接一直存活。
 type foreignKeyConnector struct {
 	driver.Connector
 	local bool

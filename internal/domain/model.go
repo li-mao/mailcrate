@@ -1,9 +1,9 @@
-// Package domain contains the control plane's persistent business entities.
+// Package domain 包含控制面的持久化业务实体。
 package domain
 
 import "time"
 
-// Role controls the capabilities granted to a user.
+// Role 控制授予用户的权限。
 type Role string
 
 const (
@@ -11,7 +11,7 @@ const (
 	RoleUser  Role = "user"
 )
 
-// BatchKind distinguishes the limited trial from a formal mailbox batch.
+// BatchKind 区分受限试用批次与正式邮箱批次。
 type BatchKind string
 
 const (
@@ -19,15 +19,14 @@ const (
 	BatchFormal BatchKind = "formal"
 )
 
-// ActivationCodeKind identifies the operation authorized by an activation
-// code.
+// ActivationCodeKind 标识激活码授权的操作。
 type ActivationCodeKind string
 
 const (
 	ActivationCodeUnit ActivationCodeKind = "unit"
 )
 
-// UnitPurpose identifies the capacity granted by a consumed unit code.
+// UnitPurpose 标识已消费单元码授予的容量。
 type UnitPurpose string
 
 const (
@@ -35,7 +34,7 @@ const (
 	UnitPurposeSending UnitPurpose = "sending"
 )
 
-// User is a control-plane account.
+// User 是控制面账号。
 type User struct {
 	ID           string
 	Username     string
@@ -44,7 +43,7 @@ type User struct {
 	CreatedAt    time.Time
 }
 
-// Batch is the lifecycle container for a user's mailboxes.
+// Batch 是用户邮箱的生命周期容器。
 type Batch struct {
 	ID        string
 	UserID    string
@@ -53,23 +52,23 @@ type Batch struct {
 	ExpiresAt time.Time
 }
 
-// Mailbox stores the metadata and password hash for one protocol mailbox.
+// Mailbox 存储单个协议邮箱的元数据与密码哈希。
 type Mailbox struct {
 	ID           string
 	BatchID      string
 	LocalPart    string
 	Address      string
 	PasswordHash string
-	// PasswordPlaintext is nil for mailboxes migrated from hash-only storage.
+	// PasswordPlaintext 对从仅哈希存储迁移过来的邮箱为 nil。
 	PasswordPlaintext *string
 	Nickname          string
 	CreatedAt         time.Time
-	// ExpiresAt is the time the mailbox stops being usable. Base mailboxes
-	// expire with their batch; redeemed mailboxes expire at their window end.
+	// ExpiresAt 是邮箱停止可用的时间。基础邮箱随批次到期；已兑换邮箱在其
+	// 窗口结束时到期。
 	ExpiresAt time.Time
 }
 
-// ActivationCode stores only the hash of a one-time formal or unit code.
+// ActivationCode 只存储一次性正式码或单元码的哈希。
 type ActivationCode struct {
 	ID               string
 	CodeHash         []byte
@@ -81,9 +80,9 @@ type ActivationCode struct {
 	RedeemedAt       *time.Time
 }
 
-// UnitRedemption records the single capacity purpose assigned to one code.
-// Every consumed code of one redemption action shares RedemptionGroup;
-// StartDate/EndDate define the rental window and Units the group size.
+// UnitRedemption 记录分配给一个码的单一容量用途。同一次兑换动作中每个已
+// 消费的码共享 RedemptionGroup；StartDate/EndDate 定义租用窗口，Units 为
+// 组大小。
 type UnitRedemption struct {
 	CodeID          string
 	UserID          string
@@ -96,16 +95,16 @@ type UnitRedemption struct {
 	RedeemedAt      time.Time
 }
 
-// QuotaPolicy carries the performance-tunable sending limits. Values must be
-// positive; MaxSendingMultiplier caps the daily/hourly multiplier (1 + units).
+// QuotaPolicy 携带可调优的发件限制。值必须为正；MaxSendingMultiplier 限制
+// 日/小时倍率（1 + units）的上限。
 type QuotaPolicy struct {
 	MailboxHourlyBase    int
 	MailboxDailyUnitBase int
 	MaxSendingMultiplier int
 }
 
-// AuditEvent records a security-relevant control-plane action. Metadata must
-// never contain credentials, plaintext codes, or message content.
+// AuditEvent 记录与安全相关的控制面动作。元数据绝不能包含凭据、明文码或
+// 消息内容。
 type AuditEvent struct {
 	ID          string
 	ActorUserID string

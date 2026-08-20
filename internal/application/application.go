@@ -1,4 +1,4 @@
-// Package application assembles and owns the control-plane process resources.
+// Package application 组装并管理控制面进程资源。
 package application
 
 import (
@@ -29,8 +29,8 @@ import (
 	"github.com/limao/mailcrate/internal/store/libsql"
 )
 
-// Application owns the HTTP handler and the durable and ephemeral clients it
-// depends on. Construction succeeds only after migrations and bootstrap do.
+// Application 持有 HTTP 处理器及其依赖的持久化与临时客户端。只有迁移和
+// bootstrap 成功之后，构造才会成功。
 type Application struct {
 	handler            http.Handler
 	database           resourceCloser
@@ -62,8 +62,8 @@ type httpServer interface {
 
 const capacityWriteTimeout = 90 * time.Second
 
-// New constructs the complete control-plane application without opening an
-// HTTP listener, allowing integration tests to exercise the production graph.
+// New 构造完整的控制面应用，但不打开 HTTP 监听，从而让集成测试可以驱动
+// 生产依赖图。
 func New(ctx context.Context, configuration config.Config) (*Application, error) {
 	database, err := libsql.Open(ctx, configuration.TursoURL, configuration.TursoAuthToken)
 	if err != nil {
@@ -190,10 +190,9 @@ func statsDataDir(tursoURL string) string {
 	return filepath.Dir(path)
 }
 
-// configureProtocolTLS enables TLS on both protocol servers whenever
-// certificate material is configured, regardless of the environment, and
-// allows unencrypted authentication only when no certificate material is
-// present. It reports whether the IMAP listener must serve implicit TLS.
+// configureProtocolTLS 只要配置了证书材料，就不论环境如何为两个协议服务器
+// 启用 TLS；只有未配置证书材料时才允许明文认证。返回值表示 IMAP 监听是否
+// 必须提供隐式 TLS。
 func configureProtocolTLS(configuration config.Config, smtp *smtpserver.Server, imap *imapserver.Server) (bool, error) {
 	if configuration.ProtocolTLSCert == "" && configuration.ProtocolTLSKey == "" {
 		smtp.AllowInsecureAuth = true
@@ -210,12 +209,11 @@ func configureProtocolTLS(configuration config.Config, smtp *smtpserver.Server, 
 	return true, nil
 }
 
-// Handler returns the fully configured production HTTP boundary.
+// Handler 返回配置完整的生产 HTTP 边界。
 func (a *Application) Handler() http.Handler { return a.handler }
 
-// Run serves HTTP until the process context is canceled or the listener
-// fails. Dependency clients are closed only after HTTP has drained or has been
-// forcibly closed.
+// Run 提供 HTTP 服务，直到进程上下文被取消或监听失败。依赖客户端只有在
+// HTTP 已排空或被强制关闭后才会被关闭。
 func (a *Application) Run(ctx context.Context, address string, shutdownTimeout time.Duration) error {
 	go func() {
 		err := a.serveSMTP()
@@ -240,8 +238,8 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 	return a.run(ctx, newHTTPServer(a.handler, address), shutdownTimeout)
 }
 
-// serveSMTP listens on the configured address with a per-process connection
-// cap and hands accepted connections to the SMTP server.
+// serveSMTP 在配置的地址上监听，带进程级连接上限，并把已接受的连接交给
+// SMTP 服务器。
 func (a *Application) serveSMTP() error {
 	raw, err := net.Listen("tcp", a.smtp.Addr)
 	if err != nil {
@@ -259,8 +257,8 @@ func (a *Application) serveSMTP() error {
 	return a.smtp.Serve(listener)
 }
 
-// serveIMAP listens on the configured address with a per-process connection
-// cap, serving implicit TLS when protocol TLS is enabled.
+// serveIMAP 在配置的地址上监听，带进程级连接上限；启用协议 TLS 时提供
+// 隐式 TLS。
 func (a *Application) serveIMAP() error {
 	raw, err := net.Listen("tcp", a.imapAddr)
 	if err != nil {
@@ -292,9 +290,8 @@ type maintenanceStore interface {
 	PruneAuditEvents(context.Context, time.Time) (int, error)
 }
 
-// newBatchCleanupWorker returns a function that periodically deletes expired
-// batches until the context is canceled. It runs once immediately, then on
-// every interval.
+// newBatchCleanupWorker 返回一个周期删除过期批次直到上下文取消的函数。
+// 它先立即执行一次，之后按固定间隔执行。
 func newBatchCleanupWorker(cleaner maintenanceStore, now func() time.Time, interval time.Duration) func(context.Context) {
 	if now == nil {
 		now = time.Now
@@ -321,9 +318,8 @@ type quotaReconciler interface {
 	ReconcileQuota(context.Context) error
 }
 
-// newQuotaReconcilerWorker returns a function that periodically lowers quota
-// counters to database usage until the context is canceled. It runs once
-// immediately, then on every interval.
+// newQuotaReconcilerWorker 返回一个周期将配额计数器降低到数据库用量直到
+// 上下文取消的函数。它先立即执行一次，之后按固定间隔执行。
 func newQuotaReconcilerWorker(reconciler quotaReconciler, interval time.Duration) func(context.Context) {
 	if interval <= 0 {
 		interval = 5 * time.Minute
@@ -434,7 +430,7 @@ func closeWithin(ctx context.Context, close func() error) (error, bool) {
 	}
 }
 
-// Close releases the database before Redis and is safe to call more than once.
+// Close 先释放数据库再释放 Redis，并且可以安全地多次调用。
 func (a *Application) Close() error {
 	a.closeOnce.Do(func() {
 		var result []error

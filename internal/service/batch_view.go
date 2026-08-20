@@ -10,6 +10,7 @@ import (
 	"github.com/limao/mailcrate/internal/shanghai"
 )
 
+// MailboxView 是面向所属用户的邮箱管理视图。
 type MailboxView struct {
 	ID       string  `json:"id"`
 	Address  string  `json:"address"`
@@ -17,8 +18,7 @@ type MailboxView struct {
 	Password *string `json:"password,omitempty"`
 }
 
-// QuotaSummary describes the limits associated with a batch kind. A zero
-// value means that limit does not apply to that kind.
+// QuotaSummary 描述与批次类型关联的限制。零值表示该限制不适用于该类型。
 type QuotaSummary struct {
 	MailboxHourlyLimit int `json:"mailbox_hourly_limit"`
 	BatchLifetimeLimit int `json:"batch_lifetime_limit"`
@@ -38,7 +38,7 @@ type DailyQuotaView struct {
 	BatchDailyLimit    int          `json:"batch_daily_limit"`
 }
 
-// ThunderbirdConfig contains the application-wide protocol connection settings.
+// ThunderbirdConfig 包含全局协议连接设置。
 type ThunderbirdConfig struct {
 	SMTPHostname   string `json:"smtp_hostname"`
 	SMTPPort       int    `json:"smtp_port"`
@@ -48,7 +48,7 @@ type ThunderbirdConfig struct {
 	IMAPEncryption string `json:"imap_encryption"`
 }
 
-// BatchView is the complete mailbox-management representation of a live batch.
+// BatchView 是有效批次的完整邮箱管理视图。
 type BatchView struct {
 	ID          string            `json:"id"`
 	Kind        domain.BatchKind  `json:"kind"`
@@ -61,7 +61,7 @@ type BatchView struct {
 	Thunderbird ThunderbirdConfig `json:"thunderbird"`
 }
 
-// CurrentMailboxCredential is returned when rotating a mailbox password.
+// CurrentMailboxCredential 在轮换邮箱密码时返回。
 type CurrentMailboxCredential struct {
 	MailboxID string `json:"mailbox_id"`
 	Address   string `json:"address"`
@@ -109,8 +109,8 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 	return view, nil
 }
 
-// currentMailboxUnits returns the mailbox units active today: the base unit
-// plus every redeemed mailbox group whose window covers today.
+// currentMailboxUnits 返回今天生效的邮箱单元数：基础单元加上所有窗口覆盖
+// 今天的已兑换邮箱组。
 func currentMailboxUnits(redemptions []domain.UnitRedemption, now time.Time) int {
 	today := shanghaiDate(now)
 	units := 1
@@ -130,8 +130,8 @@ func currentMailboxUnits(redemptions []domain.UnitRedemption, now time.Time) int
 	return units
 }
 
-// dailyQuotas derives one row per Shanghai calendar day from batch creation to
-// batch expiry, using the active mailbox and sending units of each day.
+// dailyQuotas 从批次创建到到期，按上海日历日逐天生成一行，使用每天的生效
+// 邮箱与发送单元数。
 func dailyQuotas(batch domain.Batch, redemptions []domain.UnitRedemption, policy domain.QuotaPolicy) []DailyQuotaView {
 	firstDate := shanghaiDate(batch.CreatedAt)
 	firstMidnight, _ := parseShanghaiDate(string(firstDate))

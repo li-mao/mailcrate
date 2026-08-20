@@ -92,7 +92,7 @@ func TestStatsSamplesRedisKeys(t *testing.T) {
 	}
 }
 
-// This catches a session deletion that leaves an authenticated token usable.
+// 该测试捕捉“删除会话后已认证令牌仍可用”的缺陷。
 func TestDeleteSessionRemovesSession(t *testing.T) {
 	c, _ := newTestCache(t)
 	ctx := context.Background()
@@ -134,8 +134,8 @@ func TestValueStoreRoundTripAndExpiry(t *testing.T) {
 	}
 }
 
-// This catches a non-atomic read-modify-write counter, which loses increments
-// when concurrent callers consume the same limit.
+// 该测试捕捉非原子的读-改-写计数器，这种实现会在并发调用方消耗同一上限
+// 时丢失递增。
 func TestIncrementIsAtomicUnderConcurrency(t *testing.T) {
 	c, _ := newTestCache(t)
 	ctx := context.Background()
@@ -171,8 +171,8 @@ func TestIncrementIsAtomicUnderConcurrency(t *testing.T) {
 	}
 }
 
-// This catches a counter implementation that never applies the expiration
-// requested by its caller, allowing rate-limit state to outlive its window.
+// 该测试捕捉从不应用调用方所请求过期时间的计数器实现，这种实现会让限流
+// 状态超出其窗口仍然存活。
 func TestIncrementExpiresCounter(t *testing.T) {
 	c, server := newTestCache(t)
 	ctx := context.Background()
@@ -186,7 +186,7 @@ func TestIncrementExpiresCounter(t *testing.T) {
 	}
 }
 
-// This catches a fixed-window counter that extends its TTL on every hit.
+// 该测试捕捉每次命中都会延长 TTL 的固定窗口计数器。
 func TestIncrementDoesNotRenewCounterTTL(t *testing.T) {
 	c, server := newTestCache(t)
 	ctx := context.Background()
@@ -204,8 +204,7 @@ func TestIncrementDoesNotRenewCounterTTL(t *testing.T) {
 	}
 }
 
-// This catches an in-flight Redis read that ignores cancellation unless the
-// context also has an explicit deadline.
+// 该测试捕捉“除非上下文带有显式截止时间，否则忽略取消”的在途 Redis 读。
 func TestGetSessionReturnsWhenContextCanceledWithoutDeadline(t *testing.T) {
 	server := newStalledRedis(t)
 	c, err := New(server.URL())

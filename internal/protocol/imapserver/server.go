@@ -1,4 +1,4 @@
-// Package imapserver adapts the mailbox repository to go-imap's server API.
+// Package imapserver 把邮箱仓库适配到 go-imap 的服务器 API。
 package imapserver
 
 import (
@@ -25,9 +25,8 @@ type Message struct {
 	Size         uint32
 }
 
-// MessageFields selects which columns ListMailboxMessages must load. UID is
-// always included; Raw should only be requested when the caller needs the
-// message body or headers.
+// MessageFields 选择 ListMailboxMessages 必须加载的列。UID 始终包含；
+// 只有调用方需要消息正文或头部时才应请求 Raw。
 type MessageFields struct {
 	UID          bool
 	Flags        bool
@@ -200,10 +199,9 @@ func (m *mailbox) ListMessages(uid bool, seqset *imap.SeqSet, items []imap.Fetch
 	return nil
 }
 
-// fetchMessage converts one stored message into the go-imap response for the
-// requested fetch items, mirroring the upstream memory backend so clients
-// receive envelopes, body structures and exactly the body sections they asked
-// for.
+// fetchMessage 把一条存储消息转换为请求的 fetch 项对应的 go-imap 响应，
+// 与上游内存后端保持一致，让客户端收到信封、正文结构以及它们精确请求的
+// 正文片段。
 func fetchMessage(seq uint32, stored Message, items []imap.FetchItem) (*imap.Message, error) {
 	fetched := imap.NewMessage(seq, items)
 	for _, item := range items {
@@ -293,9 +291,8 @@ func (m *mailbox) SearchMessages(uid bool, criteria *imap.SearchCriteria) ([]uin
 	return result, nil
 }
 
-// matchFlags applies the flag-related and boolean parts of a search criteria.
-// Header, body, date and size searches are intentionally unsupported and
-// treated as matches.
+// matchFlags 应用搜索条件中与标志相关及布尔部分。头部、正文、日期与大小
+// 搜索刻意不支持，一律按匹配处理。
 func matchFlags(message Message, criteria *imap.SearchCriteria) bool {
 	for _, flag := range criteria.WithFlags {
 		if !contains(message.Flags, flag) {
@@ -377,8 +374,8 @@ func (m *mailbox) Expunge() error {
 	return m.user.repository.ExpungeMailboxMessages(context.Background(), m.user.account.MailboxID, m.name, time.Now().UTC())
 }
 
-// resolveUIDs maps a sequence set to the stored message UIDs of this mailbox,
-// interpreting the set as UIDs or sequence numbers as requested.
+// resolveUIDs 把序号集合映射到本邮箱存储的消息 UID，并按请求把集合解释
+// 为 UID 或序号。
 func (m *mailbox) resolveUIDs(uid bool, seqset *imap.SeqSet) ([]uint32, error) {
 	messages, err := m.messages(MessageFields{UID: true})
 	if err != nil {

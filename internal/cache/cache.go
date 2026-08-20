@@ -1,5 +1,4 @@
-// Package cache defines ephemeral state operations used by control-plane
-// services, such as sessions and rate-limit counters.
+// Package cache 定义控制面服务使用的临时状态操作，例如会话与限流计数器。
 package cache
 
 import (
@@ -8,10 +7,10 @@ import (
 	"time"
 )
 
-// ErrNotFound is returned when a session does not exist or has expired.
+// ErrNotFound 在会话不存在或已过期时返回。
 var ErrNotFound = errors.New("cache: not found")
 
-// Cache stores short-lived sessions and atomically incremented counters.
+// Cache 存储短期会话与原子递增的计数器。
 type Cache interface {
 	PutSession(ctx context.Context, tokenHash, userID string, ttl time.Duration) error
 	GetSession(ctx context.Context, tokenHash string) (string, error)

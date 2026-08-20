@@ -20,7 +20,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// This fails if the partial active-batch index is removed.
+// 若部分活跃批次索引被移除，此测试将失败。
 func TestDatabaseEnforcesOneActiveBatchPerUser(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
@@ -196,8 +196,8 @@ func TestWithTxRollsBackBatchInsertion(t *testing.T) {
 	}
 }
 
-// This fails if GetUserForUpdate regresses to a read-only SELECT: a second
-// transaction would enter before the first transaction releases the user lock.
+// 若 GetUserForUpdate 退化为只读 SELECT，此测试将失败：第二个事务会在
+// 第一个事务释放用户锁之前进入。
 func TestGetUserForUpdateSerializesConcurrentTransactions(t *testing.T) {
 	db := openTestStore(t)
 	db.db.SetMaxOpenConns(2)
@@ -383,9 +383,8 @@ func TestMigrationDropsFormalLifetimeIndexFromVersion004Database(t *testing.T) {
 	}
 }
 
-// This checks observable cascade behavior after each statement is forced onto
-// a newly opened connection. A connection-local foreign_keys PRAGMA is not
-// enough to make this pass.
+// 本测试在每条语句都被强制落到新建连接后，检查可观察的级联行为。仅靠
+// 连接级 foreign_keys PRAGMA 不足以通过。
 func TestStoreEnforcesForeignKeysAfterConnectionReplacement(t *testing.T) {
 	db := openTestStore(t)
 	db.db.SetMaxIdleConns(0)
@@ -1419,8 +1418,7 @@ func assertActivationKinds(t *testing.T, database *sql.DB) {
 		id   string
 		kind domain.ActivationCodeKind
 	}{
-		// "formal" is no longer issued, but the schema must keep accepting
-		// rows created before that kind was retired.
+		// “formal” 已不再签发，但 schema 必须继续接受该类型退役前创建的行。
 		{id: "new-formal-code", kind: "formal"},
 		{id: "new-unit-code", kind: domain.ActivationCodeUnit},
 	} {

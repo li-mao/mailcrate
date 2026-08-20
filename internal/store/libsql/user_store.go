@@ -13,6 +13,8 @@ import (
 	"github.com/limao/mailcrate/internal/store"
 )
 
+// GetUserByUsername 通过 SQLite 大小写不敏感的用户名索引查找账号。调用方
+// 在此边界前同样应规范化用户名。
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
 		SELECT id, username, password_hash, role, created_at
@@ -20,7 +22,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (domain.
 	`, username))
 }
 
-// GetUserByID finds the account associated with an authenticated session.
+// GetUserByID 查找与已认证会话关联的账号。
 func (s *Store) GetUserByID(ctx context.Context, id string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
 		SELECT id, username, password_hash, role, created_at
@@ -28,8 +30,8 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (domain.User, error)
 	`, id))
 }
 
-// CreateUserIfAbsent atomically creates a bootstrap account by normalized
-// username. A conflict returns the existing account without changing it.
+// CreateUserIfAbsent 按规范化用户名原子地创建 bootstrap 账号。发生冲突时
+// 返回现有账号且不做任何修改。
 func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domain.User, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -61,8 +63,7 @@ func (s *Store) CreateUserIfAbsent(ctx context.Context, user domain.User) (domai
 	return persisted, rows == 1, nil
 }
 
-// GetUserByExternalIdentity resolves the account linked to a federated
-// identity such as a GitHub account.
+// GetUserByExternalIdentity 解析与联邦身份（如 GitHub 账号）绑定的账号。
 func (s *Store) GetUserByExternalIdentity(ctx context.Context, provider, subject string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `
 		SELECT u.id, u.username, u.password_hash, u.role, u.created_at
@@ -72,11 +73,9 @@ func (s *Store) GetUserByExternalIdentity(ctx context.Context, provider, subject
 	`, provider, subject))
 }
 
-// LinkExternalIdentity atomically creates the suggested account and the
-// identity binding, then returns whichever account the identity resolves to.
-// Every insert is conflict-idempotent, so concurrent callers for the same
-// GitHub account converge on one user; the final read follows the identity,
-// never the suggested username.
+// LinkExternalIdentity 原子地创建建议账号与身份绑定，然后返回身份实际解析
+// 到的账号。所有插入均为冲突幂等，因此同一 GitHub 账号的并发调用最终收敛
+// 到同一用户；最终读取跟随身份而非建议用户名。
 func (s *Store) LinkExternalIdentity(ctx context.Context, provider, subject string, user domain.User) (domain.User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -118,7 +117,7 @@ func (s *Store) LinkExternalIdentity(ctx context.Context, provider, subject stri
 	return persisted, nil
 }
 
-// ListAdminUsers returns only account and current batch runtime metadata.
+// ListAdminUsers 仅返回账号与当前批次的运行时元数据。
 func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset int, query string) ([]store.AdminUserMetadata, bool, int, error) {
 	if limit < 1 {
 		limit = 1
@@ -212,8 +211,8 @@ func optionalString(value *string) any {
 	return *value
 }
 
-// DatabaseStats counts rows across the main tables and reports the physical
-// database size when the SQLite page pragmas are available.
+// DatabaseStats 统计各主表的行数，并在 SQLite page pragma 可用时报告
+// 数据库物理大小。
 func (s *Store) DatabaseStats(ctx context.Context) (store.DatabaseStats, error) {
 	var stats store.DatabaseStats
 	var pageCount, pageSize int64
@@ -244,7 +243,7 @@ func (s *Store) DatabaseStats(ctx context.Context) (store.DatabaseStats, error) 
 	return stats, nil
 }
 
-// SetTOTPSecret upserts the TOTP enrollment for a user.
+// SetTOTPSecret 新增或更新用户的 TOTP 绑定。
 func (s *Store) SetTOTPSecret(ctx context.Context, userID, secret string, confirmed bool, createdAt time.Time) error {
 	confirmedValue := 0
 	if confirmed {
@@ -264,7 +263,7 @@ func (s *Store) SetTOTPSecret(ctx context.Context, userID, secret string, confir
 	return nil
 }
 
-// GetTOTPSecret returns the enrollment and confirmation state of a user.
+// GetTOTPSecret 返回用户的绑定与确认状态。
 func (s *Store) GetTOTPSecret(ctx context.Context, userID string) (string, bool, error) {
 	var secret string
 	var confirmed int
@@ -280,7 +279,7 @@ func (s *Store) GetTOTPSecret(ctx context.Context, userID string) (string, bool,
 	return secret, confirmed == 1, nil
 }
 
-// DeleteTOTPSecret disables two-factor authentication for a user.
+// DeleteTOTPSecret 关闭用户的双因素认证。
 func (s *Store) DeleteTOTPSecret(ctx context.Context, userID string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = ?`, userID); err != nil {
 		return fmt.Errorf("delete totp secret: %w", err)

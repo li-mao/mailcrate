@@ -155,8 +155,6 @@ func (t transaction) UpdateMailboxPassword(ctx context.Context, mailboxID, passw
 	return nil
 }
 
-// InsertAuditEvent records one security-relevant action. Metadata must not
-// contain credentials, plaintext codes, or message content.
 func scanMailbox(row rowScanner) (domain.Mailbox, error) {
 	var mailbox domain.Mailbox
 	var createdAt int64

@@ -86,9 +86,8 @@ var migrations = []migration{
 	{version: unitDayCapacityMigrationVersion, sql: unitDayCapacityMigration},
 }
 
-// Migrate applies the versioned control-plane schema. Each attempt obtains an
-// immediate SQLite write lock before it creates or reads the migration ledger,
-// so concurrent control-plane instances cannot observe an unrecorded schema.
+// Migrate 应用带版本号的控制面 schema。每次尝试在创建或读取迁移台账前先
+// 获取 SQLite 立即写锁，因此并发控制面实例不会观察到未记录的 schema。
 func Migrate(ctx context.Context, db *sql.DB, local bool) error {
 	for attempt := 0; attempt < 5; attempt++ {
 		err := migrateOnce(ctx, db, local)

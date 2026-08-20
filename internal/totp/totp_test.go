@@ -7,7 +7,7 @@ import (
 )
 
 func TestCodeMatchesRFC6238SHA1Vectors(t *testing.T) {
-	// RFC 6238 Appendix B test secret "12345678901234567890".
+	// RFC 6238 附录 B 测试密钥 "12345678901234567890"。
 	const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 	vectors := []struct {
 		at   time.Time

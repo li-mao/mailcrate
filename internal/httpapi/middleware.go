@@ -28,7 +28,7 @@ func (r *statusRecorder) WriteHeader(status int) {
 	r.ResponseWriter.WriteHeader(status)
 }
 
-// countRequests records every request method and status as a counter metric.
+// countRequests 把每个请求的方法与状态记录为计数器指标。
 func countRequests(registry *metrics.Metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		recorder := &statusRecorder{ResponseWriter: response, status: http.StatusOK}
