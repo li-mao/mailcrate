@@ -70,17 +70,18 @@ func TestDeliverRejectsRecipientFromAnotherBatch(t *testing.T) {
 	}
 }
 
-func TestDeliverRejectsAttachments(t *testing.T) {
+func TestDeliverAcceptsMessageWithAttachment(t *testing.T) {
 	repository := &memoryRepository{accounts: map[string]Account{
 		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
 		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
 	}}
+	repository.quota = trialQuota()
 	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
 	raw := []byte("Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nhello\r\n--x\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\n\r\nPDF\r\n--x--\r\n")
 
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test"}, raw)
-	if !errors.Is(err, ErrInvalidMessage) || len(repository.deliveries) != 0 {
-		t.Fatalf("Deliver error = %v, deliveries = %#v", err, repository.deliveries)
+	if err != nil || len(repository.deliveries) != 1 {
+		t.Fatalf("Deliver error = %v, deliveries = %#v, want one accepted delivery", err, repository.deliveries)
 	}
 }
 

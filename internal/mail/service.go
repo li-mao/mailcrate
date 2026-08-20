@@ -1,14 +1,9 @@
 package mail
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
-	"mime/multipart"
-	netmail "net/mail"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -106,9 +101,6 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 		return ErrSenderMismatch
 	}
 	if len(recipients) == 0 || len(recipients) > 4 || len(raw) == 0 || len(raw) > 16*1024 {
-		return ErrInvalidMessage
-	}
-	if !validMIME(raw) {
 		return ErrInvalidMessage
 	}
 	resolved := make([]string, 0, len(recipients))
@@ -229,69 +221,3 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 }
 
 func normalizeAddress(address string) string { return strings.ToLower(strings.TrimSpace(address)) }
-
-func validMIME(raw []byte) bool {
-	message, err := netmail.ReadMessage(bytes.NewReader(raw))
-	if err != nil {
-		return false
-	}
-	return !hasAttachment(message.Header, message.Body)
-}
-
-// headerReader 由 net/mail.Header 与 textproto.MIMEHeader 共同满足。
-type headerReader interface {
-	Get(string) string
-}
-
-// hasAttachment 报告 MIME 树是否包含附件：带有附件处置或 filename/name
-// 参数的部件。消息结构本身不受限制；只要没有任何部件是附件，任意
-// multipart 嵌套都允许。
-func hasAttachment(header headerReader, body io.Reader) bool {
-	if isAttachmentHeader(header) {
-		return true
-	}
-	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
-	if err != nil || !strings.HasPrefix(strings.ToLower(mediaType), "multipart/") {
-		return false
-	}
-	boundary := params["boundary"]
-	if boundary == "" {
-		return true
-	}
-	reader := multipart.NewReader(body, boundary)
-	for {
-		part, err := reader.NextPart()
-		if err == io.EOF {
-			return false
-		}
-		if err != nil {
-			return true
-		}
-		if hasAttachment(part.Header, part) {
-			return true
-		}
-	}
-}
-
-func isAttachmentHeader(header headerReader) bool {
-	disposition := strings.ToLower(strings.TrimSpace(header.Get("Content-Disposition")))
-	if disposition == "attachment" || strings.HasPrefix(disposition, "attachment;") {
-		return true
-	}
-	if _, params, err := mime.ParseMediaType(disposition); err == nil {
-		if _, ok := params["filename"]; ok {
-			return true
-		}
-	}
-	_, params, err := mime.ParseMediaType(header.Get("Content-Type"))
-	if err != nil {
-		return false
-	}
-	if _, ok := params["filename"]; ok {
-		return true
-	}
-	if _, ok := params["name"]; ok {
-		return true
-	}
-	return false
-}

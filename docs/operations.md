@@ -190,7 +190,7 @@ Promotional or affiliate features remain isolated from mailbox data and must
 not disclose addresses, usage history, message metadata, or content.
 
 The protocol layer implements STARTTLS/IMAPS certificates, sender and
-same-batch recipient authorization, attachment rejection, size and connection
-bounds, quotas, expiry boundaries, shared storage, and Thunderbird-style
-interoperability tests. Treat any future change to these areas with the same
-threat-model and verification review.
+same-batch recipient authorization, size and connection bounds, quotas, expiry
+boundaries, shared storage, and Thunderbird-style interoperability tests.
+Treat any future change to these areas with the same threat-model and
+verification review.

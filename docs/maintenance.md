@@ -21,6 +21,10 @@
 - `internal/domain`：持久化实体与密码/TOTP 原语。
 - `internal/shanghai`：Asia/Shanghai 业务日工具（全项目唯一时区来源）。
 
+邮件存储：整封邮件（头部、正文、附件字节）作为一个 BLOB 存入
+`messages.raw_message`，文件夹归属在 `mailbox_messages`；**没有独立的文件
+存储**。16 KiB 原始大小上限保证单条记录有界，这也是唯一的“附件”约束。
+
 ## 2. 数据库与迁移（不可逆红线）
 
 - 迁移文件是升级历史，**不可修改**。改 schema 只能新增下一个版本号 SQL：
@@ -97,8 +101,8 @@
     `Raw`；不要改回无条件全量加载；
   - copy/move 保留 flags 与内部日期并分配新 UID，move 同事务删源；
   - expunge 后清理同批次无引用的原始消息行。
-- SMTP：投递前校验收件人同批次、每封 ≤16 KiB、≤4 收件人、拒绝附件
-  （disposition 或 filename/name 参数），正文结构任意但不得含附件。
+- SMTP：投递前校验收件人同批次、每封 ≤16 KiB、≤4 收件人；不做 MIME/附件
+  检查，正文（含附件字节）原样入库。
 - 任何协议改动后**必须**跑 `go test ./tests/interop`（真实客户端按
   Thunderbird 行为走完整流程）。
 
@@ -173,3 +177,6 @@ make deploy          # 构建 → 打包 → 本地冒烟 → 上传（rsync -z�
   前确认数据兼容。
 - 未跟踪目录 `web/dist.stale-20260809/` 为历史构建备份，确认无用后删除，
   不要提交。
+- 2026-08-20：按“仅大小限制”决策（方案 B）移除了 MIME/附件检查，测试与
+  文档已同步。若未来恢复“拒绝附件”，必须同时覆盖 SMTP 投递与 IMAP APPEND
+  两条写入路径，不能只查一处。

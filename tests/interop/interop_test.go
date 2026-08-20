@@ -42,8 +42,7 @@ func TestThunderbirdStyleProtocolSession(t *testing.T) {
 		domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3})
 	smtpAddr, imapAddr := serveInteropProtocols(t, mailService, store)
 
-	sendInteropMail(t, smtpAddr, true)
-	sendInteropMail(t, smtpAddr, false)
+	sendInteropMail(t, smtpAddr)
 
 	c := loginInteropIMAP(t, imapAddr, recipientAddress)
 	defer c.Logout()
@@ -151,7 +150,7 @@ func TestThunderbirdStyleProtocolSession(t *testing.T) {
 
 }
 
-func sendInteropMail(t *testing.T, addr string, expectSuccess bool) {
+func sendInteropMail(t *testing.T, addr string) {
 	t.Helper()
 	conn, err := smtp.Dial(addr)
 	if err != nil {
@@ -171,29 +170,17 @@ func sendInteropMail(t *testing.T, addr string, expectSuccess bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var raw string
-	if expectSuccess {
-		raw = "Subject: Hello from Thunderbird\r\n" +
-			"Content-Type: multipart/alternative; boundary=alt\r\n\r\n" +
-			"--alt\r\nContent-Type: text/plain\r\n\r\nHello from Thunderbird\r\n" +
-			"--alt\r\nContent-Type: text/html\r\n\r\n<p>Hello from Thunderbird</p>\r\n" +
-			"--alt--\r\n"
-	} else {
-		raw = "Subject: With attachment\r\n" +
-			"Content-Type: multipart/mixed; boundary=mix\r\n\r\n" +
-			"--mix\r\nContent-Type: text/plain\r\n\r\nbody\r\n" +
-			"--mix\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\n\r\nPDF\r\n" +
-			"--mix--\r\n"
-	}
+	raw := "Subject: Hello from Thunderbird\r\n" +
+		"Content-Type: multipart/alternative; boundary=alt\r\n\r\n" +
+		"--alt\r\nContent-Type: text/plain\r\n\r\nHello from Thunderbird\r\n" +
+		"--alt\r\nContent-Type: text/html\r\n\r\n<p>Hello from Thunderbird</p>\r\n" +
+		"--alt--\r\n"
 	if _, err := io.WriteString(writer, raw); err != nil {
 		t.Fatal(err)
 	}
 	err = writer.Close()
-	if expectSuccess && err != nil {
-		t.Fatalf("valid message rejected: %v", err)
-	}
-	if !expectSuccess && err == nil {
-		t.Fatal("message with attachment was accepted")
+	if err != nil {
+		t.Fatalf("message delivery failed: %v", err)
 	}
 }
 
