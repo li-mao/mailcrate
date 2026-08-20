@@ -157,11 +157,12 @@ batch, and purpose. It cannot be refunded, moved, or repurposed. Disable unused
 codes when distribution is cancelled or exposure is suspected.
 
 Mailbox capacity is limited to 99 added units, for 500 mailboxes total. Sending
-capacity may add at most three layers per covered date. A same-day redemption
-raises the remaining quota without clearing prior use. SMTP quotas are enforced
-in Redis (trial hourly/lifetime and formal hourly/daily) with compensation on
-storage failure and a periodic reconciliation worker; only advertise limits
-that match these enforced values.
+capacity may add at most two layers per covered date (the `MAX_SENDING_MULTIPLIER`
+cap minus one; default 3 gives a maximum 3x total multiplier). A same-day
+redemption raises the remaining quota without clearing prior use. SMTP quotas
+are enforced in Redis (trial hourly/lifetime and formal hourly/daily) with
+compensation on storage failure and a periodic reconciliation worker; only
+advertise limits that match these enforced values.
 
 ## Audit, Logs, and Alerts
 

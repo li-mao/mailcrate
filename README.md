@@ -50,8 +50,9 @@ SMTP/IMAP 流程，改动协议相关代码后务必跑 `go test ./tests/interop
 ## 维护说明
 
 - 这是个人维护的公益项目，以“简单、可读、低维护”为优先；一般不做大功能升级。
-- 代码分层：`internal/service`（业务）、`internal/store/libsql`（持久化）、
-  `internal/httpapi`（Web API）、`internal/protocol/*`（SMTP/IMAP 适配）。
+- 代码分层：`internal/service`（业务）、`internal/store/libsql`（持久化，按
+  mail/user/batch/audit/capacity 域分文件）、`internal/httpapi`（Web API）、
+  `internal/protocol/*`（SMTP/IMAP 适配）。
 - 数据库变更：在 `internal/store/libsql/migrations/` 新增下一个版本号 SQL，
   并在 `migrate.go` 注册；迁移文件不可修改历史版本。
 - 正式版可免费一键升级；盈利点是加量单位兑换码（管理员生成后线下售卖）的
