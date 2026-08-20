@@ -35,7 +35,7 @@ function goConsole() {
 
     <section class="panel help-intro">
       <p class="eyebrow">说明</p>
-      <p>网页端只负责账号、邮箱与额度管理，<strong>不提供邮件阅读</strong>。收发测试邮件请使用邮件客户端，并通过 SMTP/IMAP 完成；目前仅支持同批次邮箱之间互发互收、无附件的纯文本邮件。</p>
+      <p>网页端只负责账号、邮箱与额度管理，<strong>不提供邮件阅读</strong>。收发测试邮件请使用邮件客户端，并通过 SMTP/IMAP 完成；支持同批次邮箱之间互发互收与任意邮件格式（含附件），单封原始邮件不超过 16 KiB。</p>
     </section>
 
     <section class="panel" aria-labelledby="thunderbird-title">
