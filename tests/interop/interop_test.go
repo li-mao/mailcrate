@@ -3,7 +3,6 @@
 package interop
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"io"
@@ -15,8 +14,8 @@ import (
 	"time"
 
 	miniredis "github.com/alicebob/miniredis/v2"
-	"github.com/emersion/go-imap"
-	"github.com/emersion/go-imap/client"
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
 	rediscache "github.com/limao/mailcrate/internal/cache/redis"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/mail"
@@ -33,124 +32,162 @@ const (
 )
 
 func TestThunderbirdStyleProtocolSession(t *testing.T) {
-	store, dbPath := openInteropStore(t)
-	seedInteropData(t, dbPath)
-	redisCache, _ := openInteropRedis(t)
-	defer redisCache.Close()
+	_, smtpAddr, imapAddr := startInteropServices(t)
 
-	mailService := mail.NewService(store, redisCache, time.Now,
-		domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3})
-	smtpAddr, imapAddr := serveInteropProtocols(t, mailService, store)
-
-	sendInteropMail(t, smtpAddr)
+	sendInteropMail(t, smtpAddr, recipientAddress)
 
 	c := loginInteropIMAP(t, imapAddr, recipientAddress)
-	defer c.Logout()
 
 	mailboxes := listInteropMailboxes(t, c)
 	if len(mailboxes) != 3 {
 		t.Fatalf("mailboxes = %v, want INBOX/Sent/Trash", mailboxes)
 	}
 
-	status, err := c.Select("INBOX", false)
+	status, err := c.Select("INBOX", nil).Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Messages != 1 {
-		t.Fatalf("INBOX messages = %d, want 1", status.Messages)
+	if status.NumMessages != 1 {
+		t.Fatalf("INBOX messages = %d, want 1", status.NumMessages)
 	}
 
-	headerSection := &imap.BodySectionName{
+	headerSection := &imap.FetchItemBodySection{
+		Specifier:    imap.PartSpecifierHeader,
 		Peek:         true,
-		BodyPartName: imap.BodyPartName{Specifier: imap.HeaderSpecifier, Fields: []string{"Subject"}},
+		HeaderFields: []string{"Subject"},
 	}
-	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchBodyStructure, imap.FetchRFC822Size, headerSection.FetchItem()}
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(1, 0)
-	messages := make(chan *imap.Message, 2)
-	done := make(chan error, 1)
-	go func() { done <- c.Fetch(seqset, items, messages) }()
-	var fetched *imap.Message
-	for message := range messages {
-		fetched = message
-	}
-	if err := <-done; err != nil {
+	seqSet := imap.SeqSet{}
+	seqSet.AddRange(1, 0)
+	messages, err := c.Fetch(seqSet, &imap.FetchOptions{
+		Envelope:      true,
+		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
+		RFC822Size:    true,
+		BodySection:   []*imap.FetchItemBodySection{headerSection},
+	}).Collect()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if fetched == nil || fetched.Envelope == nil || fetched.Envelope.Subject != "Hello from Thunderbird" {
-		t.Fatalf("fetched envelope = %#v", fetched)
+	if len(messages) != 1 {
+		t.Fatalf("fetched messages = %d, want 1", len(messages))
+	}
+	fetched := messages[0]
+	if fetched.Envelope == nil || fetched.Envelope.Subject != "Hello from Thunderbird" {
+		t.Fatalf("fetched envelope = %#v", fetched.Envelope)
 	}
 	if fetched.BodyStructure == nil {
 		t.Fatal("body structure missing")
 	}
-	header := fetchBodySections(t, c, seqset, []imap.FetchItem{headerSection.FetchItem()})
+	header := string(fetched.FindBodySection(headerSection))
 	if !strings.Contains(header, "Hello from Thunderbird") {
 		t.Fatalf("header section = %q", header)
 	}
 
-	if err := c.Store(seqset, imap.FormatFlagsOp(imap.AddFlags, false), []interface{}{imap.SeenFlag}, nil); err != nil {
+	storeCommand := c.Store(seqSet, &imap.StoreFlags{
+		Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen},
+	}, nil)
+	if err := storeCommand.Close(); err != nil {
 		t.Fatal(err)
 	}
-	flags := fetchInteropFlags(t, c, seqset)
-	if len(flags) != 1 || flags[0] != imap.SeenFlag {
+	flags := fetchInteropFlags(t, c, seqSet)
+	if len(flags) != 1 || flags[0] != imap.FlagSeen {
 		t.Fatalf("flags after STORE = %v", flags)
 	}
 
-	if err := c.Copy(seqset, "Sent"); err != nil {
+	if _, err := c.Copy(seqSet, "Sent").Wait(); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := c.Select("Sent", false)
+	sent, err := c.Select("Sent", nil).Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent.Messages != 1 {
-		t.Fatalf("Sent after COPY = %d, want 1", sent.Messages)
+	if sent.NumMessages != 1 {
+		t.Fatalf("Sent after COPY = %d, want 1", sent.NumMessages)
 	}
 
-	if _, err := c.Select("INBOX", false); err != nil {
+	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Move(seqset, "Trash"); err != nil {
+	if _, err := c.Move(seqSet, "Trash").Wait(); err != nil {
 		t.Fatal(err)
 	}
-	trash, err := c.Select("Trash", false)
+	trash, err := c.Select("Trash", nil).Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trash.Messages != 1 {
-		t.Fatalf("Trash after MOVE = %d, want 1", trash.Messages)
+	if trash.NumMessages != 1 {
+		t.Fatalf("Trash after MOVE = %d, want 1", trash.NumMessages)
 	}
 
-	if _, err := c.Select("INBOX", false); err != nil {
+	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Store(seqset, imap.FormatFlagsOp(imap.AddFlags, false), []interface{}{imap.DeletedFlag}, nil); err != nil {
+	deleteCommand := c.Store(seqSet, &imap.StoreFlags{
+		Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted},
+	}, nil)
+	if err := deleteCommand.Close(); err != nil {
 		t.Fatal(err)
 	}
-	expunged := make(chan uint32, 2)
-	go func() {
-		for range expunged {
-		}
-	}()
-	if err := c.Expunge(expunged); err != nil {
+	expungeCommand := c.Expunge()
+	if err := expungeCommand.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	sentCopy := []byte("Subject: Sent copy\r\n\r\nappended body")
-	if err := c.Append("Sent", []string{imap.SeenFlag}, time.Now(), bytes.NewReader(sentCopy)); err != nil {
+	appendCommand := c.Append("Sent", int64(len(sentCopy)), &imap.AppendOptions{
+		Flags: []imap.Flag{imap.FlagSeen},
+		Time:  time.Now(),
+	})
+	if _, err := appendCommand.Write(sentCopy); err != nil {
 		t.Fatal(err)
 	}
-	sent, err = c.Select("Sent", false)
+	if err := appendCommand.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendCommand.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	sent, err = c.Select("Sent", nil).Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent.Messages != 2 {
-		t.Fatalf("Sent after APPEND = %d, want 2", sent.Messages)
+	if sent.NumMessages != 2 {
+		t.Fatalf("Sent after APPEND = %d, want 2", sent.NumMessages)
 	}
-
 }
 
-func sendInteropMail(t *testing.T, addr string) {
+func TestSmtpAcceptsManySameBatchRecipients(t *testing.T) {
+	store, smtpAddr, _ := startInteropServices(t)
+	recipients := []string{
+		recipientAddress, "r2@interop.test", "r3@interop.test", "r4@interop.test", "r5@interop.test",
+	}
+	sendInteropMail(t, smtpAddr, recipients...)
+
+	for _, mailbox := range []string{"recipient-box", "r2-box", "r3-box", "r4-box", "r5-box"} {
+		messages, err := store.ListMailboxMessages(context.Background(), mailbox, "INBOX",
+			imapserver.MessageFields{UID: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(messages) != 1 {
+			t.Fatalf("mailbox %s INBOX messages = %d, want 1", mailbox, len(messages))
+		}
+	}
+}
+
+func startInteropServices(t *testing.T) (*libsql.Store, string, string) {
+	t.Helper()
+	store, dbPath := openInteropStore(t)
+	seedInteropData(t, dbPath)
+	redisCache, _ := openInteropRedis(t)
+	t.Cleanup(func() { _ = redisCache.Close() })
+
+	mailService := mail.NewService(store, redisCache, time.Now,
+		domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3})
+	smtpAddr, imapAddr := serveInteropProtocols(t, mailService, store)
+	return store, smtpAddr, imapAddr
+}
+
+func sendInteropMail(t *testing.T, addr string, recipients ...string) {
 	t.Helper()
 	conn, err := smtp.Dial(addr)
 	if err != nil {
@@ -163,8 +200,10 @@ func sendInteropMail(t *testing.T, addr string) {
 	if err := conn.Mail(senderAddress); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Rcpt(recipientAddress); err != nil {
-		t.Fatal(err)
+	for _, recipient := range recipients {
+		if err := conn.Rcpt(recipient); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writer, err := conn.Data()
 	if err != nil {
@@ -184,65 +223,42 @@ func sendInteropMail(t *testing.T, addr string) {
 	}
 }
 
-func loginInteropIMAP(t *testing.T, addr, address string) *client.Client {
+func loginInteropIMAP(t *testing.T, addr, address string) *imapclient.Client {
 	t.Helper()
-	c, err := client.Dial(addr)
+	c, err := imapclient.DialInsecure(addr, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Login(address, interopPassword); err != nil {
+	t.Cleanup(func() { _ = c.Close() })
+	if err := c.Login(address, interopPassword).Wait(); err != nil {
 		t.Fatal(err)
 	}
 	return c
 }
 
-func listInteropMailboxes(t *testing.T, c *client.Client) []string {
+func listInteropMailboxes(t *testing.T, c *imapclient.Client) []string {
 	t.Helper()
-	ch := make(chan *imap.MailboxInfo, 4)
-	if err := c.List("", "*", ch); err != nil {
+	mailboxes, err := c.List("", "*", nil).Collect()
+	if err != nil {
 		t.Fatal(err)
 	}
 	result := make([]string, 0)
-	for info := range ch {
-		result = append(result, info.Name)
+	for _, mailbox := range mailboxes {
+		result = append(result, mailbox.Mailbox)
 	}
 	return result
 }
 
-func fetchBodySections(t *testing.T, c *client.Client, seqset *imap.SeqSet, items []imap.FetchItem) string {
+func fetchInteropFlags(t *testing.T, c *imapclient.Client, seqSet imap.SeqSet) []imap.Flag {
 	t.Helper()
-	messages := make(chan *imap.Message, 2)
-	done := make(chan error, 1)
-	go func() { done <- c.Fetch(seqset, items, messages) }()
-	var builder strings.Builder
-	for message := range messages {
-		for _, literal := range message.Body {
-			raw, err := io.ReadAll(literal)
-			if err != nil {
-				t.Fatal(err)
-			}
-			builder.Write(raw)
-		}
-	}
-	if err := <-done; err != nil {
+	messages, err := c.Fetch(seqSet, &imap.FetchOptions{Flags: true}).Collect()
+	if err != nil {
 		t.Fatal(err)
 	}
-	return builder.String()
-}
-
-func fetchInteropFlags(t *testing.T, c *client.Client, seqset *imap.SeqSet) []string {
-	t.Helper()
-	messages := make(chan *imap.Message, 2)
-	done := make(chan error, 1)
-	go func() { done <- c.Fetch(seqset, []imap.FetchItem{imap.FetchFlags}, messages) }()
-	var flags []string
-	for message := range messages {
-		flags = message.Flags
+	if len(messages) == 0 {
+		return nil
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	return flags
+	return messages[0].Flags
 }
 
 func openInteropStore(t *testing.T) (*libsql.Store, string) {
@@ -281,6 +297,14 @@ func seedInteropData(t *testing.T, dbPath string) {
 			[]any{"sender-box", "interop-batch", "sender", senderAddress, hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
 		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			[]any{"recipient-box", "interop-batch", "recipient", recipientAddress, hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
+		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"r2-box", "interop-batch", "r2", "r2@interop.test", hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
+		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"r3-box", "interop-batch", "r3", "r3@interop.test", hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
+		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"r4-box", "interop-batch", "r4", "r4@interop.test", hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
+		{`INSERT INTO mailboxes (id, batch_id, local_part, address, password_hash, password_plaintext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			[]any{"r5-box", "interop-batch", "r5", "r5@interop.test", hash, interopPassword, createdAt.UnixNano(), expiresAt.UnixNano()}},
 	}
 	for _, statement := range statements {
 		if _, err := raw.Exec(statement.query, statement.args...); err != nil {
@@ -311,8 +335,7 @@ func serveInteropProtocols(t *testing.T, mailService *mail.Service, store *libsq
 	go func() { _ = smtpServer.Serve(smtpListener) }()
 	t.Cleanup(func() { _ = smtpServer.Close() })
 
-	imapServer := imapserver.NewServer(mailService, store)
-	imapServer.AllowInsecureAuth = true
+	imapServer := imapserver.NewServer(mailService, store, nil)
 	imapListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

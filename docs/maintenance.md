@@ -100,6 +100,9 @@
 ## 7. 协议层注意点
 
 - IMAP：
+  - 服务器基于 go-imap/v2（`imapserver` 会话实现见
+    `internal/protocol/imapserver/session.go`），测试为 wire 级，需要本地
+    监听端口；
   - `UIDNEXT = max(uid) + 1`（expunge 后不回落），空文件夹为 1；
   - 消息列表按需取列（`MessageFields`），只有请求 Envelope/Body 等才加载
     `Raw`；不要改回无条件全量加载；
@@ -184,3 +187,6 @@ make deploy          # 构建 → 打包 → 本地冒烟 → 上传（rsync -z�
 - 2026-08-20：按“仅大小限制”决策（方案 B）移除了 MIME/附件检查，测试与
   文档已同步。若未来恢复“拒绝附件”，必须同时覆盖 SMTP 投递与 IMAP APPEND
   两条写入路径，不能只查一处。
+- 2026-08-20：IMAP 服务器从 go-imap v1 迁移到 go-imap/v2（v1 已停止维护）。
+  迁移同时修正了 SMTP `MaxRecipients` 未真正放开的遗留问题（库层仍限 4
+  个收件人），并新增 interop 多收件人回归测试。

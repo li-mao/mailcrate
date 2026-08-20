@@ -1,184 +1,143 @@
 package imapserver
 
 import (
-	"context"
 	"testing"
 	"time"
 
-	"github.com/emersion/go-imap"
-	"github.com/emersion/go-imap/backend"
-	"github.com/limao/mailcrate/internal/mail"
+	"github.com/emersion/go-imap/v2"
 )
 
-type flagCall struct {
-	mailboxID string
-	folder    string
-	uids      []uint32
-	op        imap.FlagsOp
-	flags     []string
+func TestStoreAddsFlagsResolvingUIDs(t *testing.T) {
+	repository := &fakeRepository{messages: inboxMessages()}
+	addr := startTestServer(t, repository)
+	client := connectAndLogin(t, addr)
+	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	command := client.Store(imap.UIDSetNum(5), &imap.StoreFlags{
+		Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen},
+	}, nil)
+	if err := command.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.flagCalls) != 1 {
+		t.Fatalf("flag calls = %d, want 1", len(repository.flagCalls))
+	}
+	call := repository.flagCalls[0]
+	if len(call.uids) != 1 || call.uids[0] != 5 || call.op != FlagsOpAdd || call.flags[0] != "\\Seen" {
+		t.Fatalf("flag call = %#v, want uid 5 add \\Seen", call)
+	}
 }
 
-type copyCall struct {
-	mailboxID string
-	source    string
-	dest      string
-	uids      []uint32
+func TestCopyAndMoveResolveUIDs(t *testing.T) {
+	repository := &fakeRepository{messages: inboxMessages()}
+	addr := startTestServer(t, repository)
+	client := connectAndLogin(t, addr)
+	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := client.Copy(imap.SeqSetNum(1, 2), "Sent").Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.copyCalls) != 1 || repository.copyCalls[0].dest != "Sent" ||
+		len(repository.copyCalls[0].uids) != 2 {
+		t.Fatalf("copy calls = %#v, want two uids to Sent", repository.copyCalls)
+	}
+
+	if _, err := client.Move(imap.SeqSetNum(2), "Trash").Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.moveCalls) != 1 || repository.moveCalls[0].dest != "Trash" ||
+		len(repository.moveCalls[0].uids) != 1 || repository.moveCalls[0].uids[0] != 5 {
+		t.Fatalf("move calls = %#v, want uid 5 to Trash", repository.moveCalls)
+	}
 }
 
-var _ backend.MoveMailbox = (*mailbox)(nil)
+func TestExpungeDeletesFlaggedMessages(t *testing.T) {
+	repository := &fakeRepository{messages: map[string][]Message{
+		"mailbox-1|INBOX": {
+			{UID: 1, Flags: []string{"\\Deleted"}},
+			{UID: 2, Flags: nil},
+		},
+	}}
+	addr := startTestServer(t, repository)
+	client := connectAndLogin(t, addr)
+	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
 
-func (r *fakeRepository) UpdateMailboxMessageFlags(_ context.Context, mailboxID, folder string, uids []uint32, op imap.FlagsOp, flags []string, _ time.Time) error {
-	r.flagCalls = append(r.flagCalls, flagCall{mailboxID: mailboxID, folder: folder, uids: append([]uint32(nil), uids...), op: op, flags: append([]string(nil), flags...)})
-	return nil
+	command := client.Expunge()
+	if err := command.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.expunges) != 1 || repository.expunges[0] != "INBOX" {
+		t.Fatalf("expunges = %v, want [INBOX]", repository.expunges)
+	}
 }
 
-func (r *fakeRepository) CopyMailboxMessages(_ context.Context, mailboxID, source string, uids []uint32, dest string, _ time.Time) error {
-	r.copyCalls = append(r.copyCalls, copyCall{mailboxID: mailboxID, source: source, dest: dest, uids: append([]uint32(nil), uids...)})
-	return nil
-}
+func TestAppendStoresMessageAndReturnsUID(t *testing.T) {
+	repository := &fakeRepository{messages: inboxMessages()}
+	addr := startTestServer(t, repository)
+	client := connectAndLogin(t, addr)
 
-func (r *fakeRepository) MoveMailboxMessages(_ context.Context, mailboxID, source string, uids []uint32, dest string, _ time.Time) error {
-	r.moveCalls = append(r.moveCalls, copyCall{mailboxID: mailboxID, source: source, dest: dest, uids: append([]uint32(nil), uids...)})
-	return nil
-}
-
-func (r *fakeRepository) ExpungeMailboxMessages(_ context.Context, mailboxID, folder string, _ time.Time) error {
-	r.expunges = append(r.expunges, mailboxID+"|"+folder)
-	return nil
-}
-
-func newTestMailbox(messages []Message) *mailbox {
-	repository := &fakeRepository{messages: map[string][]Message{"mailbox-1|INBOX": messages}}
-	return newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
-}
-
-func TestMailboxUpdateMessagesFlagsAddsFlags(t *testing.T) {
-	mbox := newTestMailbox([]Message{
-		{UID: 1, Raw: []byte("Subject: a\r\n\r\nbody")},
-		{UID: 2, Raw: []byte("Subject: b\r\n\r\nbody")},
+	raw := []byte("Subject: appended\r\n\r\nbody")
+	command := client.Append("Sent", int64(len(raw)), &imap.AppendOptions{
+		Flags: []imap.Flag{imap.FlagSeen},
+		Time:  time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC),
 	})
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(1, 0)
-
-	if err := mbox.UpdateMessagesFlags(false, seqset, imap.AddFlags, []string{imap.SeenFlag}); err != nil {
+	if _, err := command.Write(raw); err != nil {
 		t.Fatal(err)
 	}
-	calls := mbox.user.repository.(*fakeRepository).flagCalls
-	if len(calls) != 1 {
-		t.Fatalf("flag calls = %d, want 1", len(calls))
-	}
-	call := calls[0]
-	if call.mailboxID != "mailbox-1" || call.folder != "INBOX" || call.op != imap.AddFlags || len(call.flags) != 1 || call.flags[0] != imap.SeenFlag {
-		t.Fatalf("flag call = %#v", call)
-	}
-	if len(call.uids) != 2 || call.uids[0] != 1 || call.uids[1] != 2 {
-		t.Fatalf("flag uids = %v, want [1 2]", call.uids)
-	}
-}
-
-func TestMailboxUpdateMessagesFlagsResolvesUIDs(t *testing.T) {
-	mbox := newTestMailbox([]Message{
-		{UID: 7, Raw: []byte("Subject: a\r\n\r\nbody")},
-		{UID: 9, Raw: []byte("Subject: b\r\n\r\nbody")},
-	})
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(9, 9)
-
-	if err := mbox.UpdateMessagesFlags(true, seqset, imap.RemoveFlags, []string{imap.SeenFlag}); err != nil {
+	if err := command.Close(); err != nil {
 		t.Fatal(err)
 	}
-	call := mbox.user.repository.(*fakeRepository).flagCalls[0]
-	if len(call.uids) != 1 || call.uids[0] != 9 || call.op != imap.RemoveFlags {
-		t.Fatalf("flag call = %#v", call)
-	}
-}
-
-func TestMailboxCopyMessagesRejectsUnknownDestination(t *testing.T) {
-	mbox := newTestMailbox([]Message{{UID: 1, Raw: []byte("Subject: a\r\n\r\nbody")}})
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(1, 1)
-
-	err := mbox.CopyMessages(true, seqset, "Drafts")
-	if err != backend.ErrNoSuchMailbox {
-		t.Fatalf("CopyMessages error = %v, want ErrNoSuchMailbox", err)
-	}
-	if calls := mbox.user.repository.(*fakeRepository).copyCalls; len(calls) != 0 {
-		t.Fatalf("copy calls = %d, want 0", len(calls))
-	}
-}
-
-func TestMailboxCopyMessagesCopiesToDestination(t *testing.T) {
-	mbox := newTestMailbox([]Message{{UID: 7, Raw: []byte("Subject: a\r\n\r\nbody")}})
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(7, 7)
-
-	if err := mbox.CopyMessages(true, seqset, "Sent"); err != nil {
+	data, err := command.Wait()
+	if err != nil {
 		t.Fatal(err)
 	}
-	calls := mbox.user.repository.(*fakeRepository).copyCalls
-	if len(calls) != 1 || calls[0].source != "INBOX" || calls[0].dest != "Sent" || calls[0].uids[0] != 7 {
-		t.Fatalf("copy calls = %#v", calls)
+	if data.UID != 1 || data.UIDValidity != 1 {
+		t.Fatalf("AppendData = uid %d validity %d, want 1/1", data.UID, data.UIDValidity)
+	}
+	if len(repository.appends) != 1 || repository.appends[0].folder != "Sent" ||
+		len(repository.appends[0].flags) != 1 || repository.appends[0].flags[0] != "\\Seen" {
+		t.Fatalf("appends = %#v, want Sent with \\Seen", repository.appends)
 	}
 }
 
-func TestMailboxMoveMessagesMovesToDestination(t *testing.T) {
-	mbox := newTestMailbox([]Message{{UID: 7, Raw: []byte("Subject: a\r\n\r\nbody")}})
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(7, 7)
+func TestAppendRejectsOversizeMessage(t *testing.T) {
+	addr := startTestServer(t, &fakeRepository{messages: inboxMessages()})
+	client := connectAndLogin(t, addr)
 
-	if err := mbox.MoveMessages(true, seqset, "Trash"); err != nil {
+	raw := make([]byte, 16*1024+1)
+	command := client.Append("Sent", int64(len(raw)), nil)
+	if _, err := command.Write(raw); err != nil {
 		t.Fatal(err)
 	}
-	calls := mbox.user.repository.(*fakeRepository).moveCalls
-	if len(calls) != 1 || calls[0].source != "INBOX" || calls[0].dest != "Trash" || calls[0].uids[0] != 7 {
-		t.Fatalf("move calls = %#v", calls)
-	}
-}
-
-func TestMailboxExpungePermanentlyDeletesDeletedMessages(t *testing.T) {
-	mbox := newTestMailbox([]Message{{UID: 1, Raw: []byte("Subject: a\r\n\r\nbody")}})
-
-	if err := mbox.Expunge(); err != nil {
+	if err := command.Close(); err != nil {
 		t.Fatal(err)
 	}
-	expunges := mbox.user.repository.(*fakeRepository).expunges
-	if len(expunges) != 1 || expunges[0] != "mailbox-1|INBOX" {
-		t.Fatalf("expunges = %v", expunges)
+	if _, err := command.Wait(); err == nil {
+		t.Fatal("oversize APPEND accepted")
 	}
 }
 
-func TestMailboxSearchMessagesHonorsCriteria(t *testing.T) {
-	mbox := newTestMailbox([]Message{
-		{UID: 7, Raw: []byte("Subject: a\r\n\r\nbody"), Flags: []string{imap.SeenFlag}},
-		{UID: 9, Raw: []byte("Subject: b\r\n\r\nbody"), Flags: []string{imap.DeletedFlag}},
-		{UID: 11, Raw: []byte("Subject: c\r\n\r\nbody"), Flags: nil},
-	})
-
-	deleted := imap.NewSearchCriteria()
-	deleted.WithFlags = []string{imap.DeletedFlag}
-	if ids, err := mbox.SearchMessages(true, deleted); err != nil || len(ids) != 1 || ids[0] != 9 {
-		t.Fatalf("search \\Deleted = %v, %v", ids, err)
+func TestSearchHonorsFlags(t *testing.T) {
+	addr := startTestServer(t, &fakeRepository{messages: inboxMessages()})
+	client := connectAndLogin(t, addr)
+	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
 	}
 
-	unseen := imap.NewSearchCriteria()
-	unseen.WithoutFlags = []string{imap.SeenFlag}
-	if ids, err := mbox.SearchMessages(true, unseen); err != nil || len(ids) != 2 || ids[0] != 9 || ids[1] != 11 {
-		t.Fatalf("search without \\Seen = %v, %v", ids, err)
+	data, err := client.Search(&imap.SearchCriteria{
+		NotFlag: []imap.Flag{imap.FlagSeen},
+	}, nil).Wait()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	notDeleted := imap.NewSearchCriteria()
-	notDeleted.Not = []*imap.SearchCriteria{deleted}
-	if ids, err := mbox.SearchMessages(true, notDeleted); err != nil || len(ids) != 2 || ids[0] != 7 || ids[1] != 11 {
-		t.Fatalf("search NOT \\Deleted = %v, %v", ids, err)
-	}
-
-	seen := imap.NewSearchCriteria()
-	seen.WithFlags = []string{imap.SeenFlag}
-	if ids, err := mbox.SearchMessages(false, seen); err != nil || len(ids) != 1 || ids[0] != 1 {
-		t.Fatalf("search SEEN sequence = %v, %v", ids, err)
-	}
-
-	if ids, err := mbox.SearchMessages(true, nil); err != nil || len(ids) != 3 {
-		t.Fatalf("search all = %v, %v", ids, err)
+	seqs := data.AllSeqNums()
+	if len(seqs) != 1 || seqs[0] != 2 {
+		t.Fatalf("search seqs = %v, want [2]", seqs)
 	}
 }

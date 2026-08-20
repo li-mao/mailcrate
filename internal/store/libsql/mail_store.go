@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emersion/go-imap"
 	"github.com/google/uuid"
 	"github.com/limao/mailcrate/internal/domain"
 	mailservice "github.com/limao/mailcrate/internal/mail"
@@ -166,39 +165,52 @@ func (s *Store) ListMailboxMessages(ctx context.Context, mailboxID, folder strin
 	return result, nil
 }
 
-func (s *Store) AppendMailboxMessage(ctx context.Context, mailboxID, folder string, raw []byte, flags []string, date time.Time) error {
-	return s.WithTx(ctx, func(tx store.Tx) error {
+func (s *Store) AppendMailboxMessage(ctx context.Context, mailboxID, folder string, raw []byte, flags []string, date time.Time) (uint32, error) {
+	var allocated uint32
+	err := s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
-		var batchID, address string
-		if err := databaseTx.tx.QueryRowContext(ctx, `SELECT batch_id, address FROM mailboxes WHERE id = ?`, mailboxID).Scan(&batchID, &address); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return store.ErrNotFound
-			}
+		uid, err := databaseTx.appendMailboxMessage(ctx, mailboxID, folder, raw, flags, date)
+		if err != nil {
 			return err
 		}
-		messageID := uuid.NewString()
-		if _, err := databaseTx.tx.ExecContext(ctx, `INSERT INTO messages (id, batch_id, sender_address, raw_message, created_at) VALUES (?, ?, ?, ?, ?)`, messageID, batchID, address, raw, unixNano(date)); err != nil {
-			return err
-		}
-		var uid int64
-		if err := databaseTx.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(uid), 0) + 1 FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?`, mailboxID, folder).Scan(&uid); err != nil {
-			return err
-		}
-		_, err := databaseTx.tx.ExecContext(ctx, `INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date) VALUES (?, ?, ?, ?, ?, ?)`, mailboxID, messageID, folder, uid, strings.Join(flags, " "), unixNano(date))
-		return err
+		allocated = uid
+		return nil
 	})
+	return allocated, err
+}
+
+func (t transaction) appendMailboxMessage(ctx context.Context, mailboxID, folder string, raw []byte, flags []string, date time.Time) (uint32, error) {
+	var batchID, address string
+	if err := t.tx.QueryRowContext(ctx, `SELECT batch_id, address FROM mailboxes WHERE id = ?`, mailboxID).Scan(&batchID, &address); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, store.ErrNotFound
+		}
+		return 0, err
+	}
+	messageID := uuid.NewString()
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO messages (id, batch_id, sender_address, raw_message, created_at) VALUES (?, ?, ?, ?, ?)`, messageID, batchID, address, raw, unixNano(date)); err != nil {
+		return 0, err
+	}
+	var uid int64
+	if err := t.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(uid), 0) + 1 FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?`, mailboxID, folder).Scan(&uid); err != nil {
+		return 0, err
+	}
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date) VALUES (?, ?, ?, ?, ?, ?)`, mailboxID, messageID, folder, uid, strings.Join(flags, " "), unixNano(date)); err != nil {
+		return 0, err
+	}
+	return uint32(uid), nil
 }
 
 // UpdateMailboxMessageFlags 对指定文件夹中选中的消息应用一次 flags 操作。
 // 批次必须仍然有效，否则操作失败且不修改任何行。
-func (s *Store) UpdateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imap.FlagsOp, flags []string, now time.Time) error {
+func (s *Store) UpdateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imapserver.FlagsOp, flags []string, now time.Time) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
 		return databaseTx.updateMailboxMessageFlags(ctx, mailboxID, folder, uids, op, flags, now)
 	})
 }
 
-func (t transaction) updateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imap.FlagsOp, flags []string, now time.Time) error {
+func (t transaction) updateMailboxMessageFlags(ctx context.Context, mailboxID, folder string, uids []uint32, op imapserver.FlagsOp, flags []string, now time.Time) error {
 	if _, err := t.protocolBatchID(ctx, mailboxID, now); err != nil {
 		return err
 	}
@@ -222,23 +234,23 @@ func (t transaction) updateMailboxMessageFlags(ctx context.Context, mailboxID, f
 	return nil
 }
 
-func applyFlagsOperation(current string, op imap.FlagsOp, flags []string) string {
+func applyFlagsOperation(current string, op imapserver.FlagsOp, flags []string) string {
 	existing := strings.Fields(current)
 	switch op {
-	case imap.SetFlags:
+	case imapserver.FlagsOpSet:
 		existing = nil
 		for _, flag := range flags {
 			if !slices.Contains(existing, flag) {
 				existing = append(existing, flag)
 			}
 		}
-	case imap.AddFlags:
+	case imapserver.FlagsOpAdd:
 		for _, flag := range flags {
 			if !slices.Contains(existing, flag) {
 				existing = append(existing, flag)
 			}
 		}
-	case imap.RemoveFlags:
+	case imapserver.FlagsOpDel:
 		filtered := existing[:0]
 		for _, flag := range existing {
 			if !slices.Contains(flags, flag) {
@@ -252,28 +264,42 @@ func applyFlagsOperation(current string, op imap.FlagsOp, flags []string) string
 
 // CopyMailboxMessages 将选中的消息复制到目标文件夹末尾，保留 flags 与内部
 // 日期，并为副本分配新的 UID。批次必须仍然有效。
-func (s *Store) CopyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) error {
-	return s.WithTx(ctx, func(tx store.Tx) error {
+func (s *Store) CopyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) ([]uint32, error) {
+	var allocated []uint32
+	err := s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
-		return databaseTx.copyMailboxMessages(ctx, mailboxID, sourceFolder, uids, destinationFolder, now, false)
+		newUIDs, err := databaseTx.copyMailboxMessages(ctx, mailboxID, sourceFolder, uids, destinationFolder, now, false)
+		if err != nil {
+			return err
+		}
+		allocated = newUIDs
+		return nil
 	})
+	return allocated, err
 }
 
 // MoveMailboxMessages 在一个事务内将选中的消息复制到目标文件夹，并从源
 // 文件夹删除。
-func (s *Store) MoveMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) error {
-	return s.WithTx(ctx, func(tx store.Tx) error {
+func (s *Store) MoveMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time) ([]uint32, error) {
+	var allocated []uint32
+	err := s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
-		return databaseTx.copyMailboxMessages(ctx, mailboxID, sourceFolder, uids, destinationFolder, now, true)
+		newUIDs, err := databaseTx.copyMailboxMessages(ctx, mailboxID, sourceFolder, uids, destinationFolder, now, true)
+		if err != nil {
+			return err
+		}
+		allocated = newUIDs
+		return nil
 	})
+	return allocated, err
 }
 
-func (t transaction) copyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time, removeSource bool) error {
+func (t transaction) copyMailboxMessages(ctx context.Context, mailboxID, sourceFolder string, uids []uint32, destinationFolder string, now time.Time, removeSource bool) ([]uint32, error) {
 	if _, err := t.protocolBatchID(ctx, mailboxID, now); err != nil {
-		return err
+		return nil, err
 	}
 	if len(uids) == 0 {
-		return nil
+		return nil, nil
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uids)), ",")
 	sourceArgs := make([]any, 0, len(uids)+2)
@@ -294,52 +320,54 @@ func (t transaction) copyMailboxMessages(ctx context.Context, mailboxID, sourceF
 		ORDER BY uid
 	`, sourceArgs...)
 	if err != nil {
-		return fmt.Errorf("read protocol source messages: %w", err)
+		return nil, fmt.Errorf("read protocol source messages: %w", err)
 	}
 	for rows.Next() {
 		var source sourceMessage
 		if err := rows.Scan(&source.messageID, &source.flags, &source.internalDate); err != nil {
 			rows.Close()
-			return fmt.Errorf("scan protocol source message: %w", err)
+			return nil, fmt.Errorf("scan protocol source message: %w", err)
 		}
 		sources = append(sources, source)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate protocol source messages: %w", err)
+		return nil, fmt.Errorf("iterate protocol source messages: %w", err)
 	}
 	var maxUID int64
 	if err := t.tx.QueryRowContext(ctx, `
 		SELECT COALESCE(MAX(uid), 0) FROM mailbox_messages WHERE mailbox_id = ? AND folder = ?
 	`, mailboxID, destinationFolder).Scan(&maxUID); err != nil {
-		return fmt.Errorf("allocate protocol destination uid: %w", err)
+		return nil, fmt.Errorf("allocate protocol destination uid: %w", err)
 	}
 	nextUID := maxUID + 1
+	allocated := make([]uint32, 0, len(sources))
 	for _, source := range sources {
 		if _, err := t.tx.ExecContext(ctx, `
 			INSERT INTO mailbox_messages (mailbox_id, message_id, folder, uid, flags, internal_date)
 			VALUES (?, ?, ?, ?, ?, ?)
 		`, mailboxID, source.messageID, destinationFolder, nextUID, source.flags, source.internalDate); err != nil {
-			return fmt.Errorf("insert protocol destination message: %w", err)
+			return nil, fmt.Errorf("insert protocol destination message: %w", err)
 		}
+		allocated = append(allocated, uint32(nextUID))
 		nextUID++
 	}
 	if removeSource {
 		if _, err := t.tx.ExecContext(ctx, `
 			DELETE FROM mailbox_messages WHERE mailbox_id = ? AND folder = ? AND uid IN (`+placeholders+`)
 		`, sourceArgs...); err != nil {
-			return fmt.Errorf("delete protocol source messages: %w", err)
+			return nil, fmt.Errorf("delete protocol source messages: %w", err)
 		}
 	}
-	return nil
+	return allocated, nil
 }
 
 // ExpungeMailboxMessages 永久删除文件夹中带有 \Deleted 标志的消息，然后
 // 删除同一批次内已无任何文件夹引用的原始消息行。批次必须仍然有效。
-func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
+func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder string, uids []uint32, now time.Time) error {
 	return s.WithTx(ctx, func(tx store.Tx) error {
 		databaseTx := tx.(transaction)
-		return databaseTx.expungeMailboxMessages(ctx, mailboxID, folder, now)
+		return databaseTx.expungeMailboxMessages(ctx, mailboxID, folder, uids, now)
 	})
 }
 
@@ -545,7 +573,7 @@ func (s *Store) CleanupExpiredMailboxes(ctx context.Context, now time.Time, limi
 	return cleaned, nil
 }
 
-func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, folder string, now time.Time) error {
+func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, folder string, uids []uint32, now time.Time) error {
 	batchID, err := t.protocolBatchID(ctx, mailboxID, now)
 	if err != nil {
 		return err
@@ -556,7 +584,7 @@ func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, fold
 	if err != nil {
 		return fmt.Errorf("list protocol expunge candidates: %w", err)
 	}
-	uids := make([]uint32, 0)
+	selected := make([]uint32, 0)
 	for rows.Next() {
 		var uid uint32
 		var flags string
@@ -564,8 +592,11 @@ func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, fold
 			rows.Close()
 			return fmt.Errorf("scan protocol expunge candidate: %w", err)
 		}
-		if slices.Contains(strings.Fields(flags), "\\Deleted") {
-			uids = append(uids, uid)
+		if !slices.Contains(strings.Fields(flags), "\\Deleted") {
+			continue
+		}
+		if uids == nil || slices.Contains(uids, uid) {
+			selected = append(selected, uid)
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -574,13 +605,13 @@ func (t transaction) expungeMailboxMessages(ctx context.Context, mailboxID, fold
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate protocol expunge candidates: %w", err)
 	}
-	if len(uids) == 0 {
+	if len(selected) == 0 {
 		return nil
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uids)), ",")
-	args := make([]any, 0, len(uids)+2)
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(selected)), ",")
+	args := make([]any, 0, len(selected)+2)
 	args = append(args, mailboxID, folder)
-	for _, uid := range uids {
+	for _, uid := range selected {
 		args = append(args, uid)
 	}
 	if _, err := t.tx.ExecContext(ctx, fmt.Sprintf(`

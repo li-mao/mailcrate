@@ -141,19 +141,16 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	}
 	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy)
 	smtpProtocol := smtpserver.NewServer(mailService)
-	imapProtocol := imapserver.NewServer(mailService, database)
 	smtpProtocol.Addr = configuration.SMTPAddr
 	smtpProtocol.Domain = configuration.SMTPHostname
 	smtpProtocol.MaxMessageBytes = 16 * 1024
-	smtpProtocol.MaxRecipients = 4
 	smtpProtocol.ReadTimeout = 5 * time.Minute
 	smtpProtocol.WriteTimeout = 5 * time.Minute
-	imapProtocol.AutoLogout = 30 * time.Minute
-	imapProtocol.MaxLiteralSize = 16 * 1024
-	protocolTLS, err := configureProtocolTLS(configuration, smtpProtocol, imapProtocol)
+	protocolTLS, protocolTLSConfig, err := configureProtocolTLS(configuration, smtpProtocol)
 	if err != nil {
 		return fail(err)
 	}
+	imapProtocol := imapserver.NewServer(mailService, database, protocolTLSConfig)
 	admins, err := service.NewAdminService(database, timeSource)
 	if err != nil {
 		return fail(fmt.Errorf("construct administration service"))
@@ -190,23 +187,21 @@ func statsDataDir(tursoURL string) string {
 	return filepath.Dir(path)
 }
 
-// configureProtocolTLS 只要配置了证书材料，就不论环境如何为两个协议服务器
-// 启用 TLS；只有未配置证书材料时才允许明文认证。返回值表示 IMAP 监听是否
-// 必须提供隐式 TLS。
-func configureProtocolTLS(configuration config.Config, smtp *smtpserver.Server, imap *imapserver.Server) (bool, error) {
+// configureProtocolTLS 只要配置了证书材料，就不论环境如何为 SMTP 启用 TLS；
+// 只有未配置证书材料时才允许明文认证。返回值表示 IMAP 监听是否必须提供
+// 隐式 TLS，以及 IMAP 服务器构造所需的 TLS 配置。
+func configureProtocolTLS(configuration config.Config, smtp *smtpserver.Server) (bool, *tls.Config, error) {
 	if configuration.ProtocolTLSCert == "" && configuration.ProtocolTLSKey == "" {
 		smtp.AllowInsecureAuth = true
-		imap.AllowInsecureAuth = true
-		return false, nil
+		return false, nil, nil
 	}
 	cert, certErr := tls.LoadX509KeyPair(configuration.ProtocolTLSCert, configuration.ProtocolTLSKey)
 	if certErr != nil {
-		return false, fmt.Errorf("load protocol TLS certificate")
+		return false, nil, fmt.Errorf("load protocol TLS certificate")
 	}
 	tlsConfig := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	smtp.TLSConfig = tlsConfig
-	imap.TLSConfig = tlsConfig
-	return true, nil
+	return true, tlsConfig, nil
 }
 
 // Handler 返回配置完整的生产 HTTP 边界。

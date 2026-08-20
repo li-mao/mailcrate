@@ -1,181 +1,111 @@
 package imapserver
 
 import (
-	"bytes"
-	"context"
-	"io"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/emersion/go-imap"
-	"github.com/limao/mailcrate/internal/mail"
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
 )
 
-type fakeRepository struct {
-	messages  map[string][]Message
-	flagCalls []flagCall
-	copyCalls []copyCall
-	moveCalls []copyCall
-	expunges  []string
-	appends   []appendCall
-}
-
-func (r *fakeRepository) ListMailboxMessages(_ context.Context, mailboxID, folder string, _ MessageFields) ([]Message, error) {
-	return r.messages[mailboxID+"|"+folder], nil
-}
-
-func (r *fakeRepository) AppendMailboxMessage(_ context.Context, mailboxID, folder string, _ []byte, flags []string, date time.Time) error {
-	r.appends = append(r.appends, appendCall{mailboxID: mailboxID, folder: folder, flags: flags, date: date})
-	return nil
-}
-
-type appendCall struct {
-	mailboxID string
-	folder    string
-	flags     []string
-	date      time.Time
-}
-
-func TestMailboxCreateMessageDefaultsZeroDateToNow(t *testing.T) {
-	before := time.Now().UTC()
-	repository := &fakeRepository{}
-	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "Sent")
-	raw := []byte("Subject: test\r\n\r\nbody")
-	if err := mbox.CreateMessage(nil, time.Time{}, bytes.NewReader(raw)); err != nil {
-		t.Fatal(err)
-	}
-	if len(repository.appends) != 1 {
-		t.Fatalf("appends = %d, want 1", len(repository.appends))
-	}
-	call := repository.appends[0]
-	if call.mailboxID != "mailbox-1" || call.folder != "Sent" {
-		t.Fatalf("append target = %s/%s, want mailbox-1/Sent", call.mailboxID, call.folder)
-	}
-	after := time.Now().UTC()
-	if call.date.IsZero() || call.date.Before(before.Add(-time.Second)) || call.date.After(after.Add(time.Second)) {
-		t.Fatalf("append date = %v, want now between %v and %v", call.date, before, after)
-	}
-}
-
-func TestMailboxStatusReportsRequestedItems(t *testing.T) {
-	now := time.Now().UTC()
-	repository := &fakeRepository{messages: map[string][]Message{
-		"mailbox-1|INBOX": {
-			{UID: 1, Raw: []byte("one"), Flags: []string{imap.SeenFlag}, InternalDate: now},
-			{UID: 2, Raw: []byte("two"), Flags: nil, InternalDate: now},
-		},
-	}}
-	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
-
-	items := []imap.StatusItem{
-		imap.StatusMessages, imap.StatusRecent, imap.StatusUnseen,
-		imap.StatusUidNext, imap.StatusUidValidity,
-	}
-	status, err := mbox.Status(items)
+func TestLoginRejectsWrongPassword(t *testing.T) {
+	addr := startTestServer(t, &fakeRepository{})
+	client, err := imapclient.DialInsecure(addr, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Messages != 2 || status.Recent != 2 || status.Unseen != 1 || status.UidNext != 3 || status.UidValidity != 1 {
-		t.Fatalf("Status = messages=%d recent=%d unseen=%d uidnext=%d uidvalidity=%d, want 2/2/1/3/1",
-			status.Messages, status.Recent, status.Unseen, status.UidNext, status.UidValidity)
-	}
-	for _, item := range items {
-		if _, ok := status.Items[item]; !ok {
-			t.Fatalf("Status.Items missing requested item %q", item)
-		}
+	defer client.Close()
+	if err := client.Login("sender@wire.test", "wrong-password").Wait(); err == nil {
+		t.Fatal("login with wrong password succeeded")
 	}
 }
 
-func TestMailboxStatusUidNextUsesMaxUID(t *testing.T) {
-	now := time.Now().UTC()
-	repository := &fakeRepository{messages: map[string][]Message{
-		"mailbox-1|INBOX": {
-			{UID: 1, Flags: []string{imap.SeenFlag}, InternalDate: now},
-			{UID: 5, InternalDate: now},
-		},
-	}}
-	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
+func TestListReturnsThreeMailboxes(t *testing.T) {
+	addr := startTestServer(t, &fakeRepository{})
+	client := connectAndLogin(t, addr)
 
-	status, err := mbox.Status([]imap.StatusItem{imap.StatusMessages, imap.StatusUnseen, imap.StatusUidNext})
+	mailboxes, err := client.List("", "*", nil).Collect()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Messages != 2 || status.Unseen != 1 || status.UidNext != 6 {
-		t.Fatalf("Status = messages=%d unseen=%d uidnext=%d, want 2/1/6", status.Messages, status.Unseen, status.UidNext)
+	var names []string
+	for _, mailbox := range mailboxes {
+		names = append(names, mailbox.Mailbox)
+	}
+	if len(names) != 3 || names[0] != "INBOX" || names[1] != "Sent" || names[2] != "Trash" {
+		t.Fatalf("mailboxes = %v, want INBOX/Sent/Trash", names)
 	}
 }
 
-func TestMailboxStatusHonorsOnlyRequestedItems(t *testing.T) {
-	repository := &fakeRepository{messages: map[string][]Message{
-		"mailbox-1|INBOX": {{UID: 1, Raw: []byte("one"), InternalDate: time.Now()}},
-	}}
-	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
+func TestSelectReportsMessagesAndUIDNext(t *testing.T) {
+	addr := startTestServer(t, &fakeRepository{messages: inboxMessages()})
+	client := connectAndLogin(t, addr)
 
-	status, err := mbox.Status([]imap.StatusItem{imap.StatusMessages})
+	data, err := client.Select("INBOX", nil).Wait()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Messages != 1 || status.UidNext != 0 {
-		t.Fatalf("Status = messages=%d uidnext=%d, want 1/0", status.Messages, status.UidNext)
-	}
-	if _, ok := status.Items[imap.StatusMessages]; !ok {
-		t.Fatal("Status.Items missing requested Messages item")
-	}
-	if _, ok := status.Items[imap.StatusUidNext]; ok {
-		t.Fatal("Status.Items contains unrequested UidNext item")
+	if data.NumMessages != 2 || data.UIDNext != 6 || data.UIDValidity != 1 {
+		t.Fatalf("Select = messages=%d uidnext=%d uidvalidity=%d, want 2/6/1",
+			data.NumMessages, data.UIDNext, data.UIDValidity)
 	}
 }
 
-func TestMailboxListMessagesReturnsStoredMessages(t *testing.T) {
-	now := time.Now().UTC()
-	repository := &fakeRepository{messages: map[string][]Message{
-		"mailbox-1|INBOX": {
-			{UID: 7, Raw: []byte("Subject: first\r\n\r\nbody"), Flags: []string{imap.SeenFlag}, InternalDate: now},
-			{UID: 9, Raw: []byte("Subject: second\r\n\r\nbody"), Flags: nil, InternalDate: now},
-		},
-	}}
-	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
+func TestStatusReportsRequestedItems(t *testing.T) {
+	addr := startTestServer(t, &fakeRepository{messages: inboxMessages()})
+	client := connectAndLogin(t, addr)
 
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(1, 0)
-	ch := make(chan *imap.Message, 4)
-	if err := mbox.ListMessages(false, seqset, []imap.FetchItem{imap.FetchFlags, imap.FetchUid}, ch); err != nil {
+	data, err := client.Status("INBOX", &imap.StatusOptions{
+		NumMessages: true, NumUnseen: true, UIDNext: true,
+	}).Wait()
+	if err != nil {
 		t.Fatal(err)
 	}
-	var got []*imap.Message
-	for message := range ch {
-		got = append(got, message)
+	if data.NumMessages == nil || *data.NumMessages != 2 {
+		t.Fatalf("NumMessages = %v, want 2", data.NumMessages)
 	}
-	if len(got) != 2 || got[0].Uid != 7 || got[1].Uid != 9 {
-		t.Fatalf("ListMessages = %d messages with uids %d/%d, want 2 with 7/9", len(got), got[0].Uid, got[1].Uid)
+	if data.NumUnseen == nil || *data.NumUnseen != 1 {
+		t.Fatalf("NumUnseen = %v, want 1", data.NumUnseen)
+	}
+	if data.UIDNext != 6 {
+		t.Fatalf("UIDNext = %d, want 6", data.UIDNext)
 	}
 }
 
-func TestMailboxListMessagesServesRequestedFetchItems(t *testing.T) {
+func TestFetchServesRequestedFields(t *testing.T) {
 	raw := []byte("Subject: hello\r\nFrom: sender@mail.test\r\nTo: rcpt@mail.test\r\nContent-Type: text/plain\r\n\r\nhello body")
-	now := time.Now().UTC()
 	repository := &fakeRepository{messages: map[string][]Message{
-		"mailbox-1|INBOX": {{UID: 7, Raw: raw, Flags: []string{imap.SeenFlag}, InternalDate: now}},
+		"mailbox-1|INBOX": {{UID: 7, Raw: raw, Flags: []string{"\\Seen"}, InternalDate: time.Now().UTC()}},
 	}}
-	mbox := newMailbox(&user{account: mail.Account{MailboxID: "mailbox-1"}, repository: repository}, "INBOX")
-
-	seqset := &imap.SeqSet{}
-	seqset.AddRange(1, 0)
-	items := []imap.FetchItem{imap.FetchEnvelope, imap.FetchBodyStructure, imap.FetchFlags, imap.FetchUid, imap.FetchRFC822Size, imap.FetchRFC822}
-	ch := make(chan *imap.Message, 2)
-	if err := mbox.ListMessages(false, seqset, items, ch); err != nil {
+	addr := startTestServer(t, repository)
+	client := connectAndLogin(t, addr)
+	if _, err := client.Select("INBOX", nil).Wait(); err != nil {
 		t.Fatal(err)
 	}
-	var got []*imap.Message
-	for message := range ch {
-		got = append(got, message)
+
+	headerSection := &imap.FetchItemBodySection{
+		Specifier:    imap.PartSpecifierHeader,
+		Peek:         true,
+		HeaderFields: []string{"Subject"},
 	}
-	if len(got) != 1 {
-		t.Fatalf("ListMessages returned %d messages, want 1", len(got))
+	options := &imap.FetchOptions{
+		Envelope:      true,
+		Flags:         true,
+		RFC822Size:    true,
+		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
+		BodySection:   []*imap.FetchItemBodySection{headerSection},
 	}
-	message := got[0]
-	if message.Uid != 7 || message.Size != uint32(len(raw)) || len(message.Flags) != 1 {
-		t.Fatalf("fetch fields = uid %d size %d flags %v", message.Uid, message.Size, message.Flags)
+	messages, err := client.Fetch(imap.SeqSetNum(1), options).Collect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("fetched messages = %d, want 1", len(messages))
+	}
+	message := messages[0]
+	if message.UID != 7 || message.RFC822Size != int64(len(raw)) || len(message.Flags) != 1 {
+		t.Fatalf("fetch fields = uid %d size %d flags %v", message.UID, message.RFC822Size, message.Flags)
 	}
 	if message.Envelope == nil || message.Envelope.Subject != "hello" {
 		t.Fatalf("envelope = %#v, want subject hello", message.Envelope)
@@ -183,21 +113,8 @@ func TestMailboxListMessagesServesRequestedFetchItems(t *testing.T) {
 	if message.BodyStructure == nil {
 		t.Fatal("body structure missing")
 	}
-	var body imap.Literal
-	for section, literal := range message.Body {
-		if section.FetchItem() == imap.FetchRFC822 {
-			body = literal
-			break
-		}
-	}
-	if body == nil {
-		t.Fatal("RFC822 body section missing")
-	}
-	content, err := io.ReadAll(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(content) != string(raw) {
-		t.Fatalf("RFC822 body = %q, want %q", content, raw)
+	header := string(message.FindBodySection(headerSection))
+	if !strings.Contains(header, "Subject: hello") {
+		t.Fatalf("header section = %q, want Subject header", header)
 	}
 }

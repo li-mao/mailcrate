@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emersion/go-imap"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/protocol/imapserver"
 	"github.com/limao/mailcrate/internal/store"
@@ -133,7 +132,7 @@ func TestUpdateMailboxMessageFlagsAppliesOperations(t *testing.T) {
 	insertMailboxMessage(t, db, mailboxID, "message-2", "INBOX", 2, "\\Seen", now)
 
 	ctx := context.Background()
-	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1, 2}, imap.AddFlags, []string{imap.FlaggedFlag}, now); err != nil {
+	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1, 2}, imapserver.FlagsOpAdd, []string{"\\Flagged"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := mailboxMessageFlags(t, db, mailboxID, "INBOX", 1); got != "\\Flagged" {
@@ -143,7 +142,7 @@ func TestUpdateMailboxMessageFlagsAppliesOperations(t *testing.T) {
 		t.Fatalf("uid 2 flags = %q, want \\Seen \\Flagged", got)
 	}
 
-	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1, 2}, imap.RemoveFlags, []string{imap.FlaggedFlag}, now); err != nil {
+	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1, 2}, imapserver.FlagsOpDel, []string{"\\Flagged"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := mailboxMessageFlags(t, db, mailboxID, "INBOX", 1); got != "" {
@@ -153,7 +152,7 @@ func TestUpdateMailboxMessageFlagsAppliesOperations(t *testing.T) {
 		t.Fatalf("uid 2 flags after remove = %q, want \\Seen", got)
 	}
 
-	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1, 2}, imap.SetFlags, []string{imap.DeletedFlag}, now); err != nil {
+	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1, 2}, imapserver.FlagsOpSet, []string{"\\Deleted"}, now); err != nil {
 		t.Fatal(err)
 	}
 	if got := mailboxMessageFlags(t, db, mailboxID, "INBOX", 1); got != "\\Deleted" {
@@ -172,7 +171,7 @@ func TestCopyMailboxMessagesPreservesMetadata(t *testing.T) {
 	insertProtocolMessage(t, db, "message-1", batchID, "sender@mail.test", []byte("Subject: a\r\n\r\nbody"), now)
 	insertMailboxMessage(t, db, mailboxID, "message-1", "INBOX", 1, "\\Seen", internalDate)
 
-	if err := db.CopyMailboxMessages(context.Background(), mailboxID, "INBOX", []uint32{1}, "Sent", now); err != nil {
+	if _, err := db.CopyMailboxMessages(context.Background(), mailboxID, "INBOX", []uint32{1}, "Sent", now); err != nil {
 		t.Fatal(err)
 	}
 	var messageID, flags string
@@ -204,7 +203,7 @@ func TestMoveMailboxMessagesRemovesSource(t *testing.T) {
 	insertProtocolMessage(t, db, "message-1", batchID, "sender@mail.test", []byte("Subject: a\r\n\r\nbody"), now)
 	insertMailboxMessage(t, db, mailboxID, "message-1", "INBOX", 1, "", now)
 
-	if err := db.MoveMailboxMessages(context.Background(), mailboxID, "INBOX", []uint32{1}, "Trash", now); err != nil {
+	if _, err := db.MoveMailboxMessages(context.Background(), mailboxID, "INBOX", []uint32{1}, "Trash", now); err != nil {
 		t.Fatal(err)
 	}
 	var trashCount, inboxCount int
@@ -246,7 +245,7 @@ func TestExpungeMailboxMessagesRemovesDeletedMessagesAndOrphans(t *testing.T) {
 	insertMailboxMessage(t, db, mailbox1, "message-c", "INBOX", 3, "\\Deleted", now)
 	insertMailboxMessage(t, db, "mailbox-2", "message-c", "INBOX", 1, "", now)
 
-	if err := db.ExpungeMailboxMessages(context.Background(), mailbox1, "INBOX", now); err != nil {
+	if err := db.ExpungeMailboxMessages(context.Background(), mailbox1, "INBOX", nil, now); err != nil {
 		t.Fatal(err)
 	}
 	var remaining int
@@ -284,16 +283,71 @@ func TestProtocolMutationsRejectExpiredBatch(t *testing.T) {
 	insertMailboxMessage(t, db, mailboxID, "message-1", "INBOX", 1, "", now)
 
 	ctx := context.Background()
-	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1}, imap.AddFlags, []string{imap.SeenFlag}, now); !errors.Is(err, store.ErrNotFound) {
+	if err := db.UpdateMailboxMessageFlags(ctx, mailboxID, "INBOX", []uint32{1}, imapserver.FlagsOpAdd, []string{"\\Seen"}, now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("UpdateMailboxMessageFlags error = %v, want ErrNotFound", err)
 	}
-	if err := db.CopyMailboxMessages(ctx, mailboxID, "INBOX", []uint32{1}, "Sent", now); !errors.Is(err, store.ErrNotFound) {
+	if _, err := db.CopyMailboxMessages(ctx, mailboxID, "INBOX", []uint32{1}, "Sent", now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("CopyMailboxMessages error = %v, want ErrNotFound", err)
 	}
-	if err := db.MoveMailboxMessages(ctx, mailboxID, "INBOX", []uint32{1}, "Trash", now); !errors.Is(err, store.ErrNotFound) {
+	if _, err := db.MoveMailboxMessages(ctx, mailboxID, "INBOX", []uint32{1}, "Trash", now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("MoveMailboxMessages error = %v, want ErrNotFound", err)
 	}
-	if err := db.ExpungeMailboxMessages(ctx, mailboxID, "INBOX", now); !errors.Is(err, store.ErrNotFound) {
+	if err := db.ExpungeMailboxMessages(ctx, mailboxID, "INBOX", nil, now); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("ExpungeMailboxMessages error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestExpungeMailboxMessagesHonorsUIDFilter(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC)
+	mailboxID, batchID := insertProtocolFixture(t, db, now)
+	insertProtocolMessage(t, db, "message-1", batchID, "sender@mail.test", []byte("Subject: a\r\n\r\nbody"), now)
+	insertMailboxMessage(t, db, mailboxID, "message-1", "INBOX", 1, "\\Deleted", now)
+	insertProtocolMessage(t, db, "message-2", batchID, "sender@mail.test", []byte("Subject: b\r\n\r\nbody"), now)
+	insertMailboxMessage(t, db, mailboxID, "message-2", "INBOX", 2, "\\Deleted", now)
+
+	if err := db.ExpungeMailboxMessages(context.Background(), mailboxID, "INBOX", []uint32{1}, now); err != nil {
+		t.Fatal(err)
+	}
+	var remaining int
+	if err := db.db.QueryRowContext(context.Background(), `
+		SELECT COUNT(*) FROM mailbox_messages WHERE mailbox_id = ? AND folder = 'INBOX'
+	`, mailboxID).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 1 {
+		t.Fatalf("remaining rows = %d, want 1 (uid 2 kept)", remaining)
+	}
+	var keptUID uint32
+	if err := db.db.QueryRowContext(context.Background(), `
+		SELECT uid FROM mailbox_messages WHERE mailbox_id = ? AND folder = 'INBOX'
+	`, mailboxID).Scan(&keptUID); err != nil {
+		t.Fatal(err)
+	}
+	if keptUID != 2 {
+		t.Fatalf("kept uid = %d, want 2", keptUID)
+	}
+}
+
+func TestAppendMailboxMessageReturnsAllocatedUID(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, time.August, 1, 12, 0, 0, 0, time.UTC)
+	mailboxID, batchID := insertProtocolFixture(t, db, now)
+	insertProtocolMessage(t, db, "message-1", batchID, "sender@mail.test", []byte("Subject: a\r\n\r\nbody"), now)
+	insertMailboxMessage(t, db, mailboxID, "message-1", "INBOX", 1, "", now)
+
+	uid, err := db.AppendMailboxMessage(context.Background(), mailboxID, "Sent", []byte("Subject: appended\r\n\r\nbody"), []string{"\\Seen"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if uid != 1 {
+		t.Fatalf("appended uid = %d, want 1 (first message in Sent)", uid)
+	}
+	second, err := db.AppendMailboxMessage(context.Background(), mailboxID, "Sent", []byte("Subject: second\r\n\r\nbody"), nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != 2 {
+		t.Fatalf("second appended uid = %d, want 2", second)
 	}
 }

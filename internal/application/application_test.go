@@ -27,7 +27,6 @@ import (
 	"github.com/limao/mailcrate/internal/config"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/httpapi"
-	"github.com/limao/mailcrate/internal/protocol/imapserver"
 	"github.com/limao/mailcrate/internal/protocol/smtpserver"
 	"github.com/limao/mailcrate/internal/service"
 	"github.com/limao/mailcrate/internal/store/libsql"
@@ -115,47 +114,44 @@ func TestQuotaReconcilerWorkerRunsUntilContextCanceled(t *testing.T) {
 func TestConfigureProtocolTLSEnablesTLSWhenCertificatesAreConfigured(t *testing.T) {
 	certFile, keyFile := writeProtocolTLSCertificate(t, t.TempDir())
 	smtp := smtpserver.NewServer(nil)
-	imap := imapserver.NewServer(nil, nil)
 
-	enabled, err := configureProtocolTLS(config.Config{ProtocolTLSCert: certFile, ProtocolTLSKey: keyFile}, smtp, imap)
+	enabled, tlsConfig, err := configureProtocolTLS(config.Config{ProtocolTLSCert: certFile, ProtocolTLSKey: keyFile}, smtp)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !enabled {
 		t.Fatal("configureProtocolTLS disabled TLS for configured certificates")
 	}
-	if smtp.TLSConfig == nil || imap.TLSConfig == nil {
-		t.Fatalf("protocol TLS configs not set: smtp=%v imap=%v", smtp.TLSConfig, imap.TLSConfig)
+	if smtp.TLSConfig == nil || tlsConfig == nil {
+		t.Fatalf("protocol TLS configs not set: smtp=%v imap=%v", smtp.TLSConfig, tlsConfig)
 	}
-	if smtp.AllowInsecureAuth || imap.AllowInsecureAuth {
+	if smtp.AllowInsecureAuth {
 		t.Fatal("insecure authentication must be disabled when TLS is configured")
 	}
 }
 
 func TestConfigureProtocolTLSAllowsInsecureAuthWithoutCertificates(t *testing.T) {
 	smtp := smtpserver.NewServer(nil)
-	imap := imapserver.NewServer(nil, nil)
 
-	enabled, err := configureProtocolTLS(config.Config{}, smtp, imap)
+	enabled, tlsConfig, err := configureProtocolTLS(config.Config{}, smtp)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if enabled {
 		t.Fatal("configureProtocolTLS enabled TLS without certificates")
 	}
-	if !smtp.AllowInsecureAuth || !imap.AllowInsecureAuth {
+	if !smtp.AllowInsecureAuth {
 		t.Fatal("insecure authentication must be allowed only when TLS is absent")
 	}
-	if smtp.TLSConfig != nil || imap.TLSConfig != nil {
+	if smtp.TLSConfig != nil || tlsConfig != nil {
 		t.Fatal("TLS configs must stay nil without certificates")
 	}
 }
 
 func TestConfigureProtocolTLSRejectsIncompleteCertificateConfiguration(t *testing.T) {
 	smtp := smtpserver.NewServer(nil)
-	imap := imapserver.NewServer(nil, nil)
 
-	if _, err := configureProtocolTLS(config.Config{ProtocolTLSCert: "missing-cert.pem"}, smtp, imap); err == nil {
+	if _, _, err := configureProtocolTLS(config.Config{ProtocolTLSCert: "missing-cert.pem"}, smtp); err == nil {
 		t.Fatal("configureProtocolTLS accepted incomplete certificate configuration")
 	}
 }
