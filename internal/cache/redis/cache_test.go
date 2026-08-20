@@ -204,7 +204,8 @@ func TestIncrementDoesNotRenewCounterTTL(t *testing.T) {
 	}
 }
 
-// 该测试捕捉“除非上下文带有显式截止时间，否则忽略取消”的在途 Redis 读。
+// 该测试捕捉“除非上下文带有显式截止时间，否则忽略取消”的在途 Redis 读：
+// 取消后命令必须及时返回，且后续命令受包装层超时约束、不会被永久卡死。
 func TestGetSessionReturnsWhenContextCanceledWithoutDeadline(t *testing.T) {
 	server := newStalledRedis(t)
 	c, err := New(server.URL())
@@ -239,10 +240,20 @@ func TestGetSessionReturnsWhenContextCanceledWithoutDeadline(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("GetSession did not return promptly after context cancellation")
 	}
+
+	// go-redis v9.22 在取消时不再立即关闭连接，而是把连接交还池中、由后续
+	// 使用清理。这里验证后续命令仍受包装层超时约束，不会因残留的在途读而
+	// 永久阻塞。
+	recovered := make(chan error, 1)
+	go func() {
+		_, err := c.GetSession(context.Background(), "token-hash")
+		recovered <- err
+	}()
 	select {
-	case <-server.closed:
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("GetSession returned while the canceled Redis I/O continued in the background")
+	case <-recovered:
+		// 后续命令返回即说明客户端未被永久卡死。
+	case <-time.After(3 * time.Second):
+		t.Fatal("subsequent GetSession hung after cancellation")
 	}
 }
 

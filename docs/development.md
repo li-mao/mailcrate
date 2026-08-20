@@ -9,7 +9,7 @@ worker periodically lowers Redis quota counters to database usage.
 
 ## Prerequisites
 
-- Go 1.24.4 or a compatible Go 1.24 toolchain.
+- Go 1.25.0 or a compatible Go 1.25 toolchain.
 - Node.js `^20.19.0` or `>=22.12.0`, plus npm.
 - A Redis-compatible server for sessions and login rate limits.
 - A writable local directory for a development libSQL database, or a shared

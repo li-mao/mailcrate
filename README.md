@@ -9,7 +9,7 @@
 
 ## 快速开始（本地开发）
 
-依赖：Go 1.24+、Node.js 20/22+、Redis（本地或可访问实例）。
+依赖：Go 1.25+、Node.js 20/22+、Redis（本地或可访问实例）。
 
 ```sh
 cp .env.example .env        # 填写本地值，参考 docs/development.md
