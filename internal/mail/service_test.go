@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,6 +83,33 @@ func TestDeliverAcceptsMessageWithAttachment(t *testing.T) {
 	err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test"}, raw)
 	if err != nil || len(repository.deliveries) != 1 {
 		t.Fatalf("Deliver error = %v, deliveries = %#v, want one accepted delivery", err, repository.deliveries)
+	}
+}
+
+func TestDeliverAcceptsManySameBatchRecipients(t *testing.T) {
+	accounts := map[string]Account{
+		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
+	}
+	for index := 1; index <= 5; index++ {
+		address := fmt.Sprintf("r%d@mail.test", index)
+		accounts[address] = Account{MailboxID: fmt.Sprintf("r%d", index), BatchID: "batch-1", Address: address}
+	}
+	repository := &memoryRepository{accounts: accounts}
+	repository.quota = trialQuota()
+	quotaStore := &fakeQuotaStore{reserved: true}
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
+
+	err := service.Deliver(context.Background(), accounts["sender@mail.test"], "sender@mail.test",
+		[]string{"r1@mail.test", "r2@mail.test", "r3@mail.test", "r4@mail.test", "r5@mail.test"},
+		[]byte("Subject: fan out\r\n\r\nhello"))
+	if err != nil {
+		t.Fatalf("Deliver error = %v, want accepted", err)
+	}
+	if len(repository.deliveries) != 1 {
+		t.Fatalf("deliveries = %d, want 1", len(repository.deliveries))
+	}
+	if len(quotaStore.amounts) != 1 || quotaStore.amounts[0] != 5 {
+		t.Fatalf("reserved amounts = %v, want [5] for five recipients", quotaStore.amounts)
 	}
 }
 

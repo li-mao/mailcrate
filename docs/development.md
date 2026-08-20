@@ -180,12 +180,13 @@ sanitized dependency labels when either shared dependency is unavailable.
 
 The protocol layer authenticates current mailbox credentials, rejects expired
 batches, restricts SMTP recipients to the sender's batch, limits messages to
-16 KiB and four recipients, and accepts arbitrary MIME content (attachments
-included); the raw message bytes are stored as-is in the database with no
-attachment-specific handling. IMAP lists `INBOX`, `Sent`, and `Trash`, fetches
-messages, searches, appends client-side sent copies, updates flags, copies and
-moves, and expunges. Runtime SMTP quotas are enforced through Redis and expired
-batches are cleaned by a background worker. Each process
+16 KiB, accepts any number of recipients within the sender's batch, and accepts
+arbitrary MIME content (attachments included); the raw message bytes are stored
+as-is in the database with no attachment-specific handling. IMAP lists `INBOX`,
+`Sent`, and `Trash`, fetches messages, searches, appends client-side sent
+copies, updates flags, copies and moves, and expunges. Runtime SMTP quotas are
+enforced through Redis and expired batches are cleaned by a background worker.
+Each process
 caps concurrent SMTP and IMAP connections (`SMTP_MAX_CONNECTIONS`,
 `IMAP_MAX_CONNECTIONS`; zero disables the cap); over-capacity connections are
 rejected with `421` on SMTP and closed on IMAP, and total capacity scales

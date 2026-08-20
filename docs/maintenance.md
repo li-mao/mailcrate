@@ -101,7 +101,7 @@
     `Raw`；不要改回无条件全量加载；
   - copy/move 保留 flags 与内部日期并分配新 UID，move 同事务删源；
   - expunge 后清理同批次无引用的原始消息行。
-- SMTP：投递前校验收件人同批次、每封 ≤16 KiB、≤4 收件人；不做 MIME/附件
+- SMTP：投递前校验收件人同批次（数量不限）、每封 ≤16 KiB；不做 MIME/附件
   检查，正文（含附件字节）原样入库。
 - 任何协议改动后**必须**跑 `go test ./tests/interop`（真实客户端按
   Thunderbird 行为走完整流程）。

@@ -67,9 +67,6 @@ func (s *session) Rcpt(to string, _ *gosmtp.RcptOptions) error {
 	if !s.authenticated {
 		return gosmtp.ErrAuthRequired
 	}
-	if len(s.recipients) >= 4 {
-		return errors.New("too many recipients")
-	}
 	s.recipients = append(s.recipients, strings.TrimSpace(to))
 	return nil
 }

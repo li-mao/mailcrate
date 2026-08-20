@@ -100,7 +100,7 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 	if normalizeAddress(from) != normalizeAddress(authenticated.Address) {
 		return ErrSenderMismatch
 	}
-	if len(recipients) == 0 || len(recipients) > 4 || len(raw) == 0 || len(raw) > 16*1024 {
+	if len(recipients) == 0 || len(raw) == 0 || len(raw) > 16*1024 {
 		return ErrInvalidMessage
 	}
 	resolved := make([]string, 0, len(recipients))
