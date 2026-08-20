@@ -45,7 +45,8 @@ SMTP/IMAP 流程，改动协议相关代码后务必跑 `go test ./tests/interop
 2. [docs/deployment.md](docs/deployment.md) —— 生产部署：DNS、证书、Caddy、systemd、扩容。
 3. [docs/operations.md](docs/operations.md) —— 运维手册：备份恢复、密钥轮换、容量与审计约定。
 4. [docs/monitoring.md](docs/monitoring.md) —— `/metrics` 指标、Prometheus、告警规则。
-5. [docs/archive/2026-07-31-current-requirements-backup.md](docs/archive/2026-07-31-current-requirements-backup.md) —— 早期需求快照（已归档，以 development.md 为准）。
+5. [docs/maintenance.md](docs/maintenance.md) —— 维护手册：分层、迁移、配额、安全、测试与发布速查。
+6. [docs/archive/2026-07-31-current-requirements-backup.md](docs/archive/2026-07-31-current-requirements-backup.md) —— 早期需求快照（已归档，以 development.md 为准）。
 
 ## 维护说明
 

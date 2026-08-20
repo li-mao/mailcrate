@@ -1,0 +1,175 @@
+# 维护手册
+
+面向后续维护者的速查手册。项目以“简单、可读、低维护”为优先：新功能先
+考虑能否不做、能否用最小实现，不为扩展性提前加抽象。本文按“红线 → 日常
+改动 → 验证 → 发布”的顺序组织。
+
+## 1. 代码结构与分层
+
+新增代码必须按层落位，不要在薄适配层里塞业务逻辑：
+
+- `internal/service`：业务工作流（批次、容量、认证、审计、统计）。
+- `internal/store/libsql`：全部 SQL。按域分文件：
+  - `store.go`：核心（Open/Close/Ping/WithTx/事务/时间转换/连接器）；
+  - `mail_store.go`：投递、消息列表、flags、复制移动、expunge、配额、清理；
+  - `user_store.go`：用户、外部身份、管理员列表、TOTP；
+  - `batch_store.go`：批次与邮箱 CRUD；
+  - `audit_store.go`：审计事件；
+  - `capacity_store.go`：激活码与容量兑换。
+- `internal/httpapi`：Web API 与安全中间件。
+- `internal/protocol/*`：SMTP/IMAP 协议适配，不含持久化与批次策略。
+- `internal/domain`：持久化实体与密码/TOTP 原语。
+- `internal/shanghai`：Asia/Shanghai 业务日工具（全项目唯一时区来源）。
+
+## 2. 数据库与迁移（不可逆红线）
+
+- 迁移文件是升级历史，**不可修改**。改 schema 只能新增下一个版本号 SQL：
+  放在 `internal/store/libsql/migrations/`，并在 `migrate.go` 中注册
+  （const 版本号 + embed 变量 + migrations 数组三处）。
+- 每个迁移要同时补“全新库”与“旧库升级”两种测试（参考 `store_test.go` 中
+  的迁移测试）。
+- 生产回退只回退代码、不回退 schema。发布含破坏性/不可逆数据改动前，先
+  备份 Turso 并谨慎评估。
+- 外键与 busy_timeout 由 `foreignKeyConnector` 按连接初始化；不要依赖单条
+  池化连接存活。
+
+## 3. 时区与业务日
+
+- 数据库时间戳一律 UTC（`unixNano`/`fromUnixNano`）。
+- 所有“按天”的业务判断（正式批次 7 天窗口、容量兑换窗口、每日配额）必须
+  经 `internal/shanghai` 的 `Date`/`ParseDate`/`DayStart`/`Covers` 转换，
+  不要在业务层自己写时区逻辑。
+- 日历日期是规范 `YYYY-MM-DD` 字符串，字典序即时间序（`Covers` 依赖此
+  性质）。
+
+## 4. 配额模型
+
+代码事实（`internal/mail/service.go` 的 `quotaPlan`）：
+
+- 试用批次：每邮箱每小时 5 封（`trialHourlyLimit`），整批生命周期 20 封
+  （`trialLifetimeLimit`）。
+- 正式批次：
+  - 小时：`MAILBOX_HOURLY_BASE × (1 + SendingUnits)`，倍率上限
+    `MAX_SENDING_MULTIPLIER`（默认 3，即最多加 2 层）；
+  - 每天：`MAILBOX_DAILY_UNIT_BASE × MailboxUnits × 倍率`。
+- 邮箱单元：1 个码 = 5 个邮箱（`formalMailboxCount`），上限 99 单元 /
+  500 邮箱；发送单元按天生效，上限 `MAX_SENDING_MULTIPLIER - 1`（默认 2）。
+- Redis 计数器只增（预留）与只降（修复）：`ReserveQuota` 原子检查全部上限，
+  `ReleaseQuota` 补偿存储失败，`RepairQuota`/`ReconcileQuota` **只降不升**，
+  修复崩溃残留。改动配额时，代码、`development.md`、`operations.md` 三处
+  口径必须一致（历史教训：文档曾写成“最多三层”）。
+
+## 5. 安全不变量
+
+- 密码：`domain.Hash`（Argon2id）存储，`Verify` 校验；绝无明文落库。
+- 会话令牌：服务端只存 SHA-256 哈希，明文只进安全 Cookie；登录对未知用户
+  用同成本伪哈希，错误信息不区分“用户不存在/密码错误”。
+- 激活码：只存 pepper+SHA-256 摘要，明文仅在生成响应中返回一次；禁用不可
+  逆；已消费码不可改用途。
+- TOTP：RFC 6238（SHA-1，6 位，30 秒步长），仅管理员可管理绑定。
+- 审计元数据：绝不能包含凭据、明文码或消息内容。
+- HTTP：CSRF 双重校验、CORS 只放行 `PUBLIC_ORIGIN`、登录限流
+  fail-closed、错误响应统一且不泄露内部细节。
+- 密钥分类：`SESSION_SECRET`、`ACTIVATION_CODE_PEPPER`、bootstrap 密码、
+  Turso 令牌、Redis 凭据彼此独立，不复用；轮换结果不得进入 shell 历史、
+  日志或前端。
+- 会话 TTL 目前硬编码为 24 小时（`internal/application/application.go` 中
+  的 `NewAuthService` 调用），没有环境变量可调；需要时可先改为配置项。
+
+## 6. 并发与事务模式
+
+新增“读-判-写”业务时沿用现有模式，不要发明新的：
+
+- 需要串行化用户级操作时：`GetUserForUpdate`（`UPDATE users SET id=id` 锁
+  行）后再读写。
+- 兑换码多码消耗：`SAVEPOINT` 保证失败回滚后外层事务可继续
+  （`ConsumeCodes`/`rollbackConsumeCodes`）。
+- 清理类删除：按批次原子认领（`DELETE ... WHERE cleaned_at IS NULL`），
+  并发实例不会重复清理。
+- `WithTx` 语义：回调返回错误即回滚；只读查询不要包事务（参考
+  `BatchQuota` 用非事务 `Store.ListRedemptions`）。
+
+## 7. 协议层注意点
+
+- IMAP：
+  - `UIDNEXT = max(uid) + 1`（expunge 后不回落），空文件夹为 1；
+  - 消息列表按需取列（`MessageFields`），只有请求 Envelope/Body 等才加载
+    `Raw`；不要改回无条件全量加载；
+  - copy/move 保留 flags 与内部日期并分配新 UID，move 同事务删源；
+  - expunge 后清理同批次无引用的原始消息行。
+- SMTP：投递前校验收件人同批次、每封 ≤16 KiB、≤4 收件人、拒绝附件
+  （disposition 或 filename/name 参数），正文结构任意但不得含附件。
+- 任何协议改动后**必须**跑 `go test ./tests/interop`（真实客户端按
+  Thunderbird 行为走完整流程）。
+
+## 8. 测试与验证
+
+```sh
+make test            # Go 全包 + Vue 测试
+go test ./...        # 需要本地端口（miniredis/interop），沙箱内会失败
+go test ./tests/interop
+go vet ./...
+gofmt -l internal tests cmd
+```
+
+约定：
+
+- 单测断言业务语义而非实现；测试变红时先判断是测试错还是代码错，不要为
+  了变绿而改测试。
+- 新功能先写失败测试再实现（红-绿-重构）。
+- 集成/interop 测试需要监听端口，请在本地环境运行。
+
+已知覆盖薄弱点（加功能时顺手补）：
+
+- `internal/application`（约 37.7%）：成功启动路径覆盖偏少。
+- `internal/protocol/smtpserver`（约 8.1%）：真实流程靠 interop 兜底。
+- `internal/shanghai`：无独立测试文件，逻辑经 service/store 间接覆盖。
+
+## 9. 发布与回退
+
+```sh
+export DEPLOY_USER=<user>
+export DEPLOY_HOST=<host>
+make deploy          # 构建 → 打包 → 本地冒烟 → 上传（rsync -z，缺 rsync 退 scp）
+```
+
+上传后在服务器执行 `sudo bash ~/mailcrate/stage/<版本>/prod.sh`（校验、
+安装、切软链、重启、健康检查，失败自动回退上一版本）。手动回退用
+`deploy/rollback.sh`。详见 `docs/deployment.md`。
+
+- 保留最近 3~5 个版本目录，旧的用
+  `rm -rf /opt/mailcrate/releases/<旧版本>` 清理。
+- 回退只回退代码；迁移必须是增量，破坏性迁移需先备份。
+
+## 10. 运维要点
+
+- 备份：Turso 快照/导出；本地 `file:` 数据库用绝对路径 `TURSO_URL`。
+- 证书：Let's Encrypt 续期钩子需保持 `/etc/letsencrypt/archive/<域名>/`
+  目录 750、`.pem` 640 且属组 `mailcrate`。
+- 清理 worker：过期批次（每轮 50）、过期邮箱（每轮 200）、审计事件
+  （90 天）由后台周期执行；配额对账每 5 分钟。
+- 监控：`GET /metrics`（Prometheus 文本格式）与 `docs/monitoring.md` 的
+  告警规则；证书有效期建议外部探针监控。
+
+## 11. 日常维护速查
+
+- 改 schema → 新增迁移 + 注册 + 双路径测试，不可改历史文件。
+- 改配额 → 公式代码 + development.md + operations.md 同步，跑 mail 与
+  libsql 测试。
+- 改协议 → 跑 interop；IMAP 别回归 UIDNEXT/按需取列/复制移动语义。
+- 加 HTTP 端点 → 校验 CSRF/Origin/权限/错误统一，参照现有 handler 测试。
+- 加业务规则 → 用 `GetUserForUpdate`/savepoint/原子认领等既有模式。
+- 提交前 → `gofmt -l`、`go vet ./...`、`go test ./...`（本地）、
+  `git diff --check`。
+- 注释用中文，与现状一致。
+
+## 12. 历史教训（易错点）
+
+- `store.go` 拆分时曾把注释错位/悬空（`Ping`/`LookupMailbox`/
+  `GetUserByUsername`/`InsertAuditEvent`），动文件时注意注释跟随函数。
+- operations.md 曾把发送层数写成“三层”，实际是 `MAX_SENDING_MULTIPLIER-1`
+  （默认 2 层）。文档口径以代码和测试为准。
+- 迁移 006 曾出现不兼容的旧 `extension` 类型激活码，启动时会被拒绝；升级
+  前确认数据兼容。
+- 未跟踪目录 `web/dist.stale-20260809/` 为历史构建备份，确认无用后删除，
+  不要提交。
