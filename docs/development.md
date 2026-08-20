@@ -201,5 +201,6 @@ endpoint exposes HTTP and protocol connection metrics for Prometheus, and
 security-relevant actions are recorded in `audit_events` and shown in the
 administrator console with events pruned after 90 days. The `tests/interop`
 package drives real SMTP and IMAP sessions the way Thunderbird does, covering
-delivery, attachment rejection, fetch, flags, copy, move, expunge, and append.
-See `docs/operations.md` before exposing any deployment.
+delivery to many same-batch recipients, fetch, flags, copy, move, expunge, and
+append. IMAP runs on go-imap/v2; its protocol tests are wire-level and need a
+local port. See `docs/operations.md` before exposing any deployment.
