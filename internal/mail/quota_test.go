@@ -156,25 +156,41 @@ func TestDeliverReservesFormalQuotaWithSendingUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(quotaStore.limits) != 2 || quotaStore.limits[0] != 45 || quotaStore.limits[1] != 300 {
-		t.Fatalf("formal limits = %v, want [45 300]", quotaStore.limits)
+	if len(quotaStore.limits) != 2 || quotaStore.limits[0] != 30 || quotaStore.limits[1] != 200 {
+		t.Fatalf("formal limits = %v, want [30 200]", quotaStore.limits)
 	}
 	if quotaStore.keys[1] != "quota:batch:batch-1:day:2026-08-01" {
 		t.Fatalf("day key = %q", quotaStore.keys[1])
 	}
 }
 
-func TestQuotaPlanFormalUnitDay(t *testing.T) {
-	policy := domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
-	service := NewService(&memoryRepository{quota: BatchQuota{
-		ID: "b", Kind: domain.BatchFormal, MailboxUnits: 2, SendingUnits: 1,
-	}}, &fakeQuotaStore{}, fixedNow(), policy)
-	keys, limits, _, err := service.quotaPlan(context.Background(), Account{MailboxID: "m", BatchID: "b"}, 1)
-	if err != nil {
-		t.Fatal(err)
+func TestQuotaPlanUsesBatchMailboxAndSendingUnits(t *testing.T) {
+	policy := domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 2}
+	tests := []struct {
+		name         string
+		kind         domain.BatchKind
+		mailboxUnits int
+		sendingUnits int
+		want         []int64
+	}{
+		{name: "formal sending one", kind: domain.BatchFormal, mailboxUnits: 1, sendingUnits: 1, want: []int64{15, 100}},
+		{name: "formal sending two", kind: domain.BatchFormal, mailboxUnits: 1, sendingUnits: 2, want: []int64{30, 200}},
+		{name: "custom one by two", kind: domain.BatchCustom, mailboxUnits: 1, sendingUnits: 2, want: []int64{30, 200}},
+		{name: "custom three by two", kind: domain.BatchCustom, mailboxUnits: 3, sendingUnits: 2, want: []int64{30, 600}},
 	}
-	if len(keys) != 2 || limits[0] != 30 || limits[1] != 400 {
-		t.Fatalf("keys=%v limits=%v", keys, limits)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			service := NewService(&memoryRepository{quota: BatchQuota{
+				ID: "b", Kind: test.kind, MailboxUnits: test.mailboxUnits, SendingUnits: test.sendingUnits,
+			}}, &fakeQuotaStore{}, fixedNow(), policy)
+			keys, limits, _, err := service.quotaPlan(context.Background(), Account{MailboxID: "m", BatchID: "b"}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(keys) != 2 || len(limits) != 2 || limits[0] != test.want[0] || limits[1] != test.want[1] {
+				t.Fatalf("keys=%v limits=%v, want %v", keys, limits, test.want)
+			}
+		})
 	}
 }
 

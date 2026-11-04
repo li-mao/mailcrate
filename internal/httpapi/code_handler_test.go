@@ -17,7 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 2}
 
 func TestAdminActivationCodeGenerationReturnsOneTimePlaintextAndEnforcesRole(t *testing.T) {
 	harness := newCodeAPIHarness(t)
@@ -193,6 +193,11 @@ type codeAPIHarness struct {
 
 func newCodeAPIHarness(t *testing.T, preparers ...service.MailboxPreparer) codeAPIHarness {
 	t.Helper()
+	return newCodeAPIHarnessWithBodyLimit(t, 4096, preparers...)
+}
+
+func newCodeAPIHarnessWithBodyLimit(t *testing.T, maxBodyBytes int64, preparers ...service.MailboxPreparer) codeAPIHarness {
+	t.Helper()
 	database, err := libsql.Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "code-api.db"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +238,7 @@ func newCodeAPIHarness(t *testing.T, preparers ...service.MailboxPreparer) codeA
 	return codeAPIHarness{
 		router: NewRouter(auth, batches, codes, capacity, nil, sessions, Config{
 			AppEnv: "production", PublicOrigin: testOrigin,
-			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: 4096,
+			SessionSecret: "test-session-secret-with-enough-entropy", MaxBodyBytes: maxBodyBytes,
 			SecureCookies: true,
 		}),
 		batches: batches, database: database,

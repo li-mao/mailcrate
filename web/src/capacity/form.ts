@@ -6,6 +6,8 @@ const maxRentalDays = 30
 const maxMailboxUnits = 99
 const maxMailboxes = 500
 const maxSendingUnits = 2
+const mailboxHourlyBase = 15
+const mailboxDailyUnitBase = 100
 
 export interface CapacityQuote {
   codeCount: number
@@ -29,6 +31,12 @@ export function parseCodes(text: string): string[] {
   return text.trim().split(/[\s,]+/).filter(Boolean)
 }
 
+/**
+ * 计算“目标容量”报价。天数、邮箱单元与发件单元都是兑换后的目标值：
+ * - 正式版转自定义版：码数 = U × S × R，旧邮箱全部清理且不抵扣。
+ * - 自定义版扩容：码数 = U_new × S_new × R_new - U_old × S_old × R_old，
+ *   其中 R_old 是当前剩余上海自然日数。
+ */
 export function capacityQuote(
   batch: BatchView,
   days: number,
@@ -38,44 +46,69 @@ export function capacityQuote(
   today = shanghaiToday(),
 ): CapacityQuote {
   const codes = parseCodes(codeText)
-  const codeCount = (mailboxUnits + sendingUnits) * days
-  const addedMailboxes = mailboxUnits * mailboxesPerUnit
-  const totalMailboxes = batch.mailboxes.length + addedMailboxes
-  const base = { codeCount, priceUSD: codeCount * unitPriceUSD, addedMailboxes, totalMailboxes, newExpiresAt: '', dailyAfter: [] as DailyQuotaView[] }
+  const capacity = batch.capacity
+  const isCustom = batch.kind === 'custom'
+  const targetDays = positive(days)
+  const targetMailboxUnits = positive(mailboxUnits)
+  const targetSendingUnits = positive(sendingUnits)
+  const currentMailboxUnits = capacity?.mailbox_units ?? 0
+  const currentSendingUnits = capacity?.sending_units ?? 0
+  const currentDays = capacity?.remaining_days ?? 0
+  const targetVolume = targetDays * targetMailboxUnits * targetSendingUnits
+  const currentVolume = isCustom ? currentDays * currentMailboxUnits * currentSendingUnits : 0
+  const codeCount = isCustom ? Math.max(0, targetVolume - currentVolume) : targetVolume
+  const totalMailboxes = targetMailboxUnits * mailboxesPerUnit
+  const addedMailboxes = isCustom
+    ? Math.max(0, (targetMailboxUnits - currentMailboxUnits) * mailboxesPerUnit)
+    : totalMailboxes
+  const newExpiresAt = addDays(today, targetDays)
+  const base: CapacityQuote = {
+    codeCount,
+    priceUSD: codeCount * unitPriceUSD,
+    enabled: false,
+    reason: '',
+    addedMailboxes,
+    totalMailboxes,
+    newExpiresAt,
+    dailyAfter: [],
+  }
   const fail = (reason: string): CapacityQuote => ({ ...base, enabled: false, reason })
 
-  if (!batch.capacity) return fail('当前批次不支持容量兑换')
-  if (!Number.isInteger(days) || days < 1 || days > maxRentalDays) return fail(`天数必须为 1 到 ${maxRentalDays}`)
-  if (!Number.isInteger(mailboxUnits) || mailboxUnits < 0 || !Number.isInteger(sendingUnits) || sendingUnits < 0 || mailboxUnits + sendingUnits === 0) {
-    return fail('邮箱单元与发件单元至少一个大于 0')
+  if (!capacity) return fail('当前批次不支持容量兑换')
+  if (batch.kind !== 'formal' && !isCustom) return fail('当前批次类型不支持容量兑换')
+  if (!Number.isInteger(days) || days < 1 || days > maxRentalDays) {
+    return fail(`剩余天数必须为 1 到 ${maxRentalDays}`)
   }
-  if (sendingUnits > maxSendingUnits) return fail('发件单元不能超过 2')
-  if (batch.capacity.mailbox_units + mailboxUnits > maxMailboxUnits) return fail(`邮箱加量单位不能超过 ${maxMailboxUnits}`)
-  if (totalMailboxes > maxMailboxes) return fail(`邮箱总数不能超过 ${maxMailboxes}`)
+  if (!Number.isInteger(mailboxUnits) || mailboxUnits < 1 || mailboxUnits > maxMailboxUnits) {
+    return fail(`邮箱单元必须为 1 到 ${maxMailboxUnits}`)
+  }
+  if (mailboxUnits * mailboxesPerUnit > maxMailboxes) return fail(`邮箱总数不能超过 ${maxMailboxes}`)
+  if (!Number.isInteger(sendingUnits) || sendingUnits < 1 || sendingUnits > maxSendingUnits) {
+    return fail(`发件单元必须为 1 到 ${maxSendingUnits}`)
+  }
+  if (isCustom) {
+    if (mailboxUnits < currentMailboxUnits) return fail(`邮箱单元不能低于当前值 ${currentMailboxUnits}`)
+    if (sendingUnits < currentSendingUnits) return fail(`发件单元不能低于当前值 ${currentSendingUnits}`)
+    if (days < currentDays) return fail(`剩余天数不能低于当前剩余 ${currentDays} 天`)
+    if (codeCount <= 0) return fail('目标容量必须大于当前容量')
+  }
   if (codes.length !== codeCount) return fail(`需要 ${codeCount} 个兑换码，已输入 ${codes.length} 个`)
 
-  const first = batch.daily?.[0]
-  const hourlyBase = first ? first.mailbox_hourly_limit / (1 + first.sending_units) : 15
-  const unitBase = first ? first.batch_daily_limit / Math.max(1, first.mailbox_units * (1 + first.sending_units)) : 100
-  const windowEnd = addDays(today, days)
-  const hasRedemptions = (batch.daily ?? []).some((row) => row.sending_units > 0 || row.mailbox_units > 1)
-  const newExpiresAt = hasRedemptions
-    ? maxDate(batch.expires_at.slice(0, 10), windowEnd)
-    : windowEnd
-  const dailyAfter = (batch.daily ?? []).map((row) => {
-    const inWindow = row.date >= today && row.date < windowEnd
-    const mailboxUnitsAfter = row.mailbox_units + (inWindow ? mailboxUnits : 0)
-    const sendingUnitsAfter = row.sending_units + (inWindow ? sendingUnits : 0)
-    const multiplier = Math.min(1 + sendingUnitsAfter, 1 + maxSendingUnits)
+  const dailyAfter = Array.from({ length: days }, (_, index) => {
+    const date = addDays(today, index)
     return {
-      ...row,
-      mailbox_units: mailboxUnitsAfter,
-      sending_units: sendingUnitsAfter,
-      mailbox_hourly_limit: hourlyBase * multiplier,
-      batch_daily_limit: unitBase * mailboxUnitsAfter * multiplier,
+      date,
+      mailbox_units: mailboxUnits,
+      sending_units: sendingUnits,
+      mailbox_hourly_limit: mailboxHourlyBase * sendingUnits,
+      batch_daily_limit: mailboxDailyUnitBase * mailboxUnits * sendingUnits,
     }
   })
-  return { ...base, enabled: true, reason: '', newExpiresAt, dailyAfter }
+  return { ...base, enabled: true, reason: '', dailyAfter }
+}
+
+function positive(value: number): number {
+  return Number.isInteger(value) && value > 0 ? value : 0
 }
 
 function shanghaiToday(): string {
@@ -85,8 +118,4 @@ function shanghaiToday(): string {
 function addDays(date: string, days: number): string {
   const [year, month, day] = date.split('-').map(Number)
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10)
-}
-
-function maxDate(first: string, second: string): string {
-  return first > second ? first : second
 }

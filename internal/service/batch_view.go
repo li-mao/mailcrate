@@ -25,9 +25,14 @@ type QuotaSummary struct {
 	BatchDailyLimit    int `json:"batch_daily_limit"`
 }
 
+// CapacitySummary 是正式版/自定义版当前容量与可扩容上限。
 type CapacitySummary struct {
-	MailboxUnits    int `json:"mailbox_units"`
-	MaxMailboxUnits int `json:"max_mailbox_units"`
+	MailboxUnits     int `json:"mailbox_units"`
+	MaxMailboxUnits  int `json:"max_mailbox_units"`
+	SendingUnits     int `json:"sending_units"`
+	MaxSendingUnits  int `json:"max_sending_units"`
+	RemainingDays    int `json:"remaining_days"`
+	MaxRemainingDays int `json:"max_remaining_days"`
 }
 
 type DailyQuotaView struct {
@@ -68,7 +73,7 @@ type CurrentMailboxCredential struct {
 	Password  string `json:"password"`
 }
 
-func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, redemptions []domain.UnitRedemption, policy domain.QuotaPolicy, now time.Time, protocol ProtocolConfig) (BatchView, error) {
+func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox, policy domain.QuotaPolicy, now time.Time, protocol ProtocolConfig) (BatchView, error) {
 	if batch.UserID != user.ID {
 		return BatchView{}, fmt.Errorf("batch ownership metadata is inconsistent")
 	}
@@ -93,80 +98,100 @@ func batchView(batch domain.Batch, user domain.User, mailboxes []domain.Mailbox,
 	sort.Slice(mailboxViews, func(i, j int) bool { return mailboxViews[i].Address < mailboxViews[j].Address })
 	view := BatchView{
 		ID: batch.ID, Kind: batch.Kind, CreatedAt: batch.CreatedAt.UTC(), ExpiresAt: batch.ExpiresAt.UTC(),
-		Mailboxes: mailboxViews, Quota: quotaFor(batch.Kind),
+		Mailboxes: mailboxViews, Quota: quotaSummary(batch.Kind, batch.MailboxUnits, batch.SendingUnits, policy),
 		Thunderbird: ThunderbirdConfig{
 			SMTPHostname: protocol.SMTPHostname, SMTPPort: protocolPort(protocol.SMTPPort, 2525), SMTPEncryption: "starttls",
 			IMAPHostname: protocol.IMAPHostname, IMAPPort: protocolPort(protocol.IMAPPort, 1143), IMAPEncryption: "tls",
 		},
 	}
-	if batch.Kind == domain.BatchFormal {
-		view.Capacity = &CapacitySummary{
-			MailboxUnits:    currentMailboxUnits(redemptions, now),
-			MaxMailboxUnits: maxMailboxUnits,
+	if batch.Kind == domain.BatchFormal || batch.Kind == domain.BatchCustom {
+		units := batch.MailboxUnits
+		if units < 1 {
+			units = 1
 		}
-		view.Daily = dailyQuotas(batch, redemptions, policy)
+		sending := batch.SendingUnits
+		if sending < 1 {
+			sending = 1
+		}
+		maxSending := policy.MaxSendingMultiplier
+		if maxSending < 1 || maxSending > 2 {
+			maxSending = 2
+		}
+		if sending > maxSending {
+			sending = maxSending
+		}
+		view.Capacity = &CapacitySummary{
+			MailboxUnits: units, MaxMailboxUnits: maxMailboxUnits,
+			SendingUnits: sending, MaxSendingUnits: maxSending,
+			RemainingDays: remainingShanghaiDays(now, batch.ExpiresAt), MaxRemainingDays: maxCustomDays,
+		}
+		view.Daily = dailyQuotasForBatch(batch, policy, now)
 	}
 	return view, nil
 }
 
-// currentMailboxUnits 返回今天生效的邮箱单元数：基础单元加上所有窗口覆盖
-// 今天的已兑换邮箱组。
-func currentMailboxUnits(redemptions []domain.UnitRedemption, now time.Time) int {
-	today := shanghaiDate(now)
-	units := 1
-	seen := make(map[string]bool)
-	for _, redemption := range redemptions {
-		if redemption.Purpose != domain.UnitPurposeMailbox || redemption.StartDate == nil || redemption.EndDate == nil {
-			continue
+func quotaSummary(kind domain.BatchKind, mailboxUnits, sendingUnits int, policy domain.QuotaPolicy) QuotaSummary {
+	if kind == domain.BatchFormal || kind == domain.BatchCustom {
+		units := mailboxUnits
+		if units < 1 {
+			units = 1
 		}
-		if seen[redemption.RedemptionGroup] {
-			continue
+		sending := sendingUnits
+		if sending < 1 {
+			sending = 1
 		}
-		seen[redemption.RedemptionGroup] = true
-		if shanghai.Covers(string(today), *redemption.StartDate, *redemption.EndDate) {
-			units += redemption.Units
+		maxSending := policy.MaxSendingMultiplier
+		if maxSending < 1 || maxSending > 2 {
+			maxSending = 2
 		}
-	}
-	return units
-}
-
-// dailyQuotas 从批次创建到到期，按上海日历日逐天生成一行，使用每天的生效
-// 邮箱与发送单元数。
-func dailyQuotas(batch domain.Batch, redemptions []domain.UnitRedemption, policy domain.QuotaPolicy) []DailyQuotaView {
-	firstDate := shanghaiDate(batch.CreatedAt)
-	firstMidnight, _ := parseShanghaiDate(string(firstDate))
-	expiryDate, _ := parseShanghaiDate(string(shanghaiDate(batch.ExpiresAt)))
-	if expiryDate.Before(firstMidnight) || expiryDate.Equal(firstMidnight) {
-		return nil
-	}
-	dayCount := int(expiryDate.Sub(firstMidnight).Hours() / 24)
-	dates := make([]ShanghaiDate, dayCount)
-	for index := range dates {
-		dates[index] = shanghaiDate(firstMidnight.AddDate(0, 0, index))
-	}
-	mailboxUnits, sendingUnits := perDayUnits(redemptions, dates)
-	daily := make([]DailyQuotaView, dayCount)
-	for index, date := range dates {
-		units := mailboxUnits[date]
-		sending := sendingUnits[date]
-		multiplier := 1 + sending
-		if multiplier > policy.MaxSendingMultiplier {
-			multiplier = policy.MaxSendingMultiplier
+		if sending > maxSending {
+			sending = maxSending
 		}
-		daily[index] = DailyQuotaView{
-			Date: date, MailboxUnits: units, SendingUnits: sending,
-			MailboxHourlyLimit: policy.MailboxHourlyBase * multiplier,
-			BatchDailyLimit:    policy.MailboxDailyUnitBase * units * multiplier,
+		return QuotaSummary{
+			MailboxHourlyLimit: policy.MailboxHourlyBase * sending,
+			BatchDailyLimit:    policy.MailboxDailyUnitBase * units * sending,
 		}
-	}
-	return daily
-}
-
-func quotaFor(kind domain.BatchKind) QuotaSummary {
-	if kind == domain.BatchFormal {
-		return QuotaSummary{MailboxHourlyLimit: 15, BatchDailyLimit: 100}
 	}
 	return QuotaSummary{MailboxHourlyLimit: 5, BatchLifetimeLimit: 20}
+}
+
+func dailyQuotasForBatch(batch domain.Batch, policy domain.QuotaPolicy, now time.Time) []DailyQuotaView {
+	units := batch.MailboxUnits
+	if units < 1 {
+		units = 1
+	}
+	sending := batch.SendingUnits
+	if sending < 1 {
+		sending = 1
+	}
+	maxSending := policy.MaxSendingMultiplier
+	if maxSending < 1 || maxSending > 2 {
+		maxSending = 2
+	}
+	if sending > maxSending {
+		sending = maxSending
+	}
+	var firstDate time.Time
+	if batch.Kind == domain.BatchFormal {
+		firstDate = shanghai.DayStart(batch.CreatedAt)
+	} else {
+		firstDate = shanghai.DayStart(now)
+	}
+	expiryDate := shanghai.DayStart(batch.ExpiresAt)
+	if !expiryDate.After(firstDate) {
+		return nil
+	}
+	dayCount := int(expiryDate.Sub(firstDate).Hours() / 24)
+	rows := make([]DailyQuotaView, 0, dayCount)
+	for index := 0; index < dayCount; index++ {
+		date := ShanghaiDate(shanghai.Date(firstDate.AddDate(0, 0, index)))
+		rows = append(rows, DailyQuotaView{
+			Date: date, MailboxUnits: units, SendingUnits: sending,
+			MailboxHourlyLimit: policy.MailboxHourlyBase * sending,
+			BatchDailyLimit:    policy.MailboxDailyUnitBase * units * sending,
+		})
+	}
+	return rows
 }
 
 func protocolPort(configured, fallback int) int {

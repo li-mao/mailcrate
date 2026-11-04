@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/vue'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UserDashboard from './UserDashboard.vue'
-import { formalBatch, jsonResponse, trialBatch } from '../test/fixtures'
+import { customBatch, formalBatch, jsonResponse, trialBatch } from '../test/fixtures'
 
 const currentTrial = {
   ...trialBatch,
@@ -103,16 +103,22 @@ describe('UserDashboard', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mailbox-export')
   })
 
-  it('renders capacity controls only for formal batches', async () => {
+  it('renders capacity controls for formal and custom batches but not trial', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: currentTrial })))
-    const { unmount } = renderDashboard()
+    const trialRender = renderDashboard()
     await screen.findByText(currentTrial.mailboxes[0].address)
     expect(screen.queryByRole('heading', { name: '容量管理' })).not.toBeInTheDocument()
-    unmount()
+    trialRender.unmount()
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: formalBatch })))
+    const formalRender = renderDashboard()
+    expect(await screen.findByRole('heading', { name: '容量管理' })).toBeVisible()
+    formalRender.unmount()
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ batch: customBatch })))
     renderDashboard()
     expect(await screen.findByRole('heading', { name: '容量管理' })).toBeVisible()
+    expect(screen.getByText('自定义版')).toBeVisible()
   })
 
   it('ignores an older refresh after a newer formal upgrade response', async () => {
@@ -146,8 +152,10 @@ describe('UserDashboard', () => {
     const addedMailbox = { id: 'mailbox-added', address: 'added@mail.test', password: 'added-password' }
     const expandedBatch = {
       ...formalBatch,
+      kind: 'custom' as const,
+      expires_at: '2026-08-02T00:00:00Z',
       mailboxes: [...formalBatch.mailboxes, addedMailbox],
-      capacity: { ...formalBatch.capacity, mailbox_units: 1 },
+      capacity: { ...formalBatch.capacity, mailbox_units: 2, remaining_days: 2 },
     }
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ batch: formalBatch }))
@@ -159,14 +167,19 @@ describe('UserDashboard', () => {
     await screen.findByText(formalBatch.mailboxes[0].address)
     await user.click(screen.getByRole('button', { name: '刷新批次' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
-    await user.type(screen.getByLabelText('邮箱单元（每单元 5 个邮箱）'), '1')
-    await user.type(screen.getByLabelText('兑换码（每行一个）'), 'UNIT-CODE')
+    await user.clear(screen.getByLabelText('剩余天数（1–30）'))
+    await user.type(screen.getByLabelText('剩余天数（1–30）'), '2')
+    await user.clear(screen.getByLabelText('邮箱单元（1–99，每单元 5 个邮箱）'))
+    await user.type(screen.getByLabelText('邮箱单元（1–99，每单元 5 个邮箱）'), '2')
+    await user.type(screen.getByLabelText('兑换码（每行一个）'), 'A\nB\nC\nD')
     await user.click(screen.getByRole('button', { name: '兑换容量' }))
     expect(await screen.findByText(addedMailbox.address)).toBeVisible()
+    expect(await screen.findByText('已转换为自定义版，原正式版邮箱与邮件已清理。')).toBeVisible()
 
     resolveRefresh(jsonResponse({ batch: formalBatch }))
     await waitFor(() => expect(screen.getByRole('button', { name: '刷新批次' })).toBeEnabled())
 
+    expect(screen.getByText('自定义版')).toBeVisible()
     expect(screen.getByText(addedMailbox.address)).toBeVisible()
   })
 

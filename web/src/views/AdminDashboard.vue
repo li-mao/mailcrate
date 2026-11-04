@@ -6,9 +6,13 @@ import { copyText } from '../clipboard'
 import Pagination from '../components/Pagination.vue'
 
 interface QuotaSummary { mailbox_hourly_limit: number; batch_lifetime_limit: number; batch_daily_limit: number }
-interface CapacitySummary { mailbox_units: number; max_mailbox_units: number; sending_units: number }
+type BatchKind = 'trial' | 'formal' | 'custom'
+interface CapacitySummary {
+  mailbox_units: number; max_mailbox_units: number; sending_units: number;
+  max_sending_units?: number; remaining_days?: number; max_remaining_days?: number
+}
 interface AdminBatch {
-  kind: 'trial' | 'formal'; created_at: string; expires_at: string; mailbox_count: number; quota: QuotaSummary; capacity?: CapacitySummary
+  kind: BatchKind; created_at: string; expires_at: string; mailbox_count: number; quota: QuotaSummary; capacity?: CapacitySummary
 }
 interface AdminUser {
   id: string; username: string; role: 'admin' | 'user'; created_at: string; batch: AdminBatch | null
@@ -69,6 +73,14 @@ const auditPageSize = 20
 const auditPage = computed(() => Math.floor(auditOffset.value / auditPageSize) + 1)
 const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / auditPageSize)))
 
+function batchKindLabel(kind: BatchKind) {
+  if (kind === 'formal') return '正式版'
+  if (kind === 'custom') return '自定义版'
+  return '试用版'
+}
+function batchKindStatus(kind: BatchKind) {
+  return kind === 'trial' ? 'warning' : 'success'
+}
 function localTime(value: string) {
   return new Intl.DateTimeFormat('zh-CN', {
     dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai',
@@ -263,7 +275,8 @@ function auditActionLabel(action: string) {
     login: '登录', login_failed: '登录失败', logout: '退出登录',
     totp_enrolled: '启用两步验证', totp_confirmed: '确认两步验证', totp_disabled: '关闭两步验证',
     activation_code_generated: '生成兑换码', activation_code_disabled: '禁用兑换码',
-    formal_activated: '正式版开通', unit_redeemed: '加量兑换', mailbox_password_reset: '重置邮箱密码',
+    formal_activated: '正式版开通', unit_redeemed: '加量兑换', custom_capacity_redeemed: '自定义版容量兑换',
+    mailbox_password_reset: '重置邮箱密码',
   }
   return labels[action] ?? action
 }
@@ -337,9 +350,9 @@ onMounted(async () => {
               <tr v-for="account in users" :key="account.id">
                 <td data-label="用户"><strong>{{ account.username }}</strong><small class="mono breakable">{{ account.id }}</small></td>
                 <td data-label="角色"><span class="status neutral">{{ account.role === 'admin' ? '管理员' : '普通用户' }}</span></td>
-                <td data-label="批次"><template v-if="account.batch"><span :class="['status', account.batch.kind === 'formal' ? 'success' : 'warning']">{{ account.batch.kind === 'formal' ? '正式版' : '试用版' }}</span></template><span v-else class="muted">无批次</span></td>
+                <td data-label="批次"><template v-if="account.batch"><span :class="['status', batchKindStatus(account.batch.kind)]">{{ batchKindLabel(account.batch.kind) }}</span></template><span v-else class="muted">无批次</span></td>
                 <td data-label="时间"><template v-if="account.batch">{{ localTime(account.batch.created_at) }}<small>至 {{ localTime(account.batch.expires_at) }}</small></template><span v-else>{{ localTime(account.created_at) }}</span></td>
-                <td data-label="容量状态"><template v-if="account.batch"><span>邮箱 {{ account.batch.mailbox_count }} 个</span><small v-if="account.batch.capacity">邮箱单元 {{ account.batch.capacity.mailbox_units }} / {{ account.batch.capacity.max_mailbox_units }}</small><small v-if="account.batch.capacity">发件单元 {{ account.batch.capacity.sending_units }}（今日）</small></template><span v-else class="muted">不适用</span></td>
+                <td data-label="容量状态"><template v-if="account.batch"><span>邮箱 {{ account.batch.mailbox_count }} 个</span><small v-if="account.batch.capacity">邮箱单元 {{ account.batch.capacity.mailbox_units }} / {{ account.batch.capacity.max_mailbox_units }}</small><small v-if="account.batch.capacity">发件单元 {{ account.batch.capacity.sending_units }}<template v-if="account.batch.capacity.max_sending_units !== undefined"> / {{ account.batch.capacity.max_sending_units }}</template></small><small v-if="account.batch.capacity?.remaining_days !== undefined">剩余 {{ account.batch.capacity.remaining_days }} 天</small></template><span v-else class="muted">不适用</span></td>
                 <td data-label="额度上限"><template v-if="account.batch"><span>邮箱/小时 {{ account.batch.quota.mailbox_hourly_limit }} 封</span><small v-if="account.batch.quota.batch_lifetime_limit">生命周期 {{ account.batch.quota.batch_lifetime_limit }} 封</small><small v-if="account.batch.quota.batch_daily_limit">批次/日 {{ account.batch.quota.batch_daily_limit }} 封</small></template><span v-else class="muted">不适用</span></td>
               </tr>
             </tbody>

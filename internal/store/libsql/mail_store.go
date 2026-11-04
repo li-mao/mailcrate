@@ -375,15 +375,16 @@ func (s *Store) ExpungeMailboxMessages(ctx context.Context, mailboxID, folder st
 func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (mailservice.BatchQuota, error) {
 	var quota mailservice.BatchQuota
 	var kind string
+	var custom int
 	var expiresAt int64
 	var mailboxCount int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT b.kind, b.expires_at,
+		SELECT b.kind, b.custom, b.mailbox_units, b.sending_units, b.expires_at,
 			SUM(CASE WHEN m.expires_at > ? THEN 1 ELSE 0 END)
 		FROM batches b LEFT JOIN mailboxes m ON m.batch_id = b.id
 		WHERE b.id = ?
 		GROUP BY b.id
-	`, unixNano(now), batchID).Scan(&kind, &expiresAt, &mailboxCount)
+	`, unixNano(now), batchID).Scan(&kind, &custom, &quota.MailboxUnits, &quota.SendingUnits, &expiresAt, &mailboxCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return mailservice.BatchQuota{}, store.ErrNotFound
 	}
@@ -391,15 +392,17 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (
 		return mailservice.BatchQuota{}, fmt.Errorf("load batch quota: %w", err)
 	}
 	quota.Kind = domain.BatchKind(kind)
+	if custom == 1 {
+		quota.Kind = domain.BatchCustom
+	}
 	quota.MailboxCount = mailboxCount
 	quota.ExpiresAt = fromUnixNano(expiresAt)
-	redemptions, err := s.ListRedemptions(ctx, batchID)
-	if err != nil {
-		return mailservice.BatchQuota{}, fmt.Errorf("load batch quota redemptions: %w", err)
+	if quota.SendingUnits < 1 {
+		quota.SendingUnits = 1
 	}
-	today := shanghai.Date(now)
-	quota.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
-	quota.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
+	if quota.Kind == domain.BatchFormal && quota.MailboxUnits < 1 {
+		quota.MailboxUnits = 1
+	}
 	return quota, nil
 }
 

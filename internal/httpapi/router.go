@@ -11,7 +11,8 @@ import (
 	"github.com/limao/mailcrate/internal/service"
 )
 
-const defaultMaxBodyBytes int64 = 64 << 10
+// Capacity redemption can contain up to 5,940 activation codes (~220 KiB).
+const defaultMaxBodyBytes int64 = 1 << 20
 
 // Config 控制 HTTP 边界的安全策略。
 type Config struct {

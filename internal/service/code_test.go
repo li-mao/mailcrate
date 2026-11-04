@@ -148,7 +148,7 @@ func TestDisableActivationCodeMakesCodeUnredeemable(t *testing.T) {
 	}
 	hash := testActivationDigest(testActivationPepper, codes[0].Code)
 	if err := harness.database.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", harness.now)
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", "", harness.now)
 		return err
 	}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("disabled-code consumption error = %v, want store.ErrNotFound", err)
@@ -169,7 +169,7 @@ func TestDisableActivationCodeFailureDoesNotChangeAnotherCode(t *testing.T) {
 	}
 	hash := testActivationDigest(testActivationPepper, codes[1].Code)
 	if err := harness.database.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", harness.now)
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", "", harness.now)
 		return err
 	}); err != nil {
 		t.Fatalf("other code after failed disable = %v, want consumable", err)

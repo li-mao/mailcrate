@@ -31,7 +31,7 @@ func (t transaction) GetUserForUpdate(ctx context.Context, id string) (domain.Us
 
 func (t transaction) GetUncleanedBatch(ctx context.Context, userID string) (*domain.Batch, error) {
 	return scanOptionalBatch(t.tx.QueryRowContext(ctx, `
-		SELECT id, user_id, kind, created_at, expires_at
+		SELECT id, user_id, kind, custom, created_at, expires_at, mailbox_units, sending_units
 		FROM batches
 		WHERE user_id = ? AND cleaned_at IS NULL
 		ORDER BY created_at DESC LIMIT 1
@@ -40,7 +40,7 @@ func (t transaction) GetUncleanedBatch(ctx context.Context, userID string) (*dom
 
 func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time.Time) (*domain.Batch, error) {
 	return scanOptionalBatch(t.tx.QueryRowContext(ctx, `
-		SELECT id, user_id, kind, created_at, expires_at
+		SELECT id, user_id, kind, custom, created_at, expires_at, mailbox_units, sending_units
 		FROM batches
 		WHERE user_id = ? AND cleaned_at IS NULL AND expires_at > ?
 		ORDER BY created_at DESC LIMIT 1
@@ -49,26 +49,78 @@ func (t transaction) GetActiveBatch(ctx context.Context, userID string, now time
 
 func scanOptionalBatch(row rowScanner, operation string) (*domain.Batch, error) {
 	var batch domain.Batch
+	var kind string
+	var custom int
 	var createdAt, expiresAt int64
-	err := row.Scan(&batch.ID, &batch.UserID, &batch.Kind, &createdAt, &expiresAt)
+	err := row.Scan(&batch.ID, &batch.UserID, &kind, &custom, &createdAt, &expiresAt, &batch.MailboxUnits, &batch.SendingUnits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", operation, err)
 	}
+	batch.Kind = domain.BatchKind(kind)
+	if custom == 1 {
+		batch.Kind = domain.BatchCustom
+	}
 	batch.CreatedAt = fromUnixNano(createdAt)
 	batch.ExpiresAt = fromUnixNano(expiresAt)
 	return &batch, nil
 }
 
+func storageBatchKind(batch domain.Batch) (kind string, custom int) {
+	if batch.Kind == domain.BatchCustom {
+		return string(domain.BatchFormal), 1
+	}
+	return string(batch.Kind), 0
+}
+
 func (t transaction) InsertBatch(ctx context.Context, batch domain.Batch) error {
+	mailboxUnits := batch.MailboxUnits
+	if mailboxUnits == 0 && batch.Kind == domain.BatchFormal {
+		mailboxUnits = 1
+	}
+	sendingUnits := batch.SendingUnits
+	if sendingUnits == 0 {
+		sendingUnits = 1
+	}
+	kind, custom := storageBatchKind(batch)
 	_, err := t.tx.ExecContext(ctx, `
-		INSERT INTO batches (id, user_id, kind, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, batch.ID, batch.UserID, batch.Kind, unixNano(batch.CreatedAt), unixNano(batch.ExpiresAt))
+		INSERT INTO batches (id, user_id, kind, custom, created_at, expires_at, mailbox_units, sending_units)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, batch.ID, batch.UserID, kind, custom, unixNano(batch.CreatedAt), unixNano(batch.ExpiresAt),
+		mailboxUnits, sendingUnits)
 	if err != nil {
 		return fmt.Errorf("insert batch: %w", err)
+	}
+	return nil
+}
+
+func (t transaction) UpdateBatchCapacity(ctx context.Context, batchID string, mailboxUnits, sendingUnits int, expiresAt time.Time) error {
+	result, err := t.tx.ExecContext(ctx, `
+		UPDATE batches
+		SET mailbox_units = ?, sending_units = ?, expires_at = ?, custom = 1, kind = 'formal'
+		WHERE id = ? AND cleaned_at IS NULL
+	`, mailboxUnits, sendingUnits, unixNano(expiresAt), batchID)
+	if err != nil {
+		return fmt.Errorf("update batch capacity: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read update batch capacity result: %w", err)
+	}
+	if changed == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+func (t transaction) UpdateMailboxesExpiry(ctx context.Context, batchID string, expiresAt time.Time) error {
+	_, err := t.tx.ExecContext(ctx, `
+		UPDATE mailboxes SET expires_at = ? WHERE batch_id = ?
+	`, unixNano(expiresAt), batchID)
+	if err != nil {
+		return fmt.Errorf("update mailbox expiry: %w", err)
 	}
 	return nil
 }

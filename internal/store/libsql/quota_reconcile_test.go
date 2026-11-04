@@ -65,7 +65,7 @@ func TestListQuotaTargetsExcludesExpiredAndCleaned(t *testing.T) {
 	}
 }
 
-func TestBatchQuotaAggregatesMailboxAndSendingUnits(t *testing.T) {
+func TestBatchQuotaReadsBatchCapacityAndActiveMailboxes(t *testing.T) {
 	db := openTestStore(t)
 	now := time.Date(2026, time.August, 2, 10, 0, 0, 0, time.UTC)
 	user := insertUser(t, db, domain.RoleUser)
@@ -87,49 +87,23 @@ func TestBatchQuotaAggregatesMailboxAndSendingUnits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	today := "2026-08-02"
-	tomorrow := "2026-08-03"
-	for _, code := range []struct {
-		id   string
-		hash string
-	}{
-		{"code-m", "x'01'"},
-		{"code-s", "x'02'"},
-	} {
-		if err := db.exec(context.Background(), `
-			INSERT INTO activation_codes (id, code_hash, kind, created_at)
-			VALUES (?, ?, 'unit', ?)
-		`, code.id, code.hash, unixNano(now)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, redemption := range []domain.UnitRedemption{
-		{CodeID: "code-m", UserID: user.ID, BatchID: "batch-1", Purpose: domain.UnitPurposeMailbox,
-			RedemptionGroup: "group-m", StartDate: &today, EndDate: &tomorrow, Units: 2, RedeemedAt: now},
-		{CodeID: "code-s", UserID: user.ID, BatchID: "batch-1", Purpose: domain.UnitPurposeSending,
-			RedemptionGroup: "group-s", StartDate: &today, EndDate: &tomorrow, Units: 1, RedeemedAt: now},
-	} {
-		targetDate := any(nil)
-		if redemption.Purpose == domain.UnitPurposeSending {
-			targetDate = today
-		}
-		if err := db.exec(context.Background(), `
-			INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redemption_group, start_date, end_date, units, redeemed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, redemption.CodeID, redemption.UserID, redemption.BatchID, redemption.Purpose,
-			targetDate, redemption.RedemptionGroup, *redemption.StartDate, *redemption.EndDate,
-			redemption.Units, unixNano(redemption.RedeemedAt)); err != nil {
-			t.Fatal(err)
-		}
+	if err := db.exec(context.Background(), `
+		UPDATE batches SET kind = 'formal', custom = 1, mailbox_units = 3, sending_units = 2
+		WHERE id = 'batch-1'
+	`); err != nil {
+		t.Fatal(err)
 	}
 
 	quota, err := db.BatchQuota(context.Background(), "batch-1", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if quota.Kind != domain.BatchFormal || quota.MailboxCount != 2 ||
-		quota.MailboxUnits != 3 || quota.SendingUnits != 1 {
-		t.Fatalf("BatchQuota = kind=%s mailboxes=%d units=%d/%d, want formal/2/3/1",
+	if quota.Kind != domain.BatchCustom || quota.MailboxCount != 2 ||
+		quota.MailboxUnits != 3 || quota.SendingUnits != 2 {
+		t.Fatalf("BatchQuota = kind=%s mailboxes=%d units=%d/%d, want custom/2/3/2",
 			quota.Kind, quota.MailboxCount, quota.MailboxUnits, quota.SendingUnits)
+	}
+	if !quota.ExpiresAt.Equal(time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC).Add(24 * time.Hour)) {
+		t.Fatalf("quota expiry = %v, want batch expiry", quota.ExpiresAt)
 	}
 }

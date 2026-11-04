@@ -63,17 +63,17 @@ func (t transaction) DisableActivationCode(ctx context.Context, codeID string) e
 	return fmt.Errorf("disable activation code changed no rows")
 }
 
-func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, userID string, now time.Time) ([]domain.ActivationCode, error) {
-	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, now)
+func (t transaction) ConsumeUnitCodes(ctx context.Context, hashes [][]byte, userID, batchID string, now time.Time) ([]domain.ActivationCode, error) {
+	return t.ConsumeCodes(ctx, hashes, domain.ActivationCodeUnit, userID, batchID, now)
 }
 
-// maxCodesPerConsumption 限制单次兑换请求的码数。单元日模型允许 30 天内
-// 最多 (99 邮箱 + 2 发送) 单元，因此旧的 100 码上限会拒绝合法兑换。
-const maxCodesPerConsumption = 4000
+// maxCodesPerConsumption 限制单次兑换请求的码数。自定义版单次最多
+// 99 × 2 × 30 = 5,940 个码。
+const maxCodesPerConsumption = 6000
 
 // ConsumeCodes 兑换请求中的所有码并按输入顺序返回。即使调用方处理拒绝后
 // 继续外层事务，savepoint 也能保证操作原子性。
-func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind domain.ActivationCodeKind, userID string, now time.Time) ([]domain.ActivationCode, error) {
+func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind domain.ActivationCodeKind, userID, batchID string, now time.Time) ([]domain.ActivationCode, error) {
 	if len(hashes) == 0 || len(hashes) > maxCodesPerConsumption {
 		return nil, store.ErrConflict
 	}
@@ -90,15 +90,15 @@ func (t transaction) ConsumeCodes(ctx context.Context, hashes [][]byte, kind dom
 	}
 
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(hashes)), ",")
-	args := make([]any, 0, len(hashes)+4)
-	args = append(args, userID, unixNano(now))
+	args := make([]any, 0, len(hashes)+5)
+	args = append(args, userID, unixNano(now), batchID)
 	for _, hash := range hashes {
 		args = append(args, hash)
 	}
 	args = append(args, kind, unixNano(now))
 	result, err := t.tx.ExecContext(ctx, `
 		UPDATE activation_codes
-		SET redeemed_by_user_id = ?, redeemed_at = ?
+		SET redeemed_by_user_id = ?, redeemed_at = ?, redeemed_batch_id = NULLIF(?, '')
 		WHERE code_hash IN (`+placeholders+`) AND kind = ? AND disabled = 0 AND redeemed_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > ?)
 	`, args...)

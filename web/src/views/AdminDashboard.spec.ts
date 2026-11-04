@@ -43,7 +43,21 @@ const users = [{
     expires_at: '2026-08-06T00:00:00Z',
     mailbox_count: 12,
     quota: { mailbox_hourly_limit: 15, batch_lifetime_limit: 0, batch_daily_limit: 100 },
-    capacity: { mailbox_units: 2, max_mailbox_units: 99, sending_units: 3 },
+    capacity: { mailbox_units: 2, max_mailbox_units: 99, sending_units: 1, max_sending_units: 2 },
+  },
+}, {
+  id: 'user-3', username: 'custom-operator', role: 'user', created_at: '2026-07-31T00:00:00Z',
+  batch: {
+    kind: 'custom',
+    created_at: '2026-07-31T00:00:00Z',
+    expires_at: '2026-08-02T00:00:00Z',
+    mailbox_count: 15,
+    quota: { mailbox_hourly_limit: 30, batch_lifetime_limit: 0, batch_daily_limit: 300 },
+    capacity: {
+      mailbox_units: 3, max_mailbox_units: 99,
+      sending_units: 2, max_sending_units: 2,
+      remaining_days: 5, max_remaining_days: 30,
+    },
   },
 }]
 
@@ -61,12 +75,18 @@ describe('AdminDashboard', () => {
 
     expect(await screen.findByText('operator')).toBeVisible()
     expect(screen.getByText('试用版')).toBeVisible()
+    expect(screen.getByText('正式版')).toBeVisible()
+    expect(screen.getByText('自定义版')).toBeVisible()
     expect(screen.getByText('至 2026/7/29 08:00')).toBeVisible()
     expect(screen.getByText('邮箱/小时 5 封')).toBeVisible()
     expect(screen.getByText('生命周期 20 封')).toBeVisible()
     expect(screen.getByText('邮箱 12 个')).toBeVisible()
     expect(screen.getByText('邮箱单元 2 / 99')).toBeVisible()
-    expect(screen.getByText('发件单元 3（今日）')).toBeVisible()
+    expect(screen.getByText('发件单元 1 / 2')).toBeVisible()
+    expect(screen.getByText('邮箱 15 个')).toBeVisible()
+    expect(screen.getByText('邮箱单元 3 / 99')).toBeVisible()
+    expect(screen.getByText('发件单元 2 / 2')).toBeVisible()
+    expect(screen.getByText('剩余 5 天')).toBeVisible()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/admin/users?limit=20&offset=0&q=', expect.anything())
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([

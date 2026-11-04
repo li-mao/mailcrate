@@ -46,6 +46,7 @@ type DatabaseStats struct {
 	Batches         int64 `json:"batches"`
 	FormalBatches   int64 `json:"formal_batches"`
 	TrialBatches    int64 `json:"trial_batches"`
+	CustomBatches   int64 `json:"custom_batches"`
 	Mailboxes       int64 `json:"mailboxes"`
 	Messages        int64 `json:"messages"`
 	ActivationCodes int64 `json:"activation_codes"`
@@ -79,6 +80,8 @@ type Tx interface {
 	GetActiveBatch(context.Context, string, time.Time) (*domain.Batch, error)
 	InsertBatch(context.Context, domain.Batch) error
 	ExpireBatch(context.Context, string, time.Time) error
+	UpdateBatchCapacity(context.Context, string, int, int, time.Time) error
+	UpdateMailboxesExpiry(context.Context, string, time.Time) error
 	InsertMailbox(context.Context, domain.Mailbox) error
 	ListMailboxes(context.Context, string) ([]domain.Mailbox, error)
 	GetMailboxForUpdate(context.Context, string, string, time.Time) (domain.Mailbox, error)
@@ -86,7 +89,7 @@ type Tx interface {
 	DeleteBatchData(context.Context, string) error
 	InsertActivationCode(context.Context, domain.ActivationCode) error
 	DisableActivationCode(context.Context, string) error
-	ConsumeUnitCodes(context.Context, [][]byte, string, time.Time) ([]domain.ActivationCode, error)
+	ConsumeUnitCodes(context.Context, [][]byte, string, string, time.Time) ([]domain.ActivationCode, error)
 	InsertUnitRedemption(context.Context, domain.UnitRedemption) error
 	ListRedemptions(context.Context, string) ([]domain.UnitRedemption, error)
 	UpdateBatchExpiry(context.Context, string, time.Time) error

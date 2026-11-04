@@ -13,7 +13,6 @@ import (
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/service"
-	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 	"github.com/limao/mailcrate/internal/store/libsql"
 )
@@ -32,6 +31,7 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 		if err := tx.InsertBatch(context.Background(), domain.Batch{
 			ID: "batch-1", UserID: "user-1", Kind: domain.BatchFormal,
 			CreatedAt: now, ExpiresAt: now.Add(7 * 24 * time.Hour),
+			MailboxUnits: 2, SendingUnits: 2,
 		}); err != nil {
 			return err
 		}
@@ -40,32 +40,6 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 				ID: fmt.Sprintf("mailbox-%d", index+1), BatchID: "batch-1", LocalPart: fmt.Sprintf("sensitive-%d", index+1),
 				Address: address, PasswordHash: "SENSITIVE_MAILBOX_HASH", PasswordPlaintext: &secretPassword, CreatedAt: now,
 			}); err != nil {
-				return err
-			}
-		}
-		for index := 0; index < 4; index++ {
-			codeID := fmt.Sprintf("unit-code-%d", index+1)
-			redeemedBy := "user-1"
-			redeemedAt := now
-			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
-				ID: codeID, CodeHash: []byte{byte(index + 1)}, Kind: domain.ActivationCodeUnit, CreatedAt: now,
-				RedeemedByUserID: &redeemedBy, RedeemedAt: &redeemedAt,
-			}); err != nil {
-				return err
-			}
-			start := shanghai.Date(now)
-			end := shanghai.Date(now.AddDate(0, 0, 1))
-			redemption := domain.UnitRedemption{
-				CodeID: codeID, UserID: "user-1", BatchID: "batch-1",
-				RedemptionGroup: fmt.Sprintf("group-%d", index),
-				StartDate:       &start, EndDate: &end, Units: 1, RedeemedAt: now,
-			}
-			if index == 0 {
-				redemption.Purpose = domain.UnitPurposeMailbox
-			} else {
-				redemption.Purpose = domain.UnitPurposeSending
-			}
-			if err := tx.InsertUnitRedemption(context.Background(), redemption); err != nil {
 				return err
 			}
 		}
@@ -108,7 +82,7 @@ func TestAdminUsersReturnsSafeMetadataAndForbidsNormalUsers(t *testing.T) {
 	}
 	for _, required := range []string{
 		`"id":"admin-1"`, `"username":"user-1"`, `"mailbox_count":2`,
-		`"mailbox_units":2`, `"max_mailbox_units":99`, `"sending_units":3`, `"has_more":false`, `"total":2`,
+		`"mailbox_units":2`, `"max_mailbox_units":99`, `"sending_units":2`, `"has_more":false`, `"total":2`,
 	} {
 		if !strings.Contains(adminResponse.Body.String(), required) {
 			t.Fatalf("response missing %s: %s", required, adminResponse.Body.String())

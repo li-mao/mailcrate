@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/limao/mailcrate/internal/domain"
-	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 )
 
@@ -134,7 +133,7 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT u.id, u.username, u.role, u.created_at,
 		       b.id,
-		       b.kind, b.created_at, b.expires_at,
+		       b.kind, b.custom, b.mailbox_units, b.sending_units, b.created_at, b.expires_at,
 		       COALESCE((SELECT COUNT(*) FROM mailboxes m WHERE m.batch_id = b.id), 0)
 		FROM users u
 		LEFT JOIN batches b ON b.id = (
@@ -156,11 +155,13 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 		var userCreatedAt int64
 		var batchID sql.NullString
 		var kind sql.NullString
+		var custom sql.NullInt64
+		var mailboxUnits, sendingUnits sql.NullInt64
 		var batchCreatedAt, expiresAt sql.NullInt64
 		var mailboxCount int
 		if err := rows.Scan(
 			&metadata.ID, &metadata.Username, &metadata.Role, &userCreatedAt,
-			&batchID, &kind, &batchCreatedAt, &expiresAt,
+			&batchID, &kind, &custom, &mailboxUnits, &sendingUnits, &batchCreatedAt, &expiresAt,
 			&mailboxCount,
 		); err != nil {
 			rows.Close()
@@ -168,10 +169,14 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 		}
 		metadata.CreatedAt = fromUnixNano(userCreatedAt)
 		if kind.Valid {
+			batchKind := domain.BatchKind(kind.String)
+			if custom.Int64 == 1 {
+				batchKind = domain.BatchCustom
+			}
 			metadata.Batch = &store.AdminBatchMetadata{
-				ID: batchID.String, Kind: domain.BatchKind(kind.String),
+				ID: batchID.String, Kind: batchKind,
 				CreatedAt: fromUnixNano(batchCreatedAt.Int64), ExpiresAt: fromUnixNano(expiresAt.Int64),
-				MailboxCount: mailboxCount,
+				MailboxCount: mailboxCount, MailboxUnits: int(mailboxUnits.Int64), SendingUnits: int(sendingUnits.Int64),
 			}
 		}
 		result = append(result, metadata)
@@ -182,24 +187,6 @@ func (s *Store) ListAdminUsers(ctx context.Context, now time.Time, limit, offset
 	hasMore := len(result) > limit
 	if hasMore {
 		result = result[:limit]
-	}
-	today := shanghai.Date(now)
-	if err := s.WithTx(ctx, func(tx store.Tx) error {
-		for index := range result {
-			batch := result[index].Batch
-			if batch == nil {
-				continue
-			}
-			redemptions, err := tx.ListRedemptions(ctx, batch.ID)
-			if err != nil {
-				return err
-			}
-			batch.MailboxUnits = 1 + activeUnits(redemptions, today, domain.UnitPurposeMailbox)
-			batch.SendingUnits = activeUnits(redemptions, today, domain.UnitPurposeSending)
-		}
-		return nil
-	}); err != nil {
-		return nil, false, 0, fmt.Errorf("list admin batch capacity: %w", err)
 	}
 	return result, hasMore, total, nil
 }
@@ -223,8 +210,9 @@ func (s *Store) DatabaseStats(ctx context.Context) (store.DatabaseStats, error) 
 		{`SELECT COUNT(*) FROM users`, &stats.Users},
 		{`SELECT COUNT(*) FROM users WHERE role = 'admin'`, &stats.Admins},
 		{`SELECT COUNT(*) FROM batches`, &stats.Batches},
-		{`SELECT COUNT(*) FROM batches WHERE kind = 'formal'`, &stats.FormalBatches},
+		{`SELECT COUNT(*) FROM batches WHERE kind = 'formal' AND custom = 0`, &stats.FormalBatches},
 		{`SELECT COUNT(*) FROM batches WHERE kind = 'trial'`, &stats.TrialBatches},
+		{`SELECT COUNT(*) FROM batches WHERE custom = 1`, &stats.CustomBatches},
 		{`SELECT COUNT(*) FROM mailboxes`, &stats.Mailboxes},
 		{`SELECT COUNT(*) FROM messages`, &stats.Messages},
 		{`SELECT COUNT(*) FROM activation_codes`, &stats.ActivationCodes},

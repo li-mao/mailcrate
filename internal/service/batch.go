@@ -107,11 +107,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 			if err != nil {
 				return err
 			}
-			redemptions, err := tx.ListRedemptions(ctx, batch.ID)
-			if err != nil {
-				return err
-			}
-			view, err = batchView(*batch, lockedUser, mailboxes, redemptions, s.policy, now, s.protocol)
+			view, err = batchView(*batch, lockedUser, mailboxes, s.policy, now, s.protocol)
 			return err
 		}
 
@@ -119,7 +115,7 @@ func (s *BatchService) EnsureTrial(ctx context.Context, userID string) (BatchVie
 		if err != nil {
 			return err
 		}
-		view, err = batchView(created, lockedUser, mailboxes, nil, s.policy, now, s.protocol)
+		view, err = batchView(created, lockedUser, mailboxes, s.policy, now, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -154,11 +150,7 @@ func (s *BatchService) Current(ctx context.Context, userID string) (BatchView, e
 		if err != nil {
 			return err
 		}
-		redemptions, err := tx.ListRedemptions(ctx, batch.ID)
-		if err != nil {
-			return err
-		}
-		view, err = batchView(*batch, user, mailboxes, redemptions, s.policy, now, s.protocol)
+		view, err = batchView(*batch, user, mailboxes, s.policy, now, s.protocol)
 		return err
 	})
 	if err != nil {
@@ -223,6 +215,7 @@ func (s *BatchService) createTrial(ctx context.Context, tx store.Tx, user domain
 	batch := domain.Batch{
 		ID: batchID, UserID: user.ID, Kind: domain.BatchTrial,
 		CreatedAt: now, ExpiresAt: now.Add(trialLifetime),
+		MailboxUnits: 0, SendingUnits: 1,
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
 		return domain.Batch{}, nil, err

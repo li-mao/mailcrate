@@ -187,7 +187,7 @@ func (s *CodeService) UpgradeToFormal(ctx context.Context, userID string) (Batch
 		if err != nil {
 			return err
 		}
-		view, err := batchView(batch, user, mailboxes, nil, s.policy, now, s.protocol)
+		view, err := batchView(batch, user, mailboxes, s.policy, now, s.protocol)
 		if err != nil {
 			return err
 		}
@@ -234,6 +234,7 @@ func (s *CodeService) createFormal(ctx context.Context, tx store.Tx, user domain
 	batch := domain.Batch{
 		ID: batchID, UserID: user.ID, Kind: domain.BatchFormal,
 		CreatedAt: createdAt, ExpiresAt: expiresAt,
+		MailboxUnits: 1, SendingUnits: 1,
 	}
 	if err := tx.InsertBatch(ctx, batch); err != nil {
 		return domain.Batch{}, nil, err

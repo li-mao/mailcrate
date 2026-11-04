@@ -89,30 +89,70 @@ func TestControlPlaneLifecycle(t *testing.T) {
 	generatedUnit := admin.request(t, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":1}`, "application/json")
 	requireStatus(t, generatedUnit, http.StatusCreated)
 	unitCode := decodeGeneratedCode(t, generatedUnit)
-	capacityResponse := user.request(t, http.MethodPost, "/api/v1/capacity-redemptions", fmt.Sprintf(`{"days":1,"mailbox_units":1,"codes":[%q]}`, unitCode), "application/json")
+	capacityResponse := user.request(t, http.MethodPost, "/api/v1/capacity-redemptions", fmt.Sprintf(`{"days":1,"mailbox_units":1,"sending_units":1,"codes":[%q]}`, unitCode), "application/json")
 	requireStatus(t, capacityResponse, http.StatusOK)
 	capacity := decodeBatchResponse(t, capacityResponse)
-	if capacity.Batch.ID != formal.Batch.ID || len(capacity.Batch.Mailboxes) != 10 || capacity.Batch.Capacity.MailboxUnits != 2 {
-		t.Fatalf("capacity response = %#v, want formal batch with 10 mailboxes and two mailbox units", capacity.Batch)
+	if capacity.Batch.Kind != "custom" || capacity.Batch.ID == formal.Batch.ID || len(capacity.Batch.Mailboxes) != 5 {
+		t.Fatalf("capacity response = %#v, want new custom batch with five mailboxes", capacity.Batch)
+	}
+	if capacity.Batch.Capacity.MailboxUnits != 1 || capacity.Batch.Capacity.SendingUnits != 1 || capacity.Batch.Capacity.RemainingDays != 1 {
+		t.Fatalf("capacity summary = %#v, want U=1 S=1 R=1", capacity.Batch.Capacity)
+	}
+	for _, old := range formal.Batch.Mailboxes {
+		for _, current := range capacity.Batch.Mailboxes {
+			if current.ID == old.ID {
+				t.Fatalf("formal mailbox %q retained in custom batch", old.ID)
+			}
+		}
 	}
 	capacityCurrentResponse := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, capacityCurrentResponse, http.StatusOK)
 	capacityCurrent := decodeBatchResponse(t, capacityCurrentResponse)
-	if capacityCurrent.Batch.ID != capacity.Batch.ID || len(capacityCurrent.Batch.Mailboxes) != 10 || capacityCurrent.Batch.Capacity.MailboxUnits != 2 {
-		t.Fatalf("current capacity = %#v, want redeemed capacity facts", capacityCurrent.Batch)
+	if capacityCurrent.Batch.ID != capacity.Batch.ID || capacityCurrent.Batch.Kind != "custom" || len(capacityCurrent.Batch.Mailboxes) != 5 {
+		t.Fatalf("current custom batch = %#v, want redeemed custom batch", capacityCurrent.Batch)
 	}
 	assertCurrentMailboxPasswords(t, capacity, capacityCurrent)
 	assertNoPasswordHash(t, capacityCurrentResponse)
+
+	extensionCodesResponse := admin.request(t, http.MethodPost, "/api/v1/admin/activation-codes", `{"count":3}`, "application/json")
+	requireStatus(t, extensionCodesResponse, http.StatusCreated)
+	extensionCodes := decodeGeneratedCodes(t, extensionCodesResponse)
+	extensionResponse := user.request(t, http.MethodPost, "/api/v1/capacity-redemptions",
+		fmt.Sprintf(`{"days":2,"mailbox_units":2,"sending_units":1,"codes":[%q,%q,%q]}`,
+			extensionCodes[0], extensionCodes[1], extensionCodes[2]), "application/json")
+	requireStatus(t, extensionResponse, http.StatusOK)
+	extension := decodeBatchResponse(t, extensionResponse)
+	if extension.Batch.Kind != "custom" || extension.Batch.ID != capacity.Batch.ID || len(extension.Batch.Mailboxes) != 10 {
+		t.Fatalf("extension response = %#v, want the same custom batch with ten mailboxes", extension.Batch)
+	}
+	if extension.Batch.Capacity.MailboxUnits != 2 || extension.Batch.Capacity.SendingUnits != 1 || extension.Batch.Capacity.RemainingDays != 2 {
+		t.Fatalf("extension summary = %#v, want U=2 S=1 R=2", extension.Batch.Capacity)
+	}
+	for _, mailbox := range capacity.Batch.Mailboxes {
+		current := mailboxByID(t, extension.Batch.Mailboxes, mailbox.ID)
+		if mailbox.Password == nil || current.Password == nil || *current.Password != *mailbox.Password {
+			t.Fatalf("extension did not preserve mailbox %q", mailbox.ID)
+		}
+	}
+	postExtensionResponse := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
+	requireStatus(t, postExtensionResponse, http.StatusOK)
+	postExtension := decodeBatchResponse(t, postExtensionResponse)
+	if postExtension.Batch.ID != extension.Batch.ID || len(postExtension.Batch.Mailboxes) != 10 ||
+		postExtension.Batch.Capacity.RemainingDays != 2 {
+		t.Fatalf("current after extension = %#v", postExtension.Batch)
+	}
+	assertCurrentMailboxPasswords(t, extension, postExtension)
+	assertNoPasswordHash(t, postExtensionResponse)
 
 	repeated := user.request(t, http.MethodPost, "/api/v1/formal-upgrade", "", "")
 	requireStatus(t, repeated, http.StatusConflict)
 	afterRepeated := user.request(t, http.MethodGet, "/api/v1/batch", "", "")
 	requireStatus(t, afterRepeated, http.StatusOK)
 	afterRepeatedBatch := decodeBatchResponse(t, afterRepeated)
-	if got := afterRepeatedBatch.Batch.ID; got != formal.Batch.ID {
-		t.Fatalf("batch after repeated activation = %q, want %q", got, formal.Batch.ID)
+	if got := afterRepeatedBatch.Batch.ID; got != extension.Batch.ID {
+		t.Fatalf("batch after repeated activation = %q, want %q", got, extension.Batch.ID)
 	}
-	assertCurrentMailboxPasswords(t, capacity, afterRepeatedBatch)
+	assertCurrentMailboxPasswords(t, extension, afterRepeatedBatch)
 	assertNoPasswordHash(t, afterRepeated)
 
 	for _, path := range []string{
@@ -293,7 +333,9 @@ type batchResponse struct {
 			Password *string `json:"password"`
 		} `json:"mailboxes"`
 		Capacity struct {
-			MailboxUnits int `json:"mailbox_units"`
+			MailboxUnits  int `json:"mailbox_units"`
+			SendingUnits  int `json:"sending_units"`
+			RemainingDays int `json:"remaining_days"`
 		} `json:"capacity"`
 	} `json:"batch"`
 }
@@ -386,6 +428,24 @@ func decodeGeneratedCode(t *testing.T, response *httptest.ResponseRecorder) stri
 		t.Fatalf("generated code response = %#v", body)
 	}
 	return body.Codes[0].Code
+}
+
+func decodeGeneratedCodes(t *testing.T, response *httptest.ResponseRecorder) []string {
+	t.Helper()
+	var body struct {
+		Codes []struct {
+			Code string `json:"code"`
+		} `json:"codes"`
+	}
+	decodeJSON(t, response, &body)
+	if len(body.Codes) == 0 {
+		t.Fatalf("generated code response = %#v", body)
+	}
+	codes := make([]string, len(body.Codes))
+	for index := range body.Codes {
+		codes[index] = body.Codes[index].Code
+	}
+	return codes
 }
 
 func decodeJSON(t *testing.T, response *httptest.ResponseRecorder, destination any) {

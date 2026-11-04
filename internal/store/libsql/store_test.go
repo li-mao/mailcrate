@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/limao/mailcrate/internal/domain"
-	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 	client "github.com/tursodatabase/libsql-client-go/libsql"
 	_ "modernc.org/sqlite"
@@ -86,32 +85,10 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC()
-	start := shanghai.Date(now)
-	end := shanghai.Date(now.AddDate(0, 0, 1))
-	redemptions := []struct {
-		id         string
-		purpose    domain.UnitPurpose
-		targetDate any
-	}{
-		{id: "mailbox-unit", purpose: domain.UnitPurposeMailbox},
-		{id: "sending-1", purpose: domain.UnitPurposeSending, targetDate: start},
-		{id: "sending-2", purpose: domain.UnitPurposeSending, targetDate: start},
-		{id: "sending-3", purpose: domain.UnitPurposeSending, targetDate: start},
-	}
-	for index, redemption := range redemptions {
-		if err := db.exec(context.Background(), `
-			INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
-			VALUES (?, ?, 'unit', 0, ?)
-		`, redemption.id, []byte{byte(index + 1)}, createdAt); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.exec(context.Background(), `
-			INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redemption_group, start_date, end_date, units, redeemed_at)
-			VALUES (?, ?, 'batch-1', ?, ?, ?, ?, ?, 1, ?)
-		`, redemption.id, user.ID, redemption.purpose, redemption.targetDate,
-			"group-"+redemption.id, start, end, createdAt); err != nil {
-			t.Fatal(err)
-		}
+	if err := db.exec(context.Background(), `
+		UPDATE batches SET mailbox_units = 2, sending_units = 2 WHERE id = 'batch-1'
+	`); err != nil {
+		t.Fatal(err)
 	}
 	if _, created, err := db.CreateUserIfAbsent(context.Background(), domain.User{
 		ID: "admin-1", Username: "admin", PasswordHash: "admin-secret-hash", Role: domain.RoleAdmin,
@@ -140,8 +117,8 @@ func TestListAdminUsersReturnsOnlyRuntimeMetadataInStableOrder(t *testing.T) {
 	if batch == nil || batch.Kind != domain.BatchFormal {
 		t.Fatalf("user batch = %#v", batch)
 	}
-	if batch.MailboxCount != 2 || batch.MailboxUnits != 2 || batch.SendingUnits != 3 {
-		t.Fatalf("user aggregate metadata = %#v, want 2 mailboxes, 2 mailbox units, 3 sending units", batch)
+	if batch.MailboxCount != 2 || batch.MailboxUnits != 2 || batch.SendingUnits != 2 {
+		t.Fatalf("user aggregate metadata = %#v, want 2 mailboxes, 2 mailbox units, 2 sending units", batch)
 	}
 	if users[1].Username != "user-1" || users[1].Role != domain.RoleUser {
 		t.Fatalf("user runtime metadata = %#v", users[1])
@@ -726,7 +703,7 @@ func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
 		{hashes: [][]byte{validHash, validHash}, want: store.ErrConflict},
 	} {
 		err := db.WithTx(context.Background(), func(tx store.Tx) error {
-			_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", now)
+			_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", "", now)
 			return err
 		})
 		if !errors.Is(err, test.want) {
@@ -746,7 +723,7 @@ func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
 	var consumed []domain.ActivationCode
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
 		var err error
-		consumed, err = tx.ConsumeUnitCodes(context.Background(), [][]byte{validHash}, "user-1", now)
+		consumed, err = tx.ConsumeUnitCodes(context.Background(), [][]byte{validHash}, "user-1", "", now)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -777,7 +754,7 @@ func TestConsumeUnitCodesRejectsInvalidInputBeforeBuildingSQL(t *testing.T) {
 				}
 			}
 			err := db.WithTx(context.Background(), func(tx store.Tx) error {
-				_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", now)
+				_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", "", now)
 				return err
 			})
 			if !errors.Is(err, store.ErrConflict) {
@@ -808,7 +785,7 @@ func TestConsumeUnitCodesAcceptsOneHundredCodes(t *testing.T) {
 	}
 
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		codes, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", now)
+		codes, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", "", now)
 		if err != nil {
 			return err
 		}
@@ -837,7 +814,7 @@ func TestConsumeUnitCodesRollsBackMismatchWhenCallerCommits(t *testing.T) {
 	}
 
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{validHash, missingHash}, "user-1", now)
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{validHash, missingHash}, "user-1", "", now)
 		if !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("ConsumeUnitCodes error = %v, want store.ErrNotFound", err)
 		}
@@ -877,7 +854,7 @@ func TestConsumeUnitCodesRollsBackReadbackFailureWhenCallerCommits(t *testing.T)
 	}
 
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", now); err == nil {
+		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hash}, "user-1", "", now); err == nil {
 			t.Fatal("expected readback failure")
 		}
 		return tx.InsertActivationCode(context.Background(), domain.ActivationCode{
@@ -919,7 +896,7 @@ func TestUnitRedemptionConcurrentConsumptionHasOneWinner(t *testing.T) {
 		go func() {
 			<-start
 			results <- db.WithTx(context.Background(), func(tx store.Tx) error {
-				_, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", now)
+				_, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", "", now)
 				return err
 			})
 		}()
@@ -1007,10 +984,10 @@ func TestUnitRedemptionRequiresConsumedUnitCode(t *testing.T) {
 				return err
 			}
 		}
-		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{otherUserHash}, "user-2", now); err != nil {
+		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{otherUserHash}, "user-2", "", now); err != nil {
 			return err
 		}
-		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{eligibleHash}, user.ID, now)
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{eligibleHash}, user.ID, "", now)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1139,7 +1116,7 @@ func TestDisableActivationCodeHandlesMissingDisabledAndRedeemedWithoutChangingOt
 		t.Fatal(err)
 	}
 	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hashes["redeemed"]}, "user-1", now)
+		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{hashes["redeemed"]}, "user-1", "", now)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1231,6 +1208,88 @@ func TestCreateUserIfAbsentPreservesExistingRoleAndPassword(t *testing.T) {
 	}
 }
 
+func TestMigration012BackfillsFormalUnitsAndAddsCustomCapacity(t *testing.T) {
+	database := openDatabaseAtVersion011(t)
+	ctx := context.Background()
+	createdAt := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+			[]any{"user-1", "user-1", "hash", domain.RoleUser, unixNano(createdAt)}},
+		{`INSERT INTO users (id, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+			[]any{"user-2", "user-2", "hash", domain.RoleUser, unixNano(createdAt)}},
+		{`INSERT INTO batches (id, user_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+			[]any{"batch-formal", "user-1", domain.BatchFormal, unixNano(createdAt), unixNano(createdAt.Add(7 * 24 * time.Hour))}},
+		{`INSERT INTO batches (id, user_id, kind, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+			[]any{"batch-trial", "user-2", domain.BatchTrial, unixNano(createdAt), unixNano(createdAt.Add(24 * time.Hour))}},
+	} {
+		if _, err := database.ExecContext(ctx, statement.query, statement.args...); err != nil {
+			t.Fatalf("seed %q: %v", statement.query, err)
+		}
+	}
+
+	if err := Migrate(ctx, database, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"custom", "mailbox_units", "sending_units"} {
+		assertColumnExists(t, database, "batches", column)
+	}
+	assertColumnExists(t, database, "activation_codes", "redeemed_batch_id")
+
+	for _, test := range []struct {
+		batchID     string
+		wantCustom  int
+		wantMailbox int
+		wantSending int
+	}{
+		{batchID: "batch-formal", wantCustom: 0, wantMailbox: 1, wantSending: 1},
+		{batchID: "batch-trial", wantCustom: 0, wantMailbox: 0, wantSending: 1},
+	} {
+		var custom, mailboxUnits, sendingUnits int
+		if err := database.QueryRowContext(ctx, `
+			SELECT custom, mailbox_units, sending_units FROM batches WHERE id = ?
+		`, test.batchID).Scan(&custom, &mailboxUnits, &sendingUnits); err != nil {
+			t.Fatal(err)
+		}
+		if custom != test.wantCustom || mailboxUnits != test.wantMailbox || sendingUnits != test.wantSending {
+			t.Fatalf("migrated batch %q = custom %d units %d/%d, want %d/%d/%d",
+				test.batchID, custom, mailboxUnits, sendingUnits, test.wantCustom, test.wantMailbox, test.wantSending)
+		}
+	}
+
+	for _, invalid := range []string{
+		`UPDATE batches SET custom = 2 WHERE id = 'batch-formal'`,
+		`UPDATE batches SET mailbox_units = 100 WHERE id = 'batch-formal'`,
+		`UPDATE batches SET sending_units = 3 WHERE id = 'batch-formal'`,
+	} {
+		if _, err := database.ExecContext(ctx, invalid); err == nil {
+			t.Fatalf("expected constraint rejection for %q", invalid)
+		}
+	}
+	if _, err := database.ExecContext(ctx, `
+		UPDATE batches SET custom = 1, mailbox_units = 99, sending_units = 2 WHERE id = 'batch-formal'
+	`); err != nil {
+		t.Fatalf("apply custom capacity: %v", err)
+	}
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO activation_codes (id, code_hash, kind, created_at, redeemed_batch_id)
+		VALUES ('code-1', x'01', 'unit', ?, 'batch-formal')
+	`, unixNano(createdAt)); err != nil {
+		t.Fatal(err)
+	}
+	var redeemedBatchID sql.NullString
+	if err := database.QueryRowContext(ctx, `
+		SELECT redeemed_batch_id FROM activation_codes WHERE id = 'code-1'
+	`).Scan(&redeemedBatchID); err != nil {
+		t.Fatal(err)
+	}
+	if !redeemedBatchID.Valid || redeemedBatchID.String != "batch-formal" {
+		t.Fatalf("activation code redeemed batch = %#v, want batch-formal", redeemedBatchID)
+	}
+}
+
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
 	db, err := Open(context.Background(), "file:"+filepath.Join(t.TempDir(), "control-plane.db"), "")
@@ -1281,6 +1340,29 @@ func openDatabaseAtVersion005(t *testing.T) *sql.DB {
 		if _, err := database.ExecContext(ctx, `
 			INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)
 		`, migration.version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return database
+}
+
+func openDatabaseAtVersion011(t *testing.T) *sql.DB {
+	t.Helper()
+	database := openRawTestDatabase(t, "file:"+filepath.Join(t.TempDir(), "version-011.db"))
+	ctx := context.Background()
+	if _, err := database.ExecContext(ctx, `CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations[:11] {
+		for _, statement := range strings.Split(migration.sql, ";") {
+			if strings.TrimSpace(statement) == "" {
+				continue
+			}
+			if _, err := database.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("apply %s: %v", migration.version, err)
+			}
+		}
+		if _, err := database.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, 0)`, migration.version); err != nil {
 			t.Fatal(err)
 		}
 	}

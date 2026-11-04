@@ -75,7 +75,7 @@ func Load() (Config, error) {
 		IMAPMaxConnections:     envIntOr("IMAP_MAX_CONNECTIONS", 64),
 		MailboxHourlyBase:      envIntOr("MAILBOX_HOURLY_BASE", 15),
 		MailboxDailyUnitBase:   envIntOr("MAILBOX_DAILY_UNIT_BASE", 100),
-		MaxSendingMultiplier:   envIntOr("MAX_SENDING_MULTIPLIER", 3),
+		MaxSendingMultiplier:   envIntOr("MAX_SENDING_MULTIPLIER", 2),
 		ProtocolTLSCert:        os.Getenv("PROTOCOL_TLS_CERT"),
 		ProtocolTLSKey:         os.Getenv("PROTOCOL_TLS_KEY"),
 		TursoURL:               os.Getenv("TURSO_URL"),
@@ -99,8 +99,11 @@ func Load() (Config, error) {
 	if err := validateAppEnv(config.AppEnv); err != nil {
 		return Config{}, err
 	}
-	if config.MailboxHourlyBase < 1 || config.MailboxDailyUnitBase < 1 || config.MaxSendingMultiplier < 1 {
-		return Config{}, fmt.Errorf("MAILBOX_HOURLY_BASE, MAILBOX_DAILY_UNIT_BASE, MAX_SENDING_MULTIPLIER must be positive")
+	if config.MailboxHourlyBase < 1 || config.MailboxDailyUnitBase < 1 {
+		return Config{}, fmt.Errorf("MAILBOX_HOURLY_BASE and MAILBOX_DAILY_UNIT_BASE must be positive")
+	}
+	if config.MaxSendingMultiplier < 1 || config.MaxSendingMultiplier > 2 {
+		return Config{}, fmt.Errorf("MAX_SENDING_MULTIPLIER must be 1 or 2")
 	}
 	if config.AppEnv == "development" {
 		return config, nil

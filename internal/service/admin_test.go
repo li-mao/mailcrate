@@ -23,7 +23,7 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 			ID: "user-1", Username: "user", Role: domain.RoleUser,
 			Batch: &store.AdminBatchMetadata{
 				Kind: domain.BatchFormal, MailboxCount: 12, MailboxUnits: 2,
-				SendingUnits: 3,
+				SendingUnits: 2,
 			},
 		}},
 	}
@@ -47,12 +47,12 @@ func TestAdminListUsersRequiresAdministratorAndMapsQuotaLimits(t *testing.T) {
 	if len(users) != 1 || users[0].Batch == nil {
 		t.Fatalf("users = %#v", users)
 	}
-	if quota := users[0].Batch.Quota; quota.MailboxHourlyLimit != 15 || quota.BatchLifetimeLimit != 0 || quota.BatchDailyLimit != 100 {
+	if quota := users[0].Batch.Quota; quota.MailboxHourlyLimit != 30 || quota.BatchLifetimeLimit != 0 || quota.BatchDailyLimit != 400 {
 		t.Fatalf("formal quota = %#v", quota)
 	}
 	if users[0].Batch.MailboxCount != 12 || users[0].Batch.Capacity == nil ||
 		users[0].Batch.Capacity.MailboxUnits != 2 || users[0].Batch.Capacity.MaxMailboxUnits != 99 ||
-		users[0].Batch.Capacity.SendingUnits != 3 {
+		users[0].Batch.Capacity.SendingUnits != 2 {
 		t.Fatalf("formal aggregate view = %#v", users[0].Batch)
 	}
 	encoded, err := json.Marshal(users)

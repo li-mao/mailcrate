@@ -34,6 +34,8 @@ const mailboxNicknameMigrationVersion = "010_mailbox_nickname"
 
 const unitDayCapacityMigrationVersion = "011_unit_day_capacity"
 
+const customCapacityMigrationVersion = "012_custom_capacity"
+
 //go:embed migrations/001_initial.sql
 var initialMigration string
 
@@ -67,6 +69,9 @@ var mailboxNicknameMigration string
 //go:embed migrations/011_unit_day_capacity.sql
 var unitDayCapacityMigration string
 
+//go:embed migrations/012_custom_capacity.sql
+var customCapacityMigration string
+
 type migration struct {
 	version string
 	sql     string
@@ -84,6 +89,7 @@ var migrations = []migration{
 	{version: totpMigrationVersion, sql: totpMigration},
 	{version: mailboxNicknameMigrationVersion, sql: mailboxNicknameMigration},
 	{version: unitDayCapacityMigrationVersion, sql: unitDayCapacityMigration},
+	{version: customCapacityMigrationVersion, sql: customCapacityMigration},
 }
 
 // Migrate 应用带版本号的控制面 schema。每次尝试在创建或读取迁移台账前先

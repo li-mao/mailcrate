@@ -10,7 +10,7 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 )
 
-var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 2}
 
 func TestAuthenticateRejectsWrongPassword(t *testing.T) {
 	hash, err := domain.Hash("correct-password")

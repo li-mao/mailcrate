@@ -32,7 +32,7 @@ import (
 	"github.com/limao/mailcrate/internal/store/libsql"
 )
 
-var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 3}
+var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 2}
 
 type fakeBatchCleaner struct {
 	calls atomic.Int32
@@ -257,10 +257,10 @@ func TestHTTPServerCompletesMaximumArgon2MailboxRedemptionWithinCapacityWriteTim
 	} else {
 		_ = response.Body.Close()
 	}
-	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, 98)
+	codes := maximumCapacityGenerateCodes(t, client, baseURL, adminCookies, 99)
 
 	started := time.Now()
-	response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/capacity-redemptions", map[string]any{"days": 1, "mailbox_units": 98, "codes": codes})
+	response := maximumCapacityJSONRequest(t, client, baseURL, userCookies, http.MethodPost, "/api/v1/capacity-redemptions", map[string]any{"days": 1, "mailbox_units": 99, "sending_units": 1, "codes": codes})
 	elapsed := time.Since(started)
 	if response.StatusCode != http.StatusOK {
 		body := maximumCapacityResponseBody(t, response)
@@ -273,8 +273,9 @@ func TestHTTPServerCompletesMaximumArgon2MailboxRedemptionWithinCapacityWriteTim
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Batch.Mailboxes) != 495 || body.Batch.Capacity == nil || body.Batch.Capacity.MailboxUnits != 99 {
-		t.Fatalf("maximum response = %d mailboxes, %#v", len(body.Batch.Mailboxes), body.Batch.Capacity)
+	if body.Batch.Kind != domain.BatchCustom || len(body.Batch.Mailboxes) != 495 || body.Batch.Capacity == nil ||
+		body.Batch.Capacity.MailboxUnits != 99 || body.Batch.Capacity.SendingUnits != 1 {
+		t.Fatalf("maximum response = kind %q, %d mailboxes, %#v", body.Batch.Kind, len(body.Batch.Mailboxes), body.Batch.Capacity)
 	}
 	if elapsed >= server.WriteTimeout {
 		t.Fatalf("maximum redemption elapsed = %v, want less than WriteTimeout %v", elapsed, server.WriteTimeout)

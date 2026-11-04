@@ -158,9 +158,12 @@ func (s *Service) quotaPlan(ctx context.Context, account Account, units int64) (
 			[]int64{trialHourlyLimit, trialLifetimeLimit},
 			[]time.Duration{hourTTL, quota.ExpiresAt.Sub(now)},
 			nil
-	case domain.BatchFormal:
+	case domain.BatchFormal, domain.BatchCustom:
 		day := shanghai.Date(now)
-		multiplier := int64(1 + quota.SendingUnits)
+		multiplier := int64(quota.SendingUnits)
+		if multiplier < 1 {
+			multiplier = 1
+		}
 		if multiplier > int64(s.policy.MaxSendingMultiplier) {
 			multiplier = int64(s.policy.MaxSendingMultiplier)
 		}

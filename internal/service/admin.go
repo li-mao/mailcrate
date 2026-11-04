@@ -42,15 +42,32 @@ type AdminUserView struct {
 }
 
 type AdminService struct {
-	store AdminStore
-	clock clock.Clock
+	store  AdminStore
+	clock  clock.Clock
+	policy domain.QuotaPolicy
 }
 
-func NewAdminService(repository AdminStore, timeSource clock.Clock) (*AdminService, error) {
+func NewAdminService(repository AdminStore, timeSource clock.Clock, policies ...domain.QuotaPolicy) (*AdminService, error) {
 	if repository == nil || timeSource == nil {
 		return nil, fmt.Errorf("admin service dependencies are required")
 	}
-	return &AdminService{store: repository, clock: timeSource}, nil
+	if len(policies) > 1 {
+		return nil, fmt.Errorf("admin service accepts at most one quota policy")
+	}
+	policy := domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 2}
+	if len(policies) == 1 {
+		policy = policies[0]
+	}
+	if policy.MailboxHourlyBase <= 0 {
+		policy.MailboxHourlyBase = 15
+	}
+	if policy.MailboxDailyUnitBase <= 0 {
+		policy.MailboxDailyUnitBase = 100
+	}
+	if policy.MaxSendingMultiplier < 1 || policy.MaxSendingMultiplier > 2 {
+		policy.MaxSendingMultiplier = 2
+	}
+	return &AdminService{store: repository, clock: timeSource, policy: policy}, nil
 }
 
 func (s *AdminService) ListUsers(ctx context.Context, actorID string, limit, offset int, query string) ([]AdminUserView, bool, int, error) {
@@ -83,9 +100,10 @@ func (s *AdminService) ListUsers(ctx context.Context, actorID string, limit, off
 		if user.Batch != nil {
 			batchView := &AdminBatchView{
 				Kind: user.Batch.Kind, CreatedAt: user.Batch.CreatedAt.UTC(), ExpiresAt: user.Batch.ExpiresAt.UTC(),
-				MailboxCount: user.Batch.MailboxCount, Quota: quotaFor(user.Batch.Kind),
+				MailboxCount: user.Batch.MailboxCount,
+				Quota:        quotaSummary(user.Batch.Kind, user.Batch.MailboxUnits, user.Batch.SendingUnits, s.policy),
 			}
-			if user.Batch.Kind == domain.BatchFormal {
+			if user.Batch.Kind == domain.BatchFormal || user.Batch.Kind == domain.BatchCustom {
 				batchView.Capacity = &AdminCapacityView{
 					MailboxUnits: user.Batch.MailboxUnits, MaxMailboxUnits: maxMailboxUnits,
 					SendingUnits: user.Batch.SendingUnits,

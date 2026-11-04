@@ -47,6 +47,16 @@ function finishMutation(mutation: ActiveMutation) {
   if (activeMutation.value?.version === mutation.version) activeMutation.value = null
 }
 
+function kindLabel(kind: BatchView['kind']) {
+  if (kind === 'formal') return '正式版'
+  if (kind === 'custom') return '自定义版'
+  return '试用版'
+}
+
+function kindStatus(kind: BatchView['kind']) {
+  return kind === 'trial' ? 'warning' : 'success'
+}
+
 function localTime(value: string) {
   const formatted = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric',
@@ -144,6 +154,7 @@ async function upgradeFormal() {
 async function redeemCapacity(request: CapacityRedemptionRequest): Promise<boolean> {
   const mutation = beginMutation('capacity')
   if (!mutation) return false
+  const wasFormal = batch.value?.kind === 'formal'
   error.value = ''
   success.value = ''
   try {
@@ -152,7 +163,7 @@ async function redeemCapacity(request: CapacityRedemptionRequest): Promise<boole
     })
     if (!isCurrent(mutation.version)) return false
     batch.value = response.batch
-    success.value = '容量已更新。'
+    success.value = wasFormal ? '已转换为自定义版，原正式版邮箱与邮件已清理。' : '自定义版容量已更新。'
     return true
   } catch (caught) {
     if (isCurrent(mutation.version)) showError(errorText(caught))
@@ -206,7 +217,7 @@ onMounted(async () => {
         <section class="overview panel" aria-labelledby="batch-title">
           <header class="section-header">
             <div><p class="eyebrow">当前批次</p><h2 id="batch-title" class="breakable">{{ batch.id }}</h2></div>
-            <span :class="['status', batch.kind === 'formal' ? 'success' : 'warning']">{{ batch.kind === 'formal' ? '正式版' : '试用版' }}</span>
+            <span :class="['status', kindStatus(batch.kind)]">{{ kindLabel(batch.kind) }}</span>
           </header>
           <dl class="metric-grid">
             <div class="metric-span"><dt>生命周期</dt><dd>有效</dd></div>
@@ -227,7 +238,7 @@ onMounted(async () => {
         @error="showError"
       />
 
-      <CapacityManager v-if="batch.kind === 'formal'" :batch="batch" :busy="mutationBusy" :redeem="redeemCapacity" />
+      <CapacityManager v-if="batch.kind === 'formal' || batch.kind === 'custom'" :batch="batch" :busy="mutationBusy" :redeem="redeemCapacity" />
 
       <section v-if="batch.kind === 'trial'" class="panel activation" aria-labelledby="activation-title">
         <div><p class="eyebrow">批次升级</p><h2 id="activation-title">升级正式版</h2><p class="muted">升级后当前试用批次立即失效，正式版有效期固定为 7 个自然日，到期后回到试用流程。</p></div>

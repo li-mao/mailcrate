@@ -14,6 +14,10 @@ export interface QuotaSummary {
 export interface CapacitySummary {
   mailbox_units: number
   max_mailbox_units: number
+  sending_units: number
+  max_sending_units: number
+  remaining_days: number
+  max_remaining_days: number
 }
 
 export interface DailyQuotaView {
@@ -35,7 +39,7 @@ export interface ThunderbirdView {
 
 export interface BatchView {
   id: string
-  kind: 'trial' | 'formal'
+  kind: 'trial' | 'formal' | 'custom'
   created_at: string
   expires_at: string
   mailboxes: MailboxView[]

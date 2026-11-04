@@ -156,7 +156,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(err)
 	}
 	imapProtocol := imapserver.NewServer(mailService, database, protocolTLSConfig)
-	admins, err := service.NewAdminService(database, timeSource)
+	admins, err := service.NewAdminService(database, timeSource, quotaPolicy)
 	if err != nil {
 		return fail(fmt.Errorf("construct administration service"))
 	}
