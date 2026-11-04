@@ -165,8 +165,8 @@ mailboxes) therefore allows 15 units per mailbox per hour and 100 units per
 day shared across the batch. A same-day redemption raises the remaining quota
 without clearing prior use. SMTP quotas are enforced in Redis (trial
 hourly/lifetime and formal hourly/daily) with compensation on storage failure
-and a periodic reconciliation worker; only advertise limits that match these
-enforced values.
+and a periodic reconciliation worker (`QUOTA_RECONCILE_INTERVAL`, default 30m);
+only advertise limits that match these enforced values.
 
 ## Audit, Logs, and Alerts
 

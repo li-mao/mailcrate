@@ -29,6 +29,38 @@ func TestLoadDefaultsAdminStatsInterval(t *testing.T) {
 	}
 }
 
+func TestLoadReadsMaintenanceIntervals(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("CLEANUP_INTERVAL", "2h")
+	t.Setenv("QUOTA_RECONCILE_INTERVAL", "45m")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.CleanupInterval != 2*time.Hour {
+		t.Fatalf("cleanup interval = %v, want 2h", config.CleanupInterval)
+	}
+	if config.QuotaReconcileInterval != 45*time.Minute {
+		t.Fatalf("quota reconcile interval = %v, want 45m", config.QuotaReconcileInterval)
+	}
+}
+
+func TestLoadDefaultsMaintenanceIntervals(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("CLEANUP_INTERVAL", "")
+	t.Setenv("QUOTA_RECONCILE_INTERVAL", "")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.CleanupInterval != 30*time.Minute {
+		t.Fatalf("default cleanup interval = %v, want 30m", config.CleanupInterval)
+	}
+	if config.QuotaReconcileInterval != 30*time.Minute {
+		t.Fatalf("default quota reconcile interval = %v, want 30m", config.QuotaReconcileInterval)
+	}
+}
+
 func TestLoadRejectsMissingSecrets(t *testing.T) {
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("SESSION_SECRET", "")

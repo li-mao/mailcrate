@@ -168,8 +168,8 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		smtp: smtpProtocol, imap: imapProtocol, imapAddr: configuration.IMAPAddr,
 		protocolTLS: protocolTLS, smtpMaxConnections: configuration.SMTPMaxConnections,
 		imapMaxConnections: configuration.IMAPMaxConnections,
-		cleanup:            newBatchCleanupWorker(database, timeSource.Now, time.Minute),
-		reconcile:          newQuotaReconcilerWorker(mailService, 5*time.Minute),
+		cleanup:            newBatchCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
+		reconcile:          newQuotaReconcilerWorker(mailService, configuration.QuotaReconcileInterval),
 		metrics:            registry, stats: statsService}, nil
 }
 
@@ -292,7 +292,7 @@ func newBatchCleanupWorker(cleaner maintenanceStore, now func() time.Time, inter
 		now = time.Now
 	}
 	if interval <= 0 {
-		interval = time.Minute
+		interval = 30 * time.Minute
 	}
 	return func(ctx context.Context) {
 		runPeriodically(ctx, interval, func(ctx context.Context) {
@@ -317,7 +317,7 @@ type quotaReconciler interface {
 // 上下文取消的函数。它先立即执行一次，之后按固定间隔执行。
 func newQuotaReconcilerWorker(reconciler quotaReconciler, interval time.Duration) func(context.Context) {
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = 30 * time.Minute
 	}
 	return func(ctx context.Context) {
 		runPeriodically(ctx, interval, func(ctx context.Context) {

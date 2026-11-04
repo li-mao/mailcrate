@@ -81,6 +81,13 @@ one message to N recipients counts as N. Raise them as machine capacity grows.
 `ADMIN_STATS_INTERVAL` (default `30m`) controls how often the admin runtime
 panel refreshes its snapshot (Redis/database counts, CPU, disk).
 
+`CLEANUP_INTERVAL` (default `30m`) controls expired batch/mailbox/audit cleanup.
+`QUOTA_RECONCILE_INTERVAL` (default `30m`) controls how often Redis quota
+counters are lowered to database usage after crashes. Raising these intervals
+reduces Turso requests and Upstash commands; lowering them deletes expired data
+or repairs quota reservations sooner. Empty, invalid, or non-positive values
+fall back to the defaults.
+
 Production requires `TURSO_URL` to be a remote `libsql://` (or `https://`)
 database and `REDIS_URL` to be `rediss://` with TLS; local `file:` databases
 and plain `redis://` are development-only.
@@ -188,14 +195,15 @@ arbitrary MIME content (attachments included); the raw message bytes are stored
 as-is in the database with no attachment-specific handling. IMAP lists `INBOX`,
 `Sent`, and `Trash`, fetches messages, searches, appends client-side sent
 copies, updates flags, copies and moves, and expunges. Runtime SMTP quotas are
-enforced through Redis and expired batches are cleaned by a background worker.
-Each process
+enforced through Redis and expired batches are cleaned by a background worker at
+`CLEANUP_INTERVAL` (default 30m). Each process
 caps concurrent SMTP and IMAP connections (`SMTP_MAX_CONNECTIONS`,
 `IMAP_MAX_CONNECTIONS`; zero disables the cap); over-capacity connections are
 rejected with `421` on SMTP and closed on IMAP, and total capacity scales
-horizontally with the number of instances. A quota reconciliation worker runs
-every five minutes and lowers Redis batch counters to database usage (never
-raises them), repairing reservations lost to crashes. Administrator logins can
+horizontally with the number of instances. A quota reconciliation worker runs at
+`QUOTA_RECONCILE_INTERVAL` (default 30m) and lowers Redis batch counters to
+database usage (never raises them), repairing reservations lost to crashes.
+Administrator logins can
 require RFC 6238 time-based one-time codes, a zero-dependency `GET /metrics`
 endpoint exposes HTTP and protocol connection metrics for Prometheus, and
 security-relevant actions are recorded in `audit_events` and shown in the

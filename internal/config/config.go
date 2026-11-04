@@ -13,34 +13,36 @@ import (
 
 // Config 包含控制面所需的全部进程配置。
 type Config struct {
-	AppEnv               string
-	HTTPAddr             string
-	WebDistDir           string
-	PublicOrigin         string
-	MailDomain           string
-	SMTPHostname         string
-	IMAPHostname         string
-	SMTPAddr             string
-	IMAPAddr             string
-	SMTPPort             int
-	IMAPPort             int
-	SMTPMaxConnections   int
-	IMAPMaxConnections   int
-	MailboxHourlyBase    int
-	MailboxDailyUnitBase int
-	MaxSendingMultiplier int
-	ProtocolTLSCert      string
-	ProtocolTLSKey       string
-	TursoURL             string
-	TursoAuthToken       string
-	RedisURL             string
-	SessionSecret        string
-	ActivationCodePepper string
-	AdminStatsInterval   time.Duration
-	BootstrapAdmin       BootstrapUser
-	BootstrapUsers       []BootstrapUser
-	GithubClientID       string
-	GithubClientSecret   string
+	AppEnv                 string
+	HTTPAddr               string
+	WebDistDir             string
+	PublicOrigin           string
+	MailDomain             string
+	SMTPHostname           string
+	IMAPHostname           string
+	SMTPAddr               string
+	IMAPAddr               string
+	SMTPPort               int
+	IMAPPort               int
+	SMTPMaxConnections     int
+	IMAPMaxConnections     int
+	MailboxHourlyBase      int
+	MailboxDailyUnitBase   int
+	MaxSendingMultiplier   int
+	ProtocolTLSCert        string
+	ProtocolTLSKey         string
+	TursoURL               string
+	TursoAuthToken         string
+	RedisURL               string
+	SessionSecret          string
+	ActivationCodePepper   string
+	AdminStatsInterval     time.Duration
+	CleanupInterval        time.Duration
+	QuotaReconcileInterval time.Duration
+	BootstrapAdmin         BootstrapUser
+	BootstrapUsers         []BootstrapUser
+	GithubClientID         string
+	GithubClientSecret     string
 }
 
 // BootstrapUser 是服务首次初始化时创建的账号。
@@ -58,31 +60,33 @@ func Load() (Config, error) {
 	}
 
 	config := Config{
-		AppEnv:               appEnv,
-		HTTPAddr:             envOr("HTTP_ADDR", ":8080"),
-		WebDistDir:           envOr("WEB_DIST_DIR", "web/dist"),
-		PublicOrigin:         os.Getenv("PUBLIC_ORIGIN"),
-		MailDomain:           os.Getenv("MAIL_DOMAIN"),
-		SMTPHostname:         os.Getenv("SMTP_HOSTNAME"),
-		IMAPHostname:         os.Getenv("IMAP_HOSTNAME"),
-		SMTPAddr:             envOr("SMTP_ADDR", ":2525"),
-		IMAPAddr:             envOr("IMAP_ADDR", ":1143"),
-		SMTPPort:             envIntOr("SMTP_PORT", 2525),
-		IMAPPort:             envIntOr("IMAP_PORT", 1143),
-		SMTPMaxConnections:   envIntOr("SMTP_MAX_CONNECTIONS", 32),
-		IMAPMaxConnections:   envIntOr("IMAP_MAX_CONNECTIONS", 64),
-		MailboxHourlyBase:    envIntOr("MAILBOX_HOURLY_BASE", 15),
-		MailboxDailyUnitBase: envIntOr("MAILBOX_DAILY_UNIT_BASE", 100),
-		MaxSendingMultiplier: envIntOr("MAX_SENDING_MULTIPLIER", 3),
-		ProtocolTLSCert:      os.Getenv("PROTOCOL_TLS_CERT"),
-		ProtocolTLSKey:       os.Getenv("PROTOCOL_TLS_KEY"),
-		TursoURL:             os.Getenv("TURSO_URL"),
-		TursoAuthToken:       os.Getenv("TURSO_AUTH_TOKEN"),
-		RedisURL:             os.Getenv("REDIS_URL"),
-		SessionSecret:        os.Getenv("SESSION_SECRET"),
-		ActivationCodePepper: os.Getenv("ACTIVATION_CODE_PEPPER"),
-		AdminStatsInterval:   envDurationOr("ADMIN_STATS_INTERVAL", 30*time.Minute),
-		BootstrapAdmin:       bootstrapUser("BOOTSTRAP_ADMIN"),
+		AppEnv:                 appEnv,
+		HTTPAddr:               envOr("HTTP_ADDR", ":8080"),
+		WebDistDir:             envOr("WEB_DIST_DIR", "web/dist"),
+		PublicOrigin:           os.Getenv("PUBLIC_ORIGIN"),
+		MailDomain:             os.Getenv("MAIL_DOMAIN"),
+		SMTPHostname:           os.Getenv("SMTP_HOSTNAME"),
+		IMAPHostname:           os.Getenv("IMAP_HOSTNAME"),
+		SMTPAddr:               envOr("SMTP_ADDR", ":2525"),
+		IMAPAddr:               envOr("IMAP_ADDR", ":1143"),
+		SMTPPort:               envIntOr("SMTP_PORT", 2525),
+		IMAPPort:               envIntOr("IMAP_PORT", 1143),
+		SMTPMaxConnections:     envIntOr("SMTP_MAX_CONNECTIONS", 32),
+		IMAPMaxConnections:     envIntOr("IMAP_MAX_CONNECTIONS", 64),
+		MailboxHourlyBase:      envIntOr("MAILBOX_HOURLY_BASE", 15),
+		MailboxDailyUnitBase:   envIntOr("MAILBOX_DAILY_UNIT_BASE", 100),
+		MaxSendingMultiplier:   envIntOr("MAX_SENDING_MULTIPLIER", 3),
+		ProtocolTLSCert:        os.Getenv("PROTOCOL_TLS_CERT"),
+		ProtocolTLSKey:         os.Getenv("PROTOCOL_TLS_KEY"),
+		TursoURL:               os.Getenv("TURSO_URL"),
+		TursoAuthToken:         os.Getenv("TURSO_AUTH_TOKEN"),
+		RedisURL:               os.Getenv("REDIS_URL"),
+		SessionSecret:          os.Getenv("SESSION_SECRET"),
+		ActivationCodePepper:   os.Getenv("ACTIVATION_CODE_PEPPER"),
+		AdminStatsInterval:     envDurationOr("ADMIN_STATS_INTERVAL", 30*time.Minute),
+		CleanupInterval:        envDurationOr("CLEANUP_INTERVAL", 30*time.Minute),
+		QuotaReconcileInterval: envDurationOr("QUOTA_RECONCILE_INTERVAL", 30*time.Minute),
+		BootstrapAdmin:         bootstrapUser("BOOTSTRAP_ADMIN"),
 		BootstrapUsers: []BootstrapUser{
 			bootstrapUser("BOOTSTRAP_USER_1"),
 			bootstrapUser("BOOTSTRAP_USER_2"),

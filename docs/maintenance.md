@@ -158,7 +158,9 @@ make deploy          # 构建 → 打包 → 本地冒烟 → 上传（rsync -z�
 - 证书：Let's Encrypt 续期钩子需保持 `/etc/letsencrypt/archive/<域名>/`
   目录 750、`.pem` 640 且属组 `mailcrate`。
 - 清理 worker：过期批次（每轮 50）、过期邮箱（每轮 200）、审计事件
-  （90 天）由后台周期执行；配额对账每 5 分钟。
+  （90 天）由后台周期执行，间隔由 `CLEANUP_INTERVAL` 控制（默认 30m）；
+  配额对账由 `QUOTA_RECONCILE_INTERVAL` 控制（默认 30m）。调大间隔可降低
+  免费 Turso/Upstash 用量，但过期数据清理和崩溃后配额修复会相应延后。
 - 监控：`GET /metrics`（Prometheus 文本格式）与 `docs/monitoring.md` 的
   告警规则；证书有效期建议外部探针监控。
 
