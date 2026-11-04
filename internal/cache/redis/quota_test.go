@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/limao/mailcrate/internal/quota"
 )
 
 func TestReserveQuotaAllowsWithinLimits(t *testing.T) {
@@ -82,43 +84,93 @@ func TestReleaseQuotaDecrementsReservedUnits(t *testing.T) {
 	}
 }
 
-func TestRepairQuotaLowersInflatedCounter(t *testing.T) {
-	c, _ := newTestCache(t)
+func TestRepairQuotasUsesConstantCommandsWhenCountersDoNotDrift(t *testing.T) {
+	c, server := newTestCache(t)
 	ctx := context.Background()
-	key := "quota:batch:b1:lifetime"
-	keys := []string{key}
-	limits := []int64{10}
-	ttls := []time.Duration{24 * time.Hour}
-
-	if ok, err := c.ReserveQuota(ctx, keys, limits, 5, ttls); err != nil || !ok {
-		t.Fatalf("reserve = %t, %v", ok, err)
+	keys := make([]string, 50)
+	repairs := make([]quota.Repair, 50)
+	for index := range keys {
+		keys[index] = "quota:batch:b" + string(rune('a'+index%26)) + ":lifetime"
+		if index >= 26 {
+			keys[index] += "-2"
+		}
+		if err := c.client.Set(ctx, keys[index], 5, 24*time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+		repairs[index] = quota.Repair{Key: keys[index], Expected: 5, TTL: time.Hour}
 	}
-	if err := c.RepairQuota(ctx, key, 3, 24*time.Hour); err != nil {
+
+	before := server.CommandCount()
+	if err := c.RepairQuotas(ctx, repairs); err != nil {
 		t.Fatal(err)
 	}
-	if value, err := c.client.Get(ctx, key).Int64(); err != nil || value != 3 {
-		t.Fatalf("counter after repair = %d, %v, want 3", value, err)
-	}
-	if ok, err := c.ReserveQuota(ctx, keys, limits, 7, ttls); err != nil || !ok {
-		t.Fatalf("reserve after repair = %t, %v, want true", ok, err)
+	// EVAL 本身算一条，脚本里一次 MGET 算一条；没有漂移时不执行 SET。
+	if delta := server.CommandCount() - before; delta != 2 {
+		t.Fatalf("no-drift repair issued %d commands, want 2 (EVAL + MGET)", delta)
 	}
 }
 
-func TestRepairQuotaLeavesCounterAtOrBelowExpected(t *testing.T) {
-	c, _ := newTestCache(t)
+func TestRepairQuotasLowersOnlyDriftedCounters(t *testing.T) {
+	c, server := newTestCache(t)
 	ctx := context.Background()
-	key := "quota:batch:b1:lifetime"
-	keys := []string{key}
-	limits := []int64{5}
-	ttls := []time.Duration{24 * time.Hour}
-
-	if ok, err := c.ReserveQuota(ctx, keys, limits, 2, ttls); err != nil || !ok {
-		t.Fatalf("reserve = %t, %v", ok, err)
+	keys := []string{
+		"quota:batch:b1:lifetime",
+		"quota:batch:b2:day:2026-08-01",
+		"quota:batch:b3:lifetime",
 	}
-	if err := c.RepairQuota(ctx, key, 5, 24*time.Hour); err != nil {
+	for _, key := range keys {
+		if err := c.client.Set(ctx, key, 5, 24*time.Hour).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before := server.CommandCount()
+	err := c.RepairQuotas(ctx, []quota.Repair{
+		{Key: keys[0], Expected: 3, TTL: time.Hour},
+		{Key: keys[1], Expected: 4, TTL: 2 * time.Hour},
+		{Key: keys[2], Expected: 5, TTL: time.Hour},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if value, err := c.client.Get(ctx, key).Int64(); err != nil || value != 2 {
-		t.Fatalf("counter after non-lowering repair = %d, %v, want 2", value, err)
+	// EVAL + MGET + 两个漂高计数器的 SET。
+	if delta := server.CommandCount() - before; delta != 4 {
+		t.Fatalf("drifted repair issued %d commands, want 4", delta)
+	}
+
+	for index, want := range []int64{3, 4, 5} {
+		value, err := c.client.Get(ctx, keys[index]).Int64()
+		if err != nil || value != want {
+			t.Fatalf("counter %s = %d, %v, want %d", keys[index], value, err, want)
+		}
+	}
+	if ttl := server.TTL(keys[0]); ttl <= 0 || ttl > time.Hour {
+		t.Fatalf("repaired TTL = %v, want between 0 and 1h", ttl)
+	}
+}
+
+func TestRepairQuotasDoesNotCreateMissingKeys(t *testing.T) {
+	c, _ := newTestCache(t)
+	ctx := context.Background()
+	missing := "quota:batch:missing:lifetime"
+	if err := c.RepairQuotas(ctx, []quota.Repair{{Key: missing, Expected: 0, TTL: time.Hour}}); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := c.client.Exists(ctx, missing).Result(); err != nil || exists != 0 {
+		t.Fatalf("missing key exists = %d, %v, want 0", exists, err)
+	}
+}
+
+func TestRepairQuotasRejectsInvalidRepair(t *testing.T) {
+	c, _ := newTestCache(t)
+	ctx := context.Background()
+	for _, repair := range []quota.Repair{
+		{Key: "", Expected: 0, TTL: time.Hour},
+		{Key: "k", Expected: -1, TTL: time.Hour},
+		{Key: "k", Expected: 0, TTL: 0},
+	} {
+		if err := c.RepairQuotas(ctx, []quota.Repair{repair}); err == nil {
+			t.Fatalf("accepted invalid repair %#v", repair)
+		}
 	}
 }

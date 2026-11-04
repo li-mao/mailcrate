@@ -57,15 +57,12 @@ type BatchQuota struct {
 type QuotaStore interface {
 	ReserveQuota(context.Context, []string, []int64, int64, []time.Duration) (bool, error)
 	ReleaseQuota(context.Context, []string, int64) error
-	RepairQuota(context.Context, string, int64, time.Duration) error
 }
 
 type Repository interface {
 	LookupMailbox(context.Context, string, time.Time) (Account, error)
 	StoreDelivery(context.Context, Delivery) error
 	BatchQuota(context.Context, string, time.Time) (BatchQuota, error)
-	ListLiveBatches(context.Context, time.Time) ([]BatchQuota, error)
-	QuotaUsage(context.Context, string, time.Time) (int, int, error)
 }
 
 type Service struct {
@@ -135,46 +132,6 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 	}); err != nil {
 		_ = s.quota.ReleaseQuota(ctx, keys, units)
 		return err
-	}
-	return nil
-}
-
-// ReconcileQuota 将每个有效批次的 Redis 计数器降低到数据库记录的用量，
-// 修复崩溃后从未补偿的预留。它从不调高计数器，因此真实用量不会被免除。
-func (s *Service) ReconcileQuota(ctx context.Context) error {
-	if s.quota == nil {
-		return ErrQuotaUnavailable
-	}
-	now := s.now().UTC()
-	batches, err := s.repository.ListLiveBatches(ctx, now)
-	if err != nil {
-		return fmt.Errorf("list live batches for quota reconciliation: %w", err)
-	}
-	dayStart := shanghai.DayStart(now)
-	for _, batch := range batches {
-		lifetime, usageDay, err := s.repository.QuotaUsage(ctx, batch.ID, dayStart)
-		if err != nil {
-			return fmt.Errorf("load quota usage for batch %s: %w", batch.ID, err)
-		}
-		switch batch.Kind {
-		case domain.BatchTrial:
-			ttl := batch.ExpiresAt.Sub(now)
-			if ttl <= 0 {
-				continue
-			}
-			if err := s.quota.RepairQuota(ctx, fmt.Sprintf("quota:batch:%s:lifetime", batch.ID), int64(lifetime), ttl); err != nil {
-				return fmt.Errorf("repair lifetime quota for batch %s: %w", batch.ID, err)
-			}
-		case domain.BatchFormal:
-			dayLabel := shanghai.Date(now)
-			ttl := shanghai.DayStart(now).AddDate(0, 0, 1).Sub(now)
-			if ttl <= 0 {
-				continue
-			}
-			if err := s.quota.RepairQuota(ctx, fmt.Sprintf("quota:batch:%s:day:%s", batch.ID, dayLabel), int64(usageDay), ttl); err != nil {
-				return fmt.Errorf("repair day quota for batch %s: %w", batch.ID, err)
-			}
-		}
 	}
 	return nil
 }

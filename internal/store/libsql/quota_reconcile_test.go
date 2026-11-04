@@ -8,7 +8,7 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 )
 
-func TestQuotaUsageCountsInboxDeliveriesOnly(t *testing.T) {
+func TestListQuotaTargetsAggregatesInboxDeliveries(t *testing.T) {
 	db := openTestStore(t)
 	dayStart := time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC)
 	now := dayStart.Add(10 * time.Hour)
@@ -27,18 +27,23 @@ func TestQuotaUsageCountsInboxDeliveriesOnly(t *testing.T) {
 	insertProtocolMessage(t, db, "message-d", batchID, "sender@mail.test", []byte("Subject: d\r\n\r\nbody"), after)
 	insertMailboxMessage(t, db, "mailbox-2", "message-d", "INBOX", 1, "", after)
 
-	lifetime, day, err := db.QuotaUsage(context.Background(), batchID, dayStart)
+	targets, err := db.ListQuotaTargets(context.Background(), now, dayStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lifetime != 4 || day != 2 {
-		t.Fatalf("quota usage = lifetime %d day %d, want 4/2", lifetime, day)
+	if len(targets) != 1 {
+		t.Fatalf("targets = %#v, want one", targets)
+	}
+	target := targets[0]
+	if target.BatchID != batchID || target.Kind != domain.BatchTrial || target.Lifetime != 4 || target.Day != 2 {
+		t.Fatalf("target = %#v, want batch=%s trial lifetime=4 day=2", target, batchID)
 	}
 }
 
-func TestListLiveBatchesExcludesExpiredAndCleaned(t *testing.T) {
+func TestListQuotaTargetsExcludesExpiredAndCleaned(t *testing.T) {
 	db := openTestStore(t)
 	now := time.Date(2026, time.August, 2, 10, 0, 0, 0, time.UTC)
+	dayStart := now.Truncate(24 * time.Hour)
 	insertCleanupUser(t, db, "user-live")
 	insertCleanupUser(t, db, "user-expired")
 	insertCleanupUser(t, db, "user-cleaned")
@@ -48,12 +53,15 @@ func TestListLiveBatchesExcludesExpiredAndCleaned(t *testing.T) {
 	cleanedAt := now.Add(-time.Hour)
 	insertCleanupBatch(t, db, "batch-cleaned", "user-cleaned", now.Add(-time.Hour), now.Add(48*time.Hour), &cleanedAt)
 
-	batches, err := db.ListLiveBatches(context.Background(), now)
+	targets, err := db.ListQuotaTargets(context.Background(), now, dayStart)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(batches) != 1 || batches[0].ID != "batch-live" || batches[0].Kind != domain.BatchTrial {
-		t.Fatalf("live batches = %#v", batches)
+	if len(targets) != 1 || targets[0].BatchID != "batch-live" || targets[0].Kind != domain.BatchTrial {
+		t.Fatalf("targets = %#v", targets)
+	}
+	if targets[0].Lifetime != 0 || targets[0].Day != 0 {
+		t.Fatalf("empty target usage = %#v, want 0/0", targets[0])
 	}
 }
 

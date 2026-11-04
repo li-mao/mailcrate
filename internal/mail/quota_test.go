@@ -18,12 +18,6 @@ type fakeQuotaStore struct {
 	amounts         []int64
 	released        [][]string
 	releasedAmounts []int64
-	repairs         []quotaRepair
-}
-
-type quotaRepair struct {
-	key      string
-	expected int64
 }
 
 func (f *fakeQuotaStore) ReserveQuota(_ context.Context, keys []string, limits []int64, amount int64, _ []time.Duration) (bool, error) {
@@ -36,11 +30,6 @@ func (f *fakeQuotaStore) ReserveQuota(_ context.Context, keys []string, limits [
 func (f *fakeQuotaStore) ReleaseQuota(_ context.Context, keys []string, amount int64) error {
 	f.released = append(f.released, append([]string(nil), keys...))
 	f.releasedAmounts = append(f.releasedAmounts, amount)
-	return nil
-}
-
-func (f *fakeQuotaStore) RepairQuota(_ context.Context, key string, expected int64, _ time.Duration) error {
-	f.repairs = append(f.repairs, quotaRepair{key: key, expected: expected})
 	return nil
 }
 
@@ -202,73 +191,5 @@ func TestDeliverRejectsUnknownBatchKind(t *testing.T) {
 	}
 	if len(quotaStore.amounts) != 0 {
 		t.Fatalf("reserved amounts = %v, want none", quotaStore.amounts)
-	}
-}
-
-func TestReconcileQuotaRepairsTrialLifetimeCounter(t *testing.T) {
-	repository := &memoryRepository{
-		accounts: deliverAccounts().accounts,
-		liveBatches: []BatchQuota{{
-			ID: "batch-1", Kind: domain.BatchTrial, MailboxCount: 2,
-			ExpiresAt: time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC),
-		}},
-		usageLifetime: 3,
-	}
-	quotaStore := &fakeQuotaStore{}
-	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
-
-	if err := service.ReconcileQuota(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(quotaStore.repairs) != 1 || quotaStore.repairs[0].key != "quota:batch:batch-1:lifetime" || quotaStore.repairs[0].expected != 3 {
-		t.Fatalf("repairs = %#v", quotaStore.repairs)
-	}
-}
-
-func TestReconcileQuotaRepairsFormalDayCounter(t *testing.T) {
-	repository := &memoryRepository{
-		accounts: deliverAccounts().accounts,
-		liveBatches: []BatchQuota{{
-			ID: "batch-1", Kind: domain.BatchFormal, MailboxCount: 5,
-			ExpiresAt: time.Date(2026, time.August, 8, 0, 0, 0, 0, time.UTC),
-		}},
-		usageDay: 2,
-	}
-	quotaStore := &fakeQuotaStore{}
-	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
-
-	if err := service.ReconcileQuota(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(quotaStore.repairs) != 1 || quotaStore.repairs[0].key != "quota:batch:batch-1:day:2026-08-01" || quotaStore.repairs[0].expected != 2 {
-		t.Fatalf("repairs = %#v", quotaStore.repairs)
-	}
-}
-
-func TestReconcileQuotaSkipsBatchThatExpiredAfterListing(t *testing.T) {
-	repository := &memoryRepository{
-		accounts: deliverAccounts().accounts,
-		liveBatches: []BatchQuota{{
-			ID: "batch-1", Kind: domain.BatchTrial, MailboxCount: 2,
-			ExpiresAt: fixedNow()().Add(-time.Minute),
-		}},
-	}
-	quotaStore := &fakeQuotaStore{}
-	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
-
-	if err := service.ReconcileQuota(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(quotaStore.repairs) != 0 {
-		t.Fatalf("repairs = %#v, want none", quotaStore.repairs)
-	}
-}
-
-func TestReconcileQuotaFailsWithoutQuotaStore(t *testing.T) {
-	repository := &memoryRepository{accounts: deliverAccounts().accounts}
-	service := NewService(repository, nil, fixedNow(), testQuotaPolicy)
-
-	if err := service.ReconcileQuota(context.Background()); !errors.Is(err, ErrQuotaUnavailable) {
-		t.Fatalf("ReconcileQuota error = %v, want quota unavailable", err)
 	}
 }

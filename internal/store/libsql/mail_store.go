@@ -421,53 +421,6 @@ func activeUnits(redemptions []domain.UnitRedemption, today string, purpose doma
 	return units
 }
 
-// ListLiveBatches 返回所有未过期且未清理批次的配额状态。
-func (s *Store) ListLiveBatches(ctx context.Context, now time.Time) ([]mailservice.BatchQuota, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, kind, expires_at FROM batches
-		WHERE cleaned_at IS NULL AND expires_at > ?
-	`, unixNano(now))
-	if err != nil {
-		return nil, fmt.Errorf("list live batches: %w", err)
-	}
-	defer rows.Close()
-	batches := make([]mailservice.BatchQuota, 0)
-	for rows.Next() {
-		var quota mailservice.BatchQuota
-		var kind string
-		var expiresAt int64
-		if err := rows.Scan(&quota.ID, &kind, &expiresAt); err != nil {
-			return nil, fmt.Errorf("scan live batch: %w", err)
-		}
-		quota.Kind = domain.BatchKind(kind)
-		quota.ExpiresAt = fromUnixNano(expiresAt)
-		batches = append(batches, quota)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate live batches: %w", err)
-	}
-	return batches, nil
-}
-
-// QuotaUsage 统计一个批次成功投递的数量：整个批次生命周期内以及自
-// dayStart 起的 INBOX 副本数。
-func (s *Store) QuotaUsage(ctx context.Context, batchID string, dayStart time.Time) (int, int, error) {
-	var lifetime, day int
-	err := s.db.QueryRowContext(ctx, `
-		SELECT
-			COUNT(*) AS lifetime,
-			COALESCE(SUM(CASE WHEN m.created_at >= ? THEN 1 ELSE 0 END), 0) AS day
-		FROM mailbox_messages mm
-		JOIN messages m ON m.id = mm.message_id
-		JOIN mailboxes mb ON mb.id = mm.mailbox_id
-		WHERE mb.batch_id = ? AND mm.folder = 'INBOX'
-	`, unixNano(dayStart), batchID).Scan(&lifetime, &day)
-	if err != nil {
-		return 0, 0, fmt.Errorf("count batch quota usage: %w", err)
-	}
-	return lifetime, day, nil
-}
-
 // CleanupExpiredBatches 删除已过期且未清理的批次及其级联数据，返回清理
 // 数量。删除声明按批次原子执行，并发应用实例不会重复清理。
 func (s *Store) CleanupExpiredBatches(ctx context.Context, now time.Time, limit int) (int, error) {

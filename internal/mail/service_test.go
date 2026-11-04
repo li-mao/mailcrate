@@ -114,13 +114,10 @@ func TestDeliverAcceptsManySameBatchRecipients(t *testing.T) {
 }
 
 type memoryRepository struct {
-	accounts      map[string]Account
-	deliveries    []Delivery
-	quota         BatchQuota
-	storeErr      error
-	liveBatches   []BatchQuota
-	usageLifetime int
-	usageDay      int
+	accounts   map[string]Account
+	deliveries []Delivery
+	quota      BatchQuota
+	storeErr   error
 }
 
 func (r *memoryRepository) LookupMailbox(_ context.Context, address string, _ time.Time) (Account, error) {
@@ -141,14 +138,6 @@ func (r *memoryRepository) StoreDelivery(_ context.Context, delivery Delivery) e
 
 func (r *memoryRepository) BatchQuota(_ context.Context, _ string, _ time.Time) (BatchQuota, error) {
 	return r.quota, nil
-}
-
-func (r *memoryRepository) ListLiveBatches(_ context.Context, _ time.Time) ([]BatchQuota, error) {
-	return r.liveBatches, nil
-}
-
-func (r *memoryRepository) QuotaUsage(_ context.Context, _ string, _ time.Time) (int, int, error) {
-	return r.usageLifetime, r.usageDay, nil
 }
 
 func fixedNow() func() time.Time {

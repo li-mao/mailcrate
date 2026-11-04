@@ -25,6 +25,7 @@ import (
 	imapserver "github.com/limao/mailcrate/internal/protocol/imapserver"
 	"github.com/limao/mailcrate/internal/protocol/limits"
 	smtpserver "github.com/limao/mailcrate/internal/protocol/smtpserver"
+	quotareconcile "github.com/limao/mailcrate/internal/quota"
 	"github.com/limao/mailcrate/internal/service"
 	"github.com/limao/mailcrate/internal/store/libsql"
 )
@@ -140,6 +141,10 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(fmt.Errorf("construct stats service"))
 	}
 	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy)
+	quotaReconciler, err := quotareconcile.NewReconciler(database, sessionCache, timeSource.Now)
+	if err != nil {
+		return fail(fmt.Errorf("construct quota reconciler"))
+	}
 	smtpProtocol := smtpserver.NewServer(mailService)
 	smtpProtocol.Addr = configuration.SMTPAddr
 	smtpProtocol.Domain = configuration.SMTPHostname
@@ -169,7 +174,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		protocolTLS: protocolTLS, smtpMaxConnections: configuration.SMTPMaxConnections,
 		imapMaxConnections: configuration.IMAPMaxConnections,
 		cleanup:            newBatchCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
-		reconcile:          newQuotaReconcilerWorker(mailService, configuration.QuotaReconcileInterval),
+		reconcile:          newQuotaReconcilerWorker(quotaReconciler, configuration.QuotaReconcileInterval),
 		metrics:            registry, stats: statsService}, nil
 }
 

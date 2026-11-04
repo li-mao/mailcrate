@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/limao/mailcrate/internal/cache"
+	"github.com/limao/mailcrate/internal/quota"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -52,13 +53,19 @@ for i = 1, #KEYS do
   redis.call('DECRBY', KEYS[i], amount)
 end
 return 1`
-	repairQuotaScript = `
-local current = redis.call('GET', KEYS[1])
-if current and tonumber(current) > tonumber(ARGV[1]) then
-  redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
-  return 1
+	repairQuotasScript = `
+local keyCount = #KEYS
+-- MGET 是一个 redis.call，批次再多也只算一条命令；只有真正漂高的计数器
+-- 才额外执行 SET。
+local values = redis.call('MGET', unpack(KEYS))
+for i = 1, keyCount do
+  local current = tonumber(values[i])
+  local expected = tonumber(ARGV[i])
+  if current and expected and current > expected then
+    redis.call('SET', KEYS[i], expected, 'PX', tonumber(ARGV[keyCount + i]))
+  end
 end
-return 0`
+return keyCount`
 )
 
 // Cache 针对单个端点使用 go-redis 的并发安全连接池。
@@ -221,16 +228,28 @@ func (c *Cache) ReleaseQuota(ctx context.Context, keys []string, amount int64) e
 	return mapCommandError(ctx, err)
 }
 
-// RepairQuota 在配额计数器漂移到期望值之上时（例如发生未补偿的崩溃后）
-// 将其降低到期望值，并重置窗口 TTL。它从不调高计数器，因此已记录的用量
-// 不会被免除。
-func (c *Cache) RepairQuota(ctx context.Context, key string, expected int64, ttl time.Duration) error {
-	if key == "" || ttl <= 0 {
-		return errInvalidQuota
+// RepairQuotas 在一次 Lua 调用中把多个配额计数器降低到期望值。它只降低
+// 漂高的计数器并重置窗口 TTL，从不调高计数器，因此已记录的用量不会被
+// 免除。把所有修复合并到一条 EVAL，避免按批次数线性消耗 Redis 命令。
+func (c *Cache) RepairQuotas(ctx context.Context, repairs []quota.Repair) error {
+	if len(repairs) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(repairs))
+	args := make([]interface{}, 0, 2*len(repairs))
+	for _, repair := range repairs {
+		if repair.Key == "" || repair.Expected < 0 || repair.TTL <= 0 {
+			return errInvalidQuota
+		}
+		keys = append(keys, repair.Key)
+		args = append(args, repair.Expected)
+	}
+	for _, repair := range repairs {
+		args = append(args, repair.TTL.Milliseconds())
 	}
 	commandContext, cancel := context.WithTimeout(ctx, maxOperationDuration)
 	defer cancel()
-	_, err := c.client.Eval(commandContext, repairQuotaScript, []string{key}, expected, ttl.Milliseconds()).Result()
+	_, err := c.client.Eval(commandContext, repairQuotasScript, keys, args...).Result()
 	return mapCommandError(ctx, err)
 }
 

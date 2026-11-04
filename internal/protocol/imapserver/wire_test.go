@@ -89,14 +89,6 @@ func (fakeMailRepository) BatchQuota(context.Context, string, time.Time) (mail.B
 	return mail.BatchQuota{}, nil
 }
 
-func (fakeMailRepository) ListLiveBatches(context.Context, time.Time) ([]mail.BatchQuota, error) {
-	return nil, nil
-}
-
-func (fakeMailRepository) QuotaUsage(context.Context, string, time.Time) (int, int, error) {
-	return 0, 0, nil
-}
-
 // startTestServer 启动真实 v2 IMAP 服务器（fake 仓库）并返回地址。
 func startTestServer(t *testing.T, repository Repository) string {
 	t.Helper()

@@ -9,9 +9,12 @@
 新增代码必须按层落位，不要在薄适配层里塞业务逻辑：
 
 - `internal/service`：业务工作流（批次、容量、认证、审计、统计）。
+- `internal/quota`：独立配额对账（单次聚合 SQL + 单次 Lua EVAL），不参与
+  SMTP/IMAP 发信路径，也不与其他业务工作流混合。
 - `internal/store/libsql`：全部 SQL。按域分文件：
   - `store.go`：核心（Open/Close/Ping/WithTx/事务/时间转换/连接器）；
-  - `mail_store.go`：投递、消息列表、flags、复制移动、expunge、配额、清理；
+  - `mail_store.go`：投递、消息列表、flags、复制移动、expunge、清理；
+  - `quota_reconcile_store.go`：配额对账的聚合查询；
   - `user_store.go`：用户、外部身份、管理员列表、TOTP；
   - `batch_store.go`：批次与邮箱 CRUD；
   - `audit_store.go`：审计事件；
