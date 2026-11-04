@@ -1,6 +1,8 @@
 .worktrees/
 .superpowers/
 .env
+/ssh.bak
 /build/
 /.cache/
+/.toolchain/
 /var/
