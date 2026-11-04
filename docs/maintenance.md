@@ -53,22 +53,22 @@
 
 代码事实（`internal/mail/service.go` 的 `quotaPlan`）：
 
+- 完整业务口径以 [capacity-model.md](capacity-model.md) 为准。
 - 计费单位是**收件人**：1 封发给 N 人 = N 点 = N 份 INBOX 副本。显示层按
   “封数”表述，群发按收件人数折算。
 - 试用批次：每邮箱每小时 5 封（`trialHourlyLimit`），整批生命周期 20 封
   （`trialLifetimeLimit`）。
-- 正式批次：
-  - 每邮箱每小时：`MAILBOX_HOURLY_BASE × (1 + SendingUnits)`（默认 15），
-    倍率上限
-    `MAX_SENDING_MULTIPLIER`（默认 3，即最多加 2 层）；
-  - 整批每天（5 个邮箱共享）：`MAILBOX_DAILY_UNIT_BASE × MailboxUnits ×
-    倍率`（默认 100）。
-- 邮箱单元：1 个码 = 5 个邮箱（`formalMailboxCount`），上限 99 单元 /
-  500 邮箱；发送单元按天生效，上限 `MAX_SENDING_MULTIPLIER - 1`（默认 2）。
+- 正式/自定义批次：
+  - 每邮箱每小时：`MAILBOX_HOURLY_BASE × S`（默认基础 15）；
+  - 整批每天：`MAILBOX_DAILY_UNIT_BASE × U × S`（默认每单元 100）；
+  - `S` 是总发件单元数，1–2，`MAX_SENDING_MULTIPLIER` 默认 2，即最多 2 倍。
+- 自定义版：`U` 1–99、`S` 1–2、剩余天数 `R` 1–30；1 码 = 1 个
+  `U×S×天`。创建收 `U×S×R`，扩容收 `U'×S'×R' - U×S×R`；正式版转自定义
+  时旧批次全部清理且不抵扣。剩余天数最多补到 30，无累计生命周期上限。
 - Redis 计数器只增（预留）与只降（修复）：`ReserveQuota` 原子检查全部上限，
-  `ReleaseQuota` 补偿存储失败，`RepairQuota`/`ReconcileQuota` **只降不升**，
-  修复崩溃残留。改动配额时，代码、`development.md`、`operations.md` 三处
-  口径必须一致（历史教训：文档曾写成“最多三层”）。
+  `ReleaseQuota` 补偿存储失败，独立的 `internal/quota` 对账器只降不升，
+  修复崩溃残留。改动配额时，代码、`development.md`、`operations.md`、
+  `capacity-model.md` 四处口径必须一致。
 
 ## 5. 安全不变量
 
@@ -183,8 +183,8 @@ make deploy          # 构建 → 打包 → 本地冒烟 → 上传（rsync -z�
 
 - `store.go` 拆分时曾把注释错位/悬空（`Ping`/`LookupMailbox`/
   `GetUserByUsername`/`InsertAuditEvent`），动文件时注意注释跟随函数。
-- operations.md 曾把发送层数写成“三层”，实际是 `MAX_SENDING_MULTIPLIER-1`
-  （默认 2 层）。文档口径以代码和测试为准。
+- 发送单元曾按“额外层”实现（`1 + units`，最多 3 倍），现统一为总层数
+  `S`（1–2，最多 2 倍）。不要把旧口径带回代码或文档。
 - 迁移 006 曾出现不兼容的旧 `extension` 类型激活码，启动时会被拒绝；升级
   前确认数据兼容。
 - 未跟踪目录 `web/dist.stale-20260809/` 为历史构建备份，确认无用后删除，

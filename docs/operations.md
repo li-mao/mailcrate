@@ -132,41 +132,36 @@ Turso/Redis credentials, or mail data.
 Never reuse secrets across categories. Rotation output must not enter shell
 history, issue trackers, chat, build artifacts, frontend variables, or logs.
 
-## Fixed Expiry and Unit-Code Operations
+## Fixed Expiry and Custom Capacity
 
-Trial batches contain two mailboxes and expire 24 hours after creation. Formal
-batches begin with five mailboxes and cover exactly seven calendar dates in
-`Asia/Shanghai`: the activation date plus the following six dates. They expire
-at `00:00:00` on the next Shanghai date. Database timestamps remain UTC; all
-operator checks must convert through the Shanghai business-time rule.
+The authoritative business rules are in
+[capacity-model.md](capacity-model.md). Summary:
 
-Formal lifetime is fixed. Operators must not advertise or perform an operation
-that changes it. Expired batches are unavailable and cannot be restored to
-active service; a background cleanup worker deletes expired batches and their
-messages, after which they are permanently gone.
+- Trial: two mailboxes, 24 hours, one sending unit.
+- Formal: one mailbox unit (five mailboxes), one sending unit, seven Shanghai
+  calendar dates, free from trial.
+- Custom: created only from a live formal batch by consuming codes. The formal
+  batch and all its mailboxes/messages are permanently deleted; remaining
+  formal time is not credited. The new custom batch starts with `U` mailbox
+  units, `S` sending units (1–2), and `R` remaining days (1–30).
+- Custom quota: per-mailbox hourly `MAILBOX_HOURLY_BASE × S`; batch daily
+  `MAILBOX_DAILY_UNIT_BASE × U × S`. `S` is total, so the maximum is 2x.
+- Code cost: one code = one `U × S × day`. Creating custom costs `U×S×R`.
+  Extending costs `U_new×S_new×R_new - U_current×S_current×R_current`, with
+  `U_new ≥ U_current`, `S_new ≥ S_current`, `R_current ≤ R_new ≤ 30`.
+- Custom versions have no cumulative lifetime cap; only the target remaining
+  days must be at most 30. New U/S applies only to remaining days.
+- Unit codes are all-or-nothing inputs. Validate the current formal/custom
+  stack, exact code count, code state, target limits, and capacity limits before
+  consuming them. A consumed code stays bound to its user and batch; it cannot
+  be refunded, moved, or repurposed. Disable unused codes when distribution is
+  cancelled or exposure is suspected.
+- Expired batches are unavailable and cannot be restored; the cleanup worker
+  permanently deletes them and their messages.
 
-Formal batches are obtained by a free, code-less upgrade from a live trial;
-the upgrade repeats whenever a live trial exists. Administrators generate unit
-codes, which add five mailboxes or add one sending layer for one selected
-Shanghai date in the current formal batch.
-
-Unit codes are all-or-nothing inputs to a redemption transaction. Validate the
-current formal batch, exact code count, code state, purpose, date range, and
-capacity limits before consumption. A consumed code stays bound to its user,
-batch, and purpose. It cannot be refunded, moved, or repurposed. Disable unused
-codes when distribution is cancelled or exposure is suspected.
-
-Mailbox capacity is limited to 99 added units, for 500 mailboxes total. Sending
-capacity may add at most two layers per covered date (the `MAX_SENDING_MULTIPLIER`
-cap minus one; default 3 gives a maximum 3x total multiplier). Quota is counted
-per recipient: a message to N recipients consumes N units (one message to 4
-people = 4), and each unit is one stored INBOX copy. A base formal batch (5
-mailboxes) therefore allows 15 units per mailbox per hour and 100 units per
-day shared across the batch. A same-day redemption raises the remaining quota
-without clearing prior use. SMTP quotas are enforced in Redis (trial
-hourly/lifetime and formal hourly/daily) with compensation on storage failure
-and a periodic reconciliation worker (`QUOTA_RECONCILE_INTERVAL`, default 30m);
-only advertise limits that match these enforced values.
+SMTP quotas are enforced in Redis with compensation on storage failure and a
+periodic reconciliation worker (`QUOTA_RECONCILE_INTERVAL`, default 30m). Only
+advertise limits that match these enforced values.
 
 ## Audit, Logs, and Alerts
 
