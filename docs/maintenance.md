@@ -65,6 +65,9 @@
 - 自定义版：`U` 1–99、`S` 1–2、剩余天数 `R` 1–30；1 码 = 1 个
   `U×S×天`。创建收 `U×S×R`，扩容收 `U'×S'×R' - U×S×R`；正式版转自定义
   时旧批次全部清理且不抵扣。剩余天数最多补到 30，无累计生命周期上限。
+- 邮件写入后固定保留 168 小时；独立清理任务每 `CLEANUP_INTERVAL`（默认
+  30m）执行一条按 `messages.created_at` 索引的 DELETE。实际最晚保留
+  7 天 30 分钟。
 - Redis 计数器只增（预留）与只降（修复）：`ReserveQuota` 原子检查全部上限，
   `ReleaseQuota` 补偿存储失败，独立的 `internal/quota` 对账器只降不升，
   修复崩溃残留。改动配额时，代码、`development.md`、`operations.md`、

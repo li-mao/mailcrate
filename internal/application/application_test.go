@@ -35,7 +35,8 @@ import (
 var testQuotaPolicy = domain.QuotaPolicy{MailboxHourlyBase: 15, MailboxDailyUnitBase: 100, MaxSendingMultiplier: 2}
 
 type fakeBatchCleaner struct {
-	calls atomic.Int32
+	calls        atomic.Int32
+	messageCalls atomic.Int32
 }
 
 func (f *fakeBatchCleaner) CleanupExpiredBatches(_ context.Context, _ time.Time, _ int) (int, error) {
@@ -48,8 +49,38 @@ func (f *fakeBatchCleaner) CleanupExpiredMailboxes(_ context.Context, _ time.Tim
 	return 0, nil
 }
 
+func (f *fakeBatchCleaner) CleanupExpiredMessages(_ context.Context, _ time.Time) (int, error) {
+	f.messageCalls.Add(1)
+	return 0, nil
+}
+
 func (f *fakeBatchCleaner) PruneAuditEvents(_ context.Context, _ time.Time) (int, error) {
 	return 0, nil
+}
+
+func TestMessageCleanupWorkerRunsUntilContextCanceled(t *testing.T) {
+	cleaner := &fakeBatchCleaner{}
+	ctx, cancel := context.WithCancel(context.Background())
+	worker := newMessageCleanupWorker(cleaner, time.Now, 10*time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		worker(ctx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for cleaner.messageCalls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("message cleanup worker did not stop")
+	}
+	if cleaner.messageCalls.Load() == 0 {
+		t.Fatal("message cleanup worker did not run")
+	}
 }
 
 func TestBatchCleanupWorkerRunsUntilContextCanceled(t *testing.T) {

@@ -33,6 +33,47 @@ func insertCleanupBatch(t *testing.T, db *Store, id string, userID string, creat
 	}
 }
 
+func TestCleanupExpiredMessagesDeletesOldMessagesAndCopies(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC)
+	insertCleanupUser(t, db, "user-retention")
+	insertCleanupBatch(t, db, "batch-retention", "user-retention", now.Add(-10*24*time.Hour), now.Add(20*24*time.Hour), nil)
+	insertProtocolMailbox(t, db, "mailbox-retention", "batch-retention", "retention@mail.test", now.Add(-10*24*time.Hour))
+	oldCreated := now.Add(-8 * 24 * time.Hour)
+	newCreated := now.Add(-time.Hour)
+	insertProtocolMessage(t, db, "message-old", "batch-retention", "sender@mail.test", []byte("Subject: old\r\n\r\nold"), oldCreated)
+	insertProtocolMessage(t, db, "message-new", "batch-retention", "sender@mail.test", []byte("Subject: new\r\n\r\nnew"), newCreated)
+	insertMailboxMessage(t, db, "mailbox-retention", "message-old", "INBOX", 1, "", oldCreated)
+	insertMailboxMessage(t, db, "mailbox-retention", "message-old", "Sent", 2, "", oldCreated)
+	insertMailboxMessage(t, db, "mailbox-retention", "message-new", "INBOX", 3, "", newCreated)
+
+	deleted, err := db.CleanupExpiredMessages(context.Background(), now.Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	var oldMessages, oldCopies, newMessages, newCopies int
+	for _, check := range []struct {
+		name  string
+		query string
+		dest  *int
+	}{
+		{"old messages", `SELECT COUNT(*) FROM messages WHERE id = 'message-old'`, &oldMessages},
+		{"old copies", `SELECT COUNT(*) FROM mailbox_messages WHERE message_id = 'message-old'`, &oldCopies},
+		{"new messages", `SELECT COUNT(*) FROM messages WHERE id = 'message-new'`, &newMessages},
+		{"new copies", `SELECT COUNT(*) FROM mailbox_messages WHERE message_id = 'message-new'`, &newCopies},
+	} {
+		if err := db.db.QueryRowContext(context.Background(), check.query).Scan(check.dest); err != nil {
+			t.Fatalf("%s: %v", check.name, err)
+		}
+	}
+	if oldMessages != 0 || oldCopies != 0 || newMessages != 1 || newCopies != 1 {
+		t.Fatalf("retention result old=%d/%d new=%d/%d", oldMessages, oldCopies, newMessages, newCopies)
+	}
+}
+
 func TestCleanupExpiredBatchesDeletesExpiredData(t *testing.T) {
 	db := openTestStore(t)
 	now := time.Date(2026, time.August, 2, 0, 0, 0, 0, time.UTC)

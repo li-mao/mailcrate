@@ -43,6 +43,7 @@ type Application struct {
 	smtpMaxConnections int
 	imapMaxConnections int
 	cleanup            func(context.Context)
+	messageCleanup     func(context.Context)
 	reconcile          func(context.Context)
 	metrics            *metrics.Metrics
 	stats              *service.StatsService
@@ -174,6 +175,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		protocolTLS: protocolTLS, smtpMaxConnections: configuration.SMTPMaxConnections,
 		imapMaxConnections: configuration.IMAPMaxConnections,
 		cleanup:            newBatchCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
+		messageCleanup:     newMessageCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
 		reconcile:          newQuotaReconcilerWorker(quotaReconciler, configuration.QuotaReconcileInterval),
 		metrics:            registry, stats: statsService}, nil
 }
@@ -228,6 +230,9 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 	}()
 	if a.cleanup != nil {
 		go a.cleanup(ctx)
+	}
+	if a.messageCleanup != nil {
+		go a.messageCleanup(ctx)
 	}
 	if a.reconcile != nil {
 		go a.reconcile(ctx)
@@ -287,8 +292,12 @@ func rejectSMTPConnection(conn net.Conn) {
 type maintenanceStore interface {
 	CleanupExpiredBatches(context.Context, time.Time, int) (int, error)
 	CleanupExpiredMailboxes(context.Context, time.Time, int) (int, error)
+	CleanupExpiredMessages(context.Context, time.Time) (int, error)
 	PruneAuditEvents(context.Context, time.Time) (int, error)
 }
+
+// messageRetention 固定为 7 天；清理粒度沿用 CLEANUP_INTERVAL（默认 30m）。
+const messageRetention = 168 * time.Hour
 
 // newBatchCleanupWorker 返回一个周期删除过期批次直到上下文取消的函数。
 // 它先立即执行一次，之后按固定间隔执行。
@@ -309,6 +318,24 @@ func newBatchCleanupWorker(cleaner maintenanceStore, now func() time.Time, inter
 			}
 			if _, err := cleaner.PruneAuditEvents(ctx, now().UTC().Add(-90*24*time.Hour)); err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("audit event prune: %v", err)
+			}
+		})
+	}
+}
+
+// newMessageCleanupWorker 每 30 分钟删除早于 168 小时的邮件。每轮只执行一条
+// 带索引的 DELETE；没有过期邮件时，成本仍是一次数据库查询。
+func newMessageCleanupWorker(cleaner maintenanceStore, now func() time.Time, interval time.Duration) func(context.Context) {
+	if now == nil {
+		now = time.Now
+	}
+	if interval <= 0 {
+		interval = 30 * time.Minute
+	}
+	return func(ctx context.Context) {
+		runPeriodically(ctx, interval, func(ctx context.Context) {
+			if _, err := cleaner.CleanupExpiredMessages(ctx, now().UTC().Add(-messageRetention)); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("message cleanup: %v", err)
 			}
 		})
 	}

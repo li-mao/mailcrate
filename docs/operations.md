@@ -163,6 +163,13 @@ SMTP quotas are enforced in Redis with compensation on storage failure and a
 periodic reconciliation worker (`QUOTA_RECONCILE_INTERVAL`, default 30m). Only
 advertise limits that match these enforced values.
 
+Messages are retained for at most 168 hours from `messages.created_at`. A
+separate cleanup worker runs every `CLEANUP_INTERVAL` (default 30m) and deletes
+older message rows; mailbox copies cascade. Effective retention is the earlier
+of batch/mailbox expiry and 7 days, with at most one cleanup interval of delay.
+Each run is one indexed DELETE; query count is fixed, row writes scale with the
+number of expired messages.
+
 ## Audit, Logs, and Alerts
 
 Logs may contain request IDs, UTC timestamps, result categories, latency,

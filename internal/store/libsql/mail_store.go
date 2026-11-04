@@ -463,6 +463,20 @@ func (s *Store) CleanupExpiredBatches(ctx context.Context, now time.Time, limit 
 	return cleaned, nil
 }
 
+// CleanupExpiredMessages 删除早于 cutoff 的邮件及其所有邮箱副本。每轮只有
+// 一条 DELETE，messages.created_at 上的索引负责限定扫描范围。
+func (s *Store) CleanupExpiredMessages(ctx context.Context, cutoff time.Time) (int, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE created_at <= ?`, unixNano(cutoff))
+	if err != nil {
+		return 0, fmt.Errorf("cleanup expired messages: %w", err)
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read expired message cleanup result: %w", err)
+	}
+	return int(deleted), nil
+}
+
 // CleanupExpiredMailboxes 删除仍处于活跃批次中、租期已结束的邮箱。消息行
 // 随邮箱级联删除。
 func (s *Store) CleanupExpiredMailboxes(ctx context.Context, now time.Time, limit int) (int, error) {

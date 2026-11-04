@@ -84,7 +84,9 @@ The complete version, custom-capacity, and redemption rules are defined in
 `ADMIN_STATS_INTERVAL` (default `30m`) controls how often the admin runtime
 panel refreshes its snapshot (Redis/database counts, CPU, disk).
 
-`CLEANUP_INTERVAL` (default `30m`) controls expired batch/mailbox/audit cleanup.
+`CLEANUP_INTERVAL` (default `30m`) controls expired batch/mailbox/audit cleanup
+and the independent 168-hour message-retention cleanup. Message retention is
+fixed at 7 days and is not configurable.
 `QUOTA_RECONCILE_INTERVAL` (default `30m`) controls how often Redis quota
 counters are lowered to database usage after crashes. Raising these intervals
 reduces Turso requests and Upstash commands; lowering them deletes expired data
