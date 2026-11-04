@@ -217,7 +217,6 @@ func (s *Store) DatabaseStats(ctx context.Context) (store.DatabaseStats, error) 
 		{`SELECT COUNT(*) FROM messages`, &stats.Messages},
 		{`SELECT COUNT(*) FROM activation_codes`, &stats.ActivationCodes},
 		{`SELECT COUNT(*) FROM activation_codes WHERE redeemed_at IS NOT NULL`, &stats.RedeemedCodes},
-		{`SELECT COUNT(*) FROM unit_redemptions`, &stats.UnitRedemptions},
 		{`SELECT COUNT(*) FROM audit_events`, &stats.AuditEvents},
 	}
 	for _, entry := range counts {

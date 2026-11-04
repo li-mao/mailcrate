@@ -17,7 +17,7 @@ const statsSnapshot = {
   database: {
     size_bytes: 4096, users: 2, admins: 1, batches: 1, formal_batches: 1,
     trial_batches: 0, mailboxes: 5, messages: 0, activation_codes: 2,
-    redeemed_codes: 1, unit_redemptions: 0, audit_events: 3,
+    redeemed_codes: 1, audit_events: 3,
   },
   runtime: { cpu_percent: 12.5, cores: 4, memory_bytes: 8388608 },
   disk: { total_bytes: 1073741824, used_bytes: 1048576, available_bytes: 1072693248 },

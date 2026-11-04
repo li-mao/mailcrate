@@ -55,12 +55,6 @@ func TestCleanupExpiredBatchesDeletesExpiredData(t *testing.T) {
 	`, expiredCreated); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.exec(context.Background(), `
-		INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, redeemed_at)
-		VALUES ('code-1', ?, 'batch-expired', 'mailbox', ?)
-	`, "user-expired", expiredCreated); err != nil {
-		t.Fatal(err)
-	}
 
 	cleanedAt := now.Add(-24 * time.Hour)
 	cleanedCreated := now.Add(-96 * time.Hour)
@@ -81,7 +75,6 @@ func TestCleanupExpiredBatchesDeletesExpiredData(t *testing.T) {
 		{name: "mailboxes", query: "SELECT COUNT(*) FROM mailboxes WHERE batch_id = 'batch-expired'"},
 		{name: "messages", query: "SELECT COUNT(*) FROM messages WHERE batch_id = 'batch-expired'"},
 		{name: "mailbox_messages", query: "SELECT COUNT(*) FROM mailbox_messages mm JOIN mailboxes mb ON mb.id = mm.mailbox_id WHERE mb.batch_id = 'batch-expired'"},
-		{name: "unit_redemptions", query: "SELECT COUNT(*) FROM unit_redemptions WHERE batch_id = 'batch-expired'"},
 	}
 	for _, assertion := range assertions {
 		var count int

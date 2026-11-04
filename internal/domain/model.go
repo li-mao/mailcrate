@@ -27,14 +27,6 @@ const (
 	ActivationCodeUnit ActivationCodeKind = "unit"
 )
 
-// UnitPurpose 标识已消费单元码授予的容量。
-type UnitPurpose string
-
-const (
-	UnitPurposeMailbox UnitPurpose = "mailbox"
-	UnitPurposeSending UnitPurpose = "sending"
-)
-
 // User 是控制面账号。
 type User struct {
 	ID           string
@@ -47,13 +39,13 @@ type User struct {
 // Batch 是用户邮箱的生命周期容器。正式版固定 1 个邮箱单元；
 // 自定义版使用 MailboxUnits 和 SendingUnits，SendingUnits 是总层数。
 type Batch struct {
-	ID            string
-	UserID        string
-	Kind          BatchKind
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
-	MailboxUnits  int
-	SendingUnits  int
+	ID           string
+	UserID       string
+	Kind         BatchKind
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	MailboxUnits int
+	SendingUnits int
 }
 
 // Mailbox 存储单个协议邮箱的元数据与密码哈希。
@@ -83,21 +75,6 @@ type ActivationCode struct {
 	RedeemedByUserID *string
 	RedeemedAt       *time.Time
 	RedeemedBatchID  *string
-}
-
-// UnitRedemption 记录分配给一个码的单一容量用途。同一次兑换动作中每个已
-// 消费的码共享 RedemptionGroup；StartDate/EndDate 定义租用窗口，Units 为
-// 组大小。
-type UnitRedemption struct {
-	CodeID          string
-	UserID          string
-	BatchID         string
-	Purpose         UnitPurpose
-	RedemptionGroup string
-	StartDate       *string
-	EndDate         *string
-	Units           int
-	RedeemedAt      time.Time
 }
 
 // QuotaPolicy 携带可调优的发件限制。值必须为正；MaxSendingMultiplier 是

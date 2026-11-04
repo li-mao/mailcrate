@@ -83,7 +83,7 @@ Use Turso point-in-time recovery or snapshots for the durable database. For a
 local libSQL deployment, stop writes and use a SQLite-aware snapshot that
 includes sidecar state; a raw copy of an active database file is not accepted.
 Redis contains ephemeral sessions and rate-limit counters and is not the source
-of truth for users, batches, mailboxes, activation codes, or unit redemptions.
+of truth for users, batches, mailboxes, activation codes, or custom capacity.
 
 At least quarterly and before schema changes:
 
@@ -92,13 +92,13 @@ At least quarterly and before schema changes:
 2. Restore into an isolated database and isolated Redis namespace.
 3. Start the exact built artifact against the restore and require readiness.
 4. Verify user and role counts, active-batch uniqueness, batch kinds and expiry,
-   mailbox counts and password metadata, activation-code states, and unit
-   redemptions including their batch, purpose, and target date.
+   mailbox counts and password metadata, activation-code states, and batch
+   mailbox_units/sending_units/expiry.
 5. Confirm each formal batch expires at the start of the eighth Shanghai date
    after covering its activation date and the following six dates.
-6. Exercise login, disposable trial creation, a free formal upgrade, and one unit
-   redemption, then verify that the transaction affected only the intended
-   user and batch.
+6. Exercise login, disposable trial creation, a free formal upgrade, and one
+   formal-to-custom or custom-extension redemption, then verify that the
+   transaction affected only the intended user and batch.
 7. Destroy the isolated restore through the provider's approved process and
    record duration, integrity results, operators, and remediation items.
 
@@ -113,8 +113,8 @@ Turso/Redis credentials, or mail data.
   shared Redis database.
 - Activation-code pepper: changing `ACTIVATION_CODE_PEPPER` makes every
   outstanding unit code unverifiable. Disable or abandon old codes,
-  rotate during a maintenance window, and issue replacements. Already recorded
-  redemptions remain durable.
+  rotate during a maintenance window, and issue replacements. Already consumed
+  codes remain bound to their user and batch.
 - Turso token and Redis credentials: create least-privilege replacements,
   update the deployment secret, roll instances while readiness removes failed
   instances from traffic, verify service behavior, and then revoke old values.
@@ -172,7 +172,7 @@ tokens, email subjects, bodies, raw MIME, headers, recipient lists, attachment
 data, or credential-bearing provider errors.
 
 Audit events are emitted for login success/failure, logout, TOTP changes, code
-generation/disable, formal activation, unit redemption, and mailbox password
+generation/disable, formal activation, custom capacity redemption, and mailbox password
 resets, and are shown in the administrator console; events are pruned after 90
 days. Configuration changes, secret rotation, and restore drills still require
 manual records. Alert rules in `deploy/alerts.yml` cover instance availability,

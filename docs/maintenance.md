@@ -43,9 +43,9 @@
 ## 3. 时区与业务日
 
 - 数据库时间戳一律 UTC（`unixNano`/`fromUnixNano`）。
-- 所有“按天”的业务判断（正式批次 7 天窗口、容量兑换窗口、每日配额）必须
-  经 `internal/shanghai` 的 `Date`/`ParseDate`/`DayStart`/`Covers` 转换，
-  不要在业务层自己写时区逻辑。
+- 所有“按天”的业务判断（正式批次 7 天窗口、自定义版剩余天数、每日配额）
+  必须经 `internal/shanghai` 的 `Date`/`ParseDate`/`DayStart` 转换，不要在
+  业务层自己写时区逻辑。
 - 日历日期是规范 `YYYY-MM-DD` 字符串，字典序即时间序（`Covers` 依赖此
   性质）。
 
@@ -97,8 +97,8 @@
   （`ConsumeCodes`/`rollbackConsumeCodes`）。
 - 清理类删除：按批次原子认领（`DELETE ... WHERE cleaned_at IS NULL`），
   并发实例不会重复清理。
-- `WithTx` 语义：回调返回错误即回滚；只读查询不要包事务（参考
-  `BatchQuota` 用非事务 `Store.ListRedemptions`）。
+- `WithTx` 语义：回调返回错误即回滚；只读查询不要包事务（`BatchQuota`
+  直接读取 `batches.mailbox_units`/`sending_units`，不再依赖兑换记录）。
 
 ## 7. 协议层注意点
 

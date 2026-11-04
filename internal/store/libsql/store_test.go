@@ -427,8 +427,6 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 	cleanedAt := cleanedBatchExpiresAt.Add(5 * time.Minute)
 	plaintext := "preserved-plaintext"
 	formalRedeemedAt := createdAt.Add(time.Hour)
-	unitRedeemedAt := createdAt.Add(2 * time.Hour)
-	sendingRedeemedAt := createdAt.Add(3 * time.Hour)
 	externalIdentityCreatedAt := createdAt.Add(-time.Hour)
 	auditCreatedAt := createdAt.Add(4 * time.Hour)
 	for _, statement := range []struct {
@@ -449,16 +447,8 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 		  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, []any{"mailbox-1", "batch-1", "node-01", "mailbox-1", "mailbox-1@mail.test", "mailbox-hash", plaintext, unixNano(createdAt)}},
 		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
 		  VALUES (?, ?, 'formal', ?, ?, ?, ?)`, []any{"formal-code-1", []byte{1, 2, 3}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(formalRedeemedAt)}},
-		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
-		  VALUES (?, ?, 'unit', ?, ?, ?, ?)`, []any{"unit-code-1", []byte{4, 5, 6}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(unitRedeemedAt)}},
 		{`INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at)
 		  VALUES (?, ?, 'formal', 1, ?)`, []any{"disabled-code-1", []byte{7, 8, 9}, unixNano(createdAt)}},
-		{`INSERT INTO activation_codes (id, code_hash, kind, created_at, expires_at, redeemed_by_user_id, redeemed_at)
-		  VALUES (?, ?, 'unit', ?, ?, ?, ?)`, []any{"sending-code-1", []byte{10, 11, 12}, unixNano(createdAt), unixNano(expiresAt), "user-1", unixNano(sendingRedeemedAt)}},
-		{`INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, redeemed_at)
-		  VALUES (?, ?, ?, 'mailbox', ?)`, []any{"unit-code-1", "user-1", "batch-1", unixNano(unitRedeemedAt)}},
-		{`INSERT INTO unit_redemptions (code_id, user_id, batch_id, purpose, target_date, redeemed_at)
-		  VALUES (?, ?, ?, 'sending', ?, ?)`, []any{"sending-code-1", "user-1", "batch-1", "2026-08-01", unixNano(sendingRedeemedAt)}},
 		{`INSERT INTO audit_events (id, actor_user_id, action, subject_type, subject_id, metadata_json, created_at)
 		  VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{"audit-1", "user-1", "batch.inspect", "batch", "batch-1", `{"source":"migration"}`, unixNano(auditCreatedAt)}},
 	} {
@@ -528,7 +518,7 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 		t.Fatalf("preserved mailbox = %q %q %q %#v %d", localPart, address, mailboxHash, mailboxPlaintext, mailboxCreatedAt)
 	}
 
-	var formalCount, unitCount, disabledCount, redemptionCount, sendingRedemptionCount int
+	var formalCount, disabledCount int
 	if err := database.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM activation_codes
 		WHERE id = 'formal-code-1' AND code_hash = ? AND kind = 'formal' AND expires_at = ?
@@ -538,34 +528,13 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 	}
 	if err := database.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM activation_codes
-		WHERE id = 'unit-code-1' AND code_hash = ? AND kind = 'unit' AND expires_at = ?
-		  AND redeemed_by_user_id = 'user-1' AND redeemed_at = ?
-	`, []byte{4, 5, 6}, unixNano(expiresAt), unixNano(unitRedeemedAt)).Scan(&unitCount); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM activation_codes
 		WHERE id = 'disabled-code-1' AND code_hash = ? AND kind = 'formal' AND disabled = 1
 		  AND created_at = ? AND expires_at IS NULL AND redeemed_by_user_id IS NULL AND redeemed_at IS NULL
 	`, []byte{7, 8, 9}, unixNano(createdAt)).Scan(&disabledCount); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM unit_redemptions
-		WHERE code_id = 'unit-code-1' AND user_id = 'user-1' AND batch_id = 'batch-1'
-		  AND purpose = 'mailbox' AND target_date IS NULL AND redeemed_at = ?
-	`, unixNano(unitRedeemedAt)).Scan(&redemptionCount); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM unit_redemptions
-		WHERE code_id = 'sending-code-1' AND user_id = 'user-1' AND batch_id = 'batch-1'
-		  AND purpose = 'sending' AND target_date = '2026-08-01' AND redeemed_at = ?
-	`, unixNano(sendingRedeemedAt)).Scan(&sendingRedemptionCount); err != nil {
-		t.Fatal(err)
-	}
-	if formalCount != 1 || unitCount != 1 || disabledCount != 1 || redemptionCount != 1 || sendingRedemptionCount != 1 {
-		t.Fatalf("preserved codes/redemptions = formal %d, unit %d, disabled %d, mailbox %d, sending %d", formalCount, unitCount, disabledCount, redemptionCount, sendingRedemptionCount)
+	if formalCount != 1 || disabledCount != 1 {
+		t.Fatalf("preserved codes = formal %d, disabled %d", formalCount, disabledCount)
 	}
 
 	var provider, providerSubject string
@@ -596,15 +565,12 @@ func TestMigration007RemovesNodesWithoutLosingVersion006CapacityData(t *testing.
 	if _, err := database.ExecContext(ctx, `DELETE FROM batches WHERE id = 'batch-1'`); err != nil {
 		t.Fatal(err)
 	}
-	var mailboxes, redemptions int
+	var mailboxes int
 	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM mailboxes WHERE batch_id = 'batch-1'`).Scan(&mailboxes); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM unit_redemptions WHERE batch_id = 'batch-1'`).Scan(&redemptions); err != nil {
-		t.Fatal(err)
-	}
-	if mailboxes != 0 || redemptions != 0 {
-		t.Fatalf("batch cascade left %d mailboxes and %d redemptions", mailboxes, redemptions)
+	if mailboxes != 0 {
+		t.Fatalf("batch cascade left %d mailboxes", mailboxes)
 	}
 	rows, err := database.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
@@ -664,73 +630,6 @@ func TestMailboxPlaintextRoundTripsNullableAndUpdatesAtomically(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestUnitRedemptionConsumesAllCodesAtomically(t *testing.T) {
-	db := openTestStore(t)
-	insertUser(t, db, domain.RoleUser)
-	now := time.Date(2026, time.July, 30, 2, 0, 0, 0, time.UTC)
-	validHash := bytes.Repeat([]byte{1}, sha256.Size)
-	missingHash := bytes.Repeat([]byte{2}, sha256.Size)
-	expiredHash := bytes.Repeat([]byte{3}, sha256.Size)
-	redeemedHash := bytes.Repeat([]byte{4}, sha256.Size)
-	expiredAt := now
-	redeemedBy := "user-1"
-	redeemedAt := now.Add(-time.Minute)
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		for _, code := range []domain.ActivationCode{
-			{ID: "unit-code-1", CodeHash: validHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
-			{ID: "expired-unit-code", CodeHash: expiredHash, Kind: domain.ActivationCodeUnit, CreatedAt: now.Add(-time.Hour), ExpiresAt: &expiredAt},
-			{ID: "redeemed-unit-code", CodeHash: redeemedHash, Kind: domain.ActivationCodeUnit, CreatedAt: now.Add(-time.Hour), RedeemedByUserID: &redeemedBy, RedeemedAt: &redeemedAt},
-		} {
-			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, test := range []struct {
-		hashes [][]byte
-		want   error
-	}{
-		{hashes: [][]byte{validHash, missingHash}, want: store.ErrNotFound},
-		{hashes: [][]byte{validHash, expiredHash}, want: store.ErrNotFound},
-		{hashes: [][]byte{validHash, redeemedHash}, want: store.ErrNotFound},
-		{hashes: [][]byte{validHash, validHash}, want: store.ErrConflict},
-	} {
-		err := db.WithTx(context.Background(), func(tx store.Tx) error {
-			_, err := tx.ConsumeUnitCodes(context.Background(), test.hashes, "user-1", "", now)
-			return err
-		})
-		if !errors.Is(err, test.want) {
-			t.Fatalf("ConsumeUnitCodes(%d hashes) error = %v, want %v", len(test.hashes), err, test.want)
-		}
-		var redeemed bool
-		if err := db.db.QueryRowContext(context.Background(), `
-			SELECT redeemed_at IS NOT NULL FROM activation_codes WHERE id = 'unit-code-1'
-		`).Scan(&redeemed); err != nil {
-			t.Fatal(err)
-		}
-		if redeemed {
-			t.Fatal("valid unit code was consumed by a rejected operation")
-		}
-	}
-
-	var consumed []domain.ActivationCode
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		var err error
-		consumed, err = tx.ConsumeUnitCodes(context.Background(), [][]byte{validHash}, "user-1", "", now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(consumed) != 1 || consumed[0].ID != "unit-code-1" || consumed[0].RedeemedByUserID == nil ||
-		*consumed[0].RedeemedByUserID != "user-1" {
-		t.Fatalf("consumed unit codes = %#v", consumed)
 	}
 }
 
@@ -867,192 +766,6 @@ func TestConsumeUnitCodesRollsBackReadbackFailureWhenCallerCommits(t *testing.T)
 
 	assertActivationCodeUnredeemed(t, db.db, "readback-unit")
 	assertActivationCodeUnredeemed(t, db.db, "after-readback")
-}
-
-func TestUnitRedemptionConcurrentConsumptionHasOneWinner(t *testing.T) {
-	db := openTestStore(t)
-	db.db.SetMaxOpenConns(2)
-	insertUser(t, db, domain.RoleUser)
-	now := time.Date(2026, time.July, 30, 2, 30, 0, 0, time.UTC)
-	hashes := make([][]byte, 32)
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		for index := range hashes {
-			hashes[index] = bytes.Repeat([]byte{byte(index + 1)}, sha256.Size)
-			if err := tx.InsertActivationCode(context.Background(), domain.ActivationCode{
-				ID: fmt.Sprintf("concurrent-unit-%02d", index), CodeHash: hashes[index],
-				Kind: domain.ActivationCodeUnit, CreatedAt: now,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for range 2 {
-		go func() {
-			<-start
-			results <- db.WithTx(context.Background(), func(tx store.Tx) error {
-				_, err := tx.ConsumeUnitCodes(context.Background(), hashes, "user-1", "", now)
-				return err
-			})
-		}()
-	}
-	close(start)
-
-	var successes, rejected int
-	for range 2 {
-		switch err := <-results; {
-		case err == nil:
-			successes++
-		case errors.Is(err, store.ErrNotFound):
-			rejected++
-		default:
-			t.Fatalf("concurrent ConsumeUnitCodes error = %v, want store.ErrNotFound", err)
-		}
-	}
-	if successes != 1 || rejected != 1 {
-		t.Fatalf("concurrent outcomes = %d success, %d rejected; want one each", successes, rejected)
-	}
-
-	var redeemed int
-	if err := db.db.QueryRowContext(context.Background(), `
-		SELECT COUNT(*) FROM activation_codes
-		WHERE kind = 'unit' AND redeemed_by_user_id = 'user-1' AND redeemed_at = ?
-	`, unixNano(now)).Scan(&redeemed); err != nil {
-		t.Fatal(err)
-	}
-	if redeemed != len(hashes) {
-		t.Fatalf("redeemed codes = %d, want %d", redeemed, len(hashes))
-	}
-}
-
-func TestInsertUnitRedemptionRejectsInvalidWindowsAndGroups(t *testing.T) {
-	db := openTestStore(t)
-	user := insertUser(t, db, domain.RoleUser)
-	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
-	now := time.Date(2026, time.July, 30, 3, 0, 0, 0, time.UTC)
-	start := "2026-07-30"
-	end := "2026-08-01"
-	redemption := domain.UnitRedemption{
-		CodeID: "code-1", UserID: user.ID, BatchID: "batch-1",
-		Purpose: domain.UnitPurposeSending, RedemptionGroup: "group-1",
-		StartDate: &start, EndDate: &end, Units: 1, RedeemedAt: now,
-	}
-	for _, mutate := range []func(*domain.UnitRedemption){
-		func(r *domain.UnitRedemption) { r.RedemptionGroup = "" },
-		func(r *domain.UnitRedemption) { r.Units = 0 },
-		func(r *domain.UnitRedemption) { bad := "not-a-date"; r.StartDate = &bad },
-		func(r *domain.UnitRedemption) { r.EndDate = nil },
-	} {
-		broken := redemption
-		mutate(&broken)
-		err := db.WithTx(context.Background(), func(tx store.Tx) error {
-			return tx.InsertUnitRedemption(context.Background(), broken)
-		})
-		if !errors.Is(err, store.ErrConflict) {
-			t.Fatalf("InsertUnitRedemption(%#v) error = %v, want ErrConflict", broken, err)
-		}
-	}
-}
-
-func TestUnitRedemptionRequiresConsumedUnitCode(t *testing.T) {
-	db := openTestStore(t)
-	user := insertUser(t, db, domain.RoleUser)
-	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
-	now := time.Date(2026, time.July, 30, 3, 30, 0, 0, time.UTC)
-	if err := db.exec(context.Background(), `
-		INSERT INTO users (id, username, password_hash, role, created_at)
-		VALUES ('user-2', 'user-2', 'hash', 'user', ?)
-	`, now); err != nil {
-		t.Fatal(err)
-	}
-
-	unusedHash := bytes.Repeat([]byte{1}, sha256.Size)
-	otherUserHash := bytes.Repeat([]byte{2}, sha256.Size)
-	eligibleHash := bytes.Repeat([]byte{3}, sha256.Size)
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		for _, code := range []domain.ActivationCode{
-			{ID: "unused-unit-redemption-code", CodeHash: unusedHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
-			{ID: "other-user-redemption-code", CodeHash: otherUserHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
-			{ID: "eligible-redemption-code", CodeHash: eligibleHash, Kind: domain.ActivationCodeUnit, CreatedAt: now},
-		} {
-			if err := tx.InsertActivationCode(context.Background(), code); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{otherUserHash}, "user-2", "", now); err != nil {
-			return err
-		}
-		_, err := tx.ConsumeUnitCodes(context.Background(), [][]byte{eligibleHash}, user.ID, "", now)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	start := "2026-07-30"
-	end := "2026-08-01"
-	for _, test := range []struct {
-		name   string
-		codeID string
-	}{
-		{name: "unused unit", codeID: "unused-unit-redemption-code"},
-		{name: "other user", codeID: "other-user-redemption-code"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := db.WithTx(context.Background(), func(tx store.Tx) error {
-				return tx.InsertUnitRedemption(context.Background(), domain.UnitRedemption{
-					CodeID: test.codeID, UserID: user.ID, BatchID: "batch-1",
-					Purpose: domain.UnitPurposeMailbox, RedemptionGroup: "group-1",
-					StartDate: &start, EndDate: &end, Units: 1, RedeemedAt: now,
-				})
-			})
-			if !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("ineligible %q code %q error = %v, want ErrNotFound", "mailbox", test.codeID, err)
-			}
-		})
-	}
-
-	redemption := domain.UnitRedemption{
-		CodeID: "eligible-redemption-code", UserID: user.ID, BatchID: "batch-1",
-		Purpose: domain.UnitPurposeMailbox, RedemptionGroup: "group-2",
-		StartDate: &start, EndDate: &end, Units: 1, RedeemedAt: now,
-	}
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		return tx.InsertUnitRedemption(context.Background(), redemption)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		return tx.InsertUnitRedemption(context.Background(), redemption)
-	}); err == nil {
-		t.Fatal("recorded duplicate unit redemption")
-	}
-}
-
-func TestInsertUnitRedemptionRejectsNonCanonicalWindows(t *testing.T) {
-	db := openTestStore(t)
-	user := insertUser(t, db, domain.RoleUser)
-	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
-	now := time.Date(2026, time.July, 30, 3, 45, 0, 0, time.UTC)
-	end := "2026-08-01"
-	for index, startDate := range []string{"2026-8-1", "2026-02-30", ""} {
-		t.Run(fmt.Sprintf("date_%d", index), func(t *testing.T) {
-			err := db.WithTx(context.Background(), func(tx store.Tx) error {
-				return tx.InsertUnitRedemption(context.Background(), domain.UnitRedemption{
-					CodeID: "unused-code", UserID: user.ID, BatchID: "batch-1",
-					Purpose: domain.UnitPurposeSending, RedemptionGroup: "group-1",
-					StartDate: &startDate, EndDate: &end, Units: 1, RedeemedAt: now,
-				})
-			})
-			if !errors.Is(err, store.ErrConflict) {
-				t.Fatalf("InsertUnitRedemption(%q) error = %v, want store.ErrConflict", startDate, err)
-			}
-		})
-	}
 }
 
 func TestInsertActivationCodePersistsOnlyDigestAndMetadata(t *testing.T) {
@@ -1580,46 +1293,6 @@ func insertBatch(db *Store, id, userID string, kind domain.BatchKind) error {
 	`, id, userID, kind, createdAt, createdAt.Add(24*time.Hour))
 }
 
-func TestInsertAndListRedemptions(t *testing.T) {
-	db := openTestStore(t)
-	user := insertUser(t, db, domain.RoleUser)
-	insertActiveBatch(t, db, user.ID, domain.BatchFormal)
-	if err := db.exec(context.Background(), `
-		INSERT INTO activation_codes (id, code_hash, kind, disabled, created_at, redeemed_by_user_id, redeemed_at)
-		VALUES ('code-1', x'01', 'unit', 0, ?, ?, ?)
-	`, time.Date(2026, time.July, 26, 0, 0, 0, 0, time.UTC), user.ID,
-		time.Date(2026, time.July, 26, 1, 0, 0, 0, time.UTC)); err != nil {
-		t.Fatal(err)
-	}
-	start := "2026-08-10"
-	end := "2026-08-12"
-	group := "group-1"
-	redemption := domain.UnitRedemption{
-		CodeID: "code-1", UserID: user.ID, BatchID: "batch-1",
-		Purpose: domain.UnitPurposeSending, RedemptionGroup: group,
-		StartDate: &start, EndDate: &end, Units: 1,
-		RedeemedAt: time.Date(2026, time.July, 26, 1, 0, 0, 0, time.UTC),
-	}
-	err := db.WithTx(context.Background(), func(tx store.Tx) error {
-		return tx.InsertUnitRedemption(context.Background(), redemption)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []domain.UnitRedemption
-	err = db.WithTx(context.Background(), func(tx store.Tx) error {
-		var listErr error
-		got, listErr = tx.ListRedemptions(context.Background(), "batch-1")
-		return listErr
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].RedemptionGroup != group || got[0].Units != 1 {
-		t.Fatalf("redemptions = %#v", got)
-	}
-}
-
 func TestLookupMailboxRejectsExpiredMailbox(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)
@@ -1697,7 +1370,7 @@ func TestDatabaseStatsCountsRowsAndReportsSize(t *testing.T) {
 	if stats.Users != 1 || stats.Admins != 0 || stats.Batches != 1 || stats.FormalBatches != 1 || stats.TrialBatches != 0 {
 		t.Fatalf("user/batch counts = %#v", stats)
 	}
-	if stats.Mailboxes != 0 || stats.Messages != 0 || stats.ActivationCodes != 0 || stats.RedeemedCodes != 0 || stats.UnitRedemptions != 0 || stats.AuditEvents != 0 {
+	if stats.Mailboxes != 0 || stats.Messages != 0 || stats.ActivationCodes != 0 || stats.RedeemedCodes != 0 || stats.AuditEvents != 0 {
 		t.Fatalf("unexpected non-zero counts = %#v", stats)
 	}
 	if stats.SizeBytes <= 0 {

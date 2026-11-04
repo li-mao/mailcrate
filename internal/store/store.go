@@ -51,7 +51,6 @@ type DatabaseStats struct {
 	Messages        int64 `json:"messages"`
 	ActivationCodes int64 `json:"activation_codes"`
 	RedeemedCodes   int64 `json:"redeemed_codes"`
-	UnitRedemptions int64 `json:"unit_redemptions"`
 	AuditEvents     int64 `json:"audit_events"`
 }
 
@@ -90,7 +89,4 @@ type Tx interface {
 	InsertActivationCode(context.Context, domain.ActivationCode) error
 	DisableActivationCode(context.Context, string) error
 	ConsumeUnitCodes(context.Context, [][]byte, string, string, time.Time) ([]domain.ActivationCode, error)
-	InsertUnitRedemption(context.Context, domain.UnitRedemption) error
-	ListRedemptions(context.Context, string) ([]domain.UnitRedemption, error)
-	UpdateBatchExpiry(context.Context, string, time.Time) error
 }

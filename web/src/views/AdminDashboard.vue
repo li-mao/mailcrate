@@ -29,7 +29,7 @@ interface AdminStats {
   database: {
     size_bytes: number; users: number; admins: number; batches: number;
     formal_batches: number; trial_batches: number; mailboxes: number; messages: number;
-    activation_codes: number; redeemed_codes: number; unit_redemptions: number; audit_events: number
+    activation_codes: number; redeemed_codes: number; audit_events: number
   }
   runtime: { cpu_percent: number; cores: number; memory_bytes: number }
   disk: { total_bytes: number; used_bytes: number; available_bytes: number }

@@ -13,7 +13,6 @@ import (
 	"github.com/limao/mailcrate/internal/domain"
 	mailservice "github.com/limao/mailcrate/internal/mail"
 	"github.com/limao/mailcrate/internal/protocol/imapserver"
-	"github.com/limao/mailcrate/internal/shanghai"
 	"github.com/limao/mailcrate/internal/store"
 )
 
@@ -404,24 +403,6 @@ func (s *Store) BatchQuota(ctx context.Context, batchID string, now time.Time) (
 		quota.MailboxUnits = 1
 	}
 	return quota, nil
-}
-
-// activeUnits 汇总窗口覆盖指定上海日历日的、去重后的 redemption 组的单元
-// 数。日历字符串按字典序比较，因此无需逐行做时区转换。
-func activeUnits(redemptions []domain.UnitRedemption, today string, purpose domain.UnitPurpose) int {
-	units := 0
-	seen := make(map[string]bool)
-	for _, redemption := range redemptions {
-		if redemption.Purpose != purpose || redemption.StartDate == nil || redemption.EndDate == nil ||
-			seen[redemption.RedemptionGroup] {
-			continue
-		}
-		seen[redemption.RedemptionGroup] = true
-		if shanghai.Covers(today, *redemption.StartDate, *redemption.EndDate) {
-			units += redemption.Units
-		}
-	}
-	return units
 }
 
 // CleanupExpiredBatches 删除已过期且未清理的批次及其级联数据，返回清理

@@ -2,7 +2,7 @@ import type { BatchView, DailyQuotaView } from '../domain/batch'
 
 const mailboxesPerUnit = 5
 const unitPriceUSD = 0.5
-const maxRentalDays = 30
+const maxRemainingDays = 30
 const maxMailboxUnits = 99
 const maxMailboxes = 500
 const maxSendingUnits = 2
@@ -76,8 +76,8 @@ export function capacityQuote(
 
   if (!capacity) return fail('当前批次不支持容量兑换')
   if (batch.kind !== 'formal' && !isCustom) return fail('当前批次类型不支持容量兑换')
-  if (!Number.isInteger(days) || days < 1 || days > maxRentalDays) {
-    return fail(`剩余天数必须为 1 到 ${maxRentalDays}`)
+  if (!Number.isInteger(days) || days < 1 || days > maxRemainingDays) {
+    return fail(`剩余天数必须为 1 到 ${maxRemainingDays}`)
   }
   if (!Number.isInteger(mailboxUnits) || mailboxUnits < 1 || mailboxUnits > maxMailboxUnits) {
     return fail(`邮箱单元必须为 1 到 ${maxMailboxUnits}`)

@@ -231,28 +231,3 @@ func (t transaction) DeleteBatchData(ctx context.Context, batchID string) error 
 	}
 	return nil
 }
-
-func (t transaction) UpdateBatchExpiry(ctx context.Context, batchID string, expiresAt time.Time) error {
-	result, err := t.tx.ExecContext(ctx, `
-		UPDATE batches SET expires_at = ? WHERE id = ? AND cleaned_at IS NULL
-	`, unixNano(expiresAt), batchID)
-	if err != nil {
-		return fmt.Errorf("update batch expiry: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read update batch expiry result: %w", err)
-	}
-	if changed == 0 {
-		return store.ErrNotFound
-	}
-	return nil
-}
-
-func canonicalTargetDate(value *string) bool {
-	if value == nil {
-		return false
-	}
-	parsed, err := time.Parse("2006-01-02", *value)
-	return err == nil && parsed.Format("2006-01-02") == *value
-}

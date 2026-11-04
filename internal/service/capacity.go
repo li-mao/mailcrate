@@ -24,7 +24,6 @@ const (
 	maxMailboxUnits = 99
 	maxMailboxes    = 500
 	maxCustomDays   = 30
-	maxRentalDays   = 30
 	customMaxCodes  = 99 * 2 * 30
 )
 
