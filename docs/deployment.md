@@ -86,11 +86,13 @@ GITHUB_CLIENT_SECRET=<client-secret>
 ## 日常升级
 
 本地一条命令完成构建、打包、本地冒烟并上传（需先导出 `DEPLOY_USER` 与
-`DEPLOY_HOST`，可选 `DEPLOY_PORT`/`DEPLOY_STAGE`）：
+`DEPLOY_HOST`，可选 `DEPLOY_PORT`/`DEPLOY_STAGE`/`SSH_OPTS`）：
 
 ```sh
 export DEPLOY_USER=<user>
 export DEPLOY_HOST=<host>
+export DEPLOY_PORT=<ssh-port>          # 默认 22；本服务器使用 9922
+# 本机 ssh_config 异常时可用：export SSH_OPTS="-F /dev/null"
 make deploy
 ```
 
@@ -157,6 +159,11 @@ PROTOCOL_TLS_KEY=/etc/letsencrypt/live/mailcrate.dev/privkey.pem
 
 续期后需要重启应用加载新证书；`deploy/setup.sh` 已配置 renew hook，
 它会先恢复证书文件权限，再重启 `mailcrate`、`caddy`（及本地 Redis）。
+
+由于证书由 certbot 的 standalone 模式续期，续期时 80 端口必须空闲：
+`deploy/setup.sh` 会向 `/etc/letsencrypt/renewal/mailcrate.dev.conf` 写入
+`pre_hook = systemctl stop caddy` 和 `post_hook = systemctl start caddy`，
+续期前暂停 Caddy、完成后恢复。不要再让其他常驻进程占用 80 端口。
 
 ## Caddy（Web 反代）
 

@@ -46,6 +46,8 @@ Wants=network-online.target
 
 [Service]
 Type=notify
+Environment=HOME=/var/lib/caddy
+StateDirectory=caddy
 ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
 ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile
 LimitNOFILE=1048576
@@ -63,6 +65,8 @@ EOF
 fi
 
 # 3. Certificate via HTTP-01 (port 80 must be free and DNS must point here)
+# The service user must exist before certificate permissions are adjusted.
+id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" "$APP_USER"
 if [[ ! -d /etc/letsencrypt/live/$DOMAIN ]]; then
   certbot certonly --standalone --non-interactive --agree-tos -m me@devbug.site \
     -d "$DOMAIN" -d "smtp.$DOMAIN" -d "imap.$DOMAIN"
@@ -74,6 +78,13 @@ chgrp "$APP_USER" "/etc/letsencrypt/archive/$DOMAIN"
 chmod 750 "/etc/letsencrypt/archive/$DOMAIN"
 chgrp "$APP_USER" /etc/letsencrypt/archive/$DOMAIN/*.pem
 chmod 640 /etc/letsencrypt/archive/$DOMAIN/*.pem
+
+# certbot uses the standalone plugin, so Caddy must release port 80 during renewal.
+RENEWAL_CONF="/etc/letsencrypt/renewal/$DOMAIN.conf"
+if [[ -f "$RENEWAL_CONF" ]] && ! grep -q '^pre_hook' "$RENEWAL_CONF"; then
+  sed -i '/^\[renewalparams\]/a pre_hook = systemctl stop caddy\npost_hook = systemctl start caddy' "$RENEWAL_CONF"
+fi
+
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/mailcrate.sh <<'EOF'
 #!/usr/bin/env bash
@@ -106,7 +117,6 @@ EOF
 fi
 
 # 5. App layout
-id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP_DIR" "$APP_USER"
 mkdir -p "$APP_DIR/releases"
 rm -rf "$APP_DIR/releases/$RELEASE"
 cp -r "$RELEASE_DIR" "$APP_DIR/releases/"

@@ -9,6 +9,7 @@ DEPLOY_USER="${DEPLOY_USER:-}"
 DEPLOY_HOST="${DEPLOY_HOST:-}"
 DEPLOY_PORT="${DEPLOY_PORT:-22}"
 DEPLOY_STAGE="${DEPLOY_STAGE:-mailcrate/stage}"
+SSH_OPTS="${SSH_OPTS:-}"
 SMOKE_HTTP_PORT="${SMOKE_HTTP_PORT:-18080}"
 SMOKE_SMTP_PORT="${SMOKE_SMTP_PORT:-12525}"
 SMOKE_IMAP_PORT="${SMOKE_IMAP_PORT:-11143}"
@@ -136,18 +137,18 @@ else
   require_var DEPLOY_USER "$DEPLOY_USER"
   require_var DEPLOY_HOST "$DEPLOY_HOST"
   SSH_TARGET="$DEPLOY_USER@$DEPLOY_HOST"
-  run ssh -p "$DEPLOY_PORT" "$SSH_TARGET" "mkdir -p ~/$DEPLOY_STAGE/$VER"
+  run ssh $SSH_OPTS -p "$DEPLOY_PORT" "$SSH_TARGET" "mkdir -p ~/$DEPLOY_STAGE/$VER"
   remote_rsync=0
   if command -v rsync >/dev/null 2>&1 && [[ $DRY_RUN -eq 0 ]] \
-    && ssh -p "$DEPLOY_PORT" "$SSH_TARGET" 'command -v rsync >/dev/null 2>&1' 2>/dev/null; then
+    && ssh $SSH_OPTS -p "$DEPLOY_PORT" "$SSH_TARGET" 'command -v rsync >/dev/null 2>&1' 2>/dev/null; then
     remote_rsync=1
   elif command -v rsync >/dev/null 2>&1 && [[ $DRY_RUN -eq 1 ]]; then
     remote_rsync=1
   fi
   if [[ $remote_rsync -eq 1 ]]; then
-    run rsync -az -e "ssh -p $DEPLOY_PORT" "$PKG/" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
+    run rsync -az -e "ssh $SSH_OPTS -p $DEPLOY_PORT" "$PKG/" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
   else
-    run scp -C -P "$DEPLOY_PORT" -r "$PKG/mailcrate" "$PKG/web" "$PKG/prod.sh" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
+    run scp $SSH_OPTS -C -P "$DEPLOY_PORT" -r "$PKG/mailcrate" "$PKG/web" "$PKG/prod.sh" "$SSH_TARGET:~/$DEPLOY_STAGE/$VER/"
     echo "note: rsync unavailable on the remote host; fell back to scp" >&2
   fi
 fi
@@ -155,6 +156,6 @@ fi
 echo
 echo "=== next step on the server ==="
 if [[ -n "$SSH_TARGET" ]]; then
-  echo "ssh -p $DEPLOY_PORT $SSH_TARGET"
+  echo "ssh $SSH_OPTS -p $DEPLOY_PORT $SSH_TARGET"
 fi
 echo "sudo bash ~/$DEPLOY_STAGE/$VER/prod.sh"
