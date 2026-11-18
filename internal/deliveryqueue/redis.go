@@ -38,10 +38,23 @@ type RedisQueue struct {
 }
 
 func NewRedis(client *goredis.Client) *RedisQueue {
+	options := *client.Options()
+	// XREADGROUP uses a long block. Use a dedicated client so the shared cache
+	// client keeps its short read timeout for latency-sensitive commands.
+	options.ReadTimeout = 35 * time.Second
+	options.WriteTimeout = 5 * time.Second
 	return &RedisQueue{
-		client: client, stream: DefaultStream, group: DefaultGroup,
+		client: goredis.NewClient(&options), stream: DefaultStream, group: DefaultGroup,
 		consumer: "worker-1", dlq: DefaultDLQ,
 	}
+}
+
+// Close releases the queue's dedicated Redis connections.
+func (q *RedisQueue) Close() error {
+	if q == nil || q.client == nil {
+		return nil
+	}
+	return q.client.Close()
 }
 
 func (q *RedisQueue) Enqueue(ctx context.Context, job Job) error {
@@ -81,9 +94,10 @@ func (q *RedisQueue) Consume(ctx context.Context, handler Handler) error {
 		}
 		result, err := q.client.XReadGroup(ctx, &goredis.XReadGroupArgs{
 			Group: q.group, Consumer: q.consumer,
-			Streams: []string{q.stream, ">"}, Count: 1, Block: 2 * time.Second,
+			Streams: []string{q.stream, ">"}, Count: 1, Block: 30 * time.Second,
 		}).Result()
 		if errors.Is(err, goredis.Nil) {
+			q.reclaimPending(ctx, handler)
 			continue
 		}
 		if err != nil {
@@ -99,6 +113,22 @@ func (q *RedisQueue) Consume(ctx context.Context, handler Handler) error {
 				q.process(ctx, message, handler)
 			}
 		}
+	}
+}
+
+func (q *RedisQueue) reclaimPending(ctx context.Context, handler Handler) {
+	result, _, err := q.client.XAutoClaim(ctx, &goredis.XAutoClaimArgs{
+		Stream: q.stream, Group: q.group, Consumer: q.consumer,
+		MinIdle: 60 * time.Second, Start: "0-0", Count: 10,
+	}).Result()
+	if err != nil {
+		if !errors.Is(err, goredis.Nil) && ctx.Err() == nil {
+			log.Printf("delivery queue reclaim: %v", err)
+		}
+		return
+	}
+	for _, message := range result {
+		q.process(ctx, message, handler)
 	}
 }
 

@@ -100,8 +100,8 @@
   （`ConsumeCodes`/`rollbackConsumeCodes`）。
 - SMTP 异步队列（可选）：`DELIVERY_QUEUE_ENABLED=true` 时写 Redis Stream
   `mailcrate:delivery`，单 Worker 落库；上限 10,000、重试 3 次、DLQ
-  `mailcrate:delivery:dlq`。最小版本不会自动 `XAUTOCLAIM`，Worker 崩溃后
-  pending 消息需人工处理。
+  `mailcrate:delivery:dlq`。Worker 使用 30 秒长阻塞和独立 35 秒读超时；
+  每轮空闲会用 `XAUTOCLAIM` 恢复超过 60 秒的 pending 消息。
 - 数据库连接池：`MaxOpenConns=16`（并发上限，非预打开）、`MaxIdleConns=4`、
   空闲 5 分钟回收、最长生命周期 30 分钟；管理面板显示连接/等待统计。
 - 认证并发闸门：Web 登录与 SMTP/IMAP 密码校验共享一个

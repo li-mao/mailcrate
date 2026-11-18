@@ -47,6 +47,7 @@ type Application struct {
 	cleanup            func(context.Context)
 	messageCleanup     func(context.Context)
 	deliveryWorker     func(context.Context)
+	deliveryQueue      *deliveryqueue.RedisQueue
 	reconcile          func(context.Context)
 	metrics            *metrics.Metrics
 	stats              *service.StatsService
@@ -147,8 +148,10 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	}
 	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy, authGate)
 	var deliveryWorker func(context.Context)
+	var deliveryQueue *deliveryqueue.RedisQueue
 	if configuration.DeliveryQueueEnabled {
 		queue := deliveryqueue.NewRedis(sessionCache.Client())
+		deliveryQueue = queue
 		mailService.WithDeliveryQueue(queue)
 		deliveryWorker = func(ctx context.Context) {
 			if err := queue.Consume(ctx, mailService.ProcessQueuedDelivery); err != nil && !errors.Is(err, context.Canceled) {
@@ -191,6 +194,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		cleanup:            newBatchCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
 		messageCleanup:     newMessageCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
 		deliveryWorker:     deliveryWorker,
+		deliveryQueue:      deliveryQueue,
 		reconcile:          newQuotaReconcilerWorker(quotaReconciler, configuration.QuotaReconcileInterval),
 		metrics:            registry, stats: statsService}, nil
 }
@@ -491,6 +495,11 @@ func (a *Application) Close() error {
 		}
 		if err := a.database.Close(); err != nil {
 			result = append(result, errors.New("database shutdown failed"))
+		}
+		if a.deliveryQueue != nil {
+			if err := a.deliveryQueue.Close(); err != nil {
+				result = append(result, errors.New("delivery queue shutdown failed"))
+			}
 		}
 		if err := a.cache.Close(); err != nil {
 			result = append(result, errors.New("cache shutdown failed"))

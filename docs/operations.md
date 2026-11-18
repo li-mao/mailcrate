@@ -178,9 +178,9 @@ returns 250. A single worker consumes the stream and persists to Turso.
 - Retries: 3 after the first attempt; terminal failures go to
   `mailcrate:delivery:dlq` and release the reserved quota.
 - `delivery_id` makes retries idempotent at the `messages.id` level.
-- The minimal version does not run `XAUTOCLAIM`; a worker crash can leave a
-  message pending in the consumer group. Inspect `XPENDING` and recover it
-  manually before relying on this in production.
+- A 30-second long block is used for the worker; the dedicated queue client
+  has a 35-second read timeout. Pending entries older than 60 seconds are
+  recovered with `XAUTOCLAIM` on the next idle cycle.
 - MySQL/Turso remains the single writer; the queue improves SMTP response time
   and burst absorption, not write throughput.
 

@@ -16,7 +16,9 @@ func newQueueTest(t *testing.T) (*RedisQueue, *miniredis.Miniredis) {
 	server := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
-	return NewRedis(client), server
+	queue := NewRedis(client)
+	t.Cleanup(func() { _ = queue.Close() })
+	return queue, server
 }
 
 func TestEnqueueRejectsWhenFull(t *testing.T) {
