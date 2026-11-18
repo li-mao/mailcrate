@@ -44,9 +44,10 @@ SMTP/IMAP 流程，改动协议相关代码后务必跑 `go test ./tests/interop
 1. [docs/capacity-model.md](docs/capacity-model.md) —— 试用/正式/自定义版、容量与兑换码的权威业务口径。
 2. [docs/development.md](docs/development.md) —— 开发、配置、迁移与测试说明。
 3. [docs/deployment.md](docs/deployment.md) —— 生产部署：DNS、证书、Caddy、systemd、扩容。
-4. [docs/operations.md](docs/operations.md) —— 运维手册：备份恢复、密钥轮换、容量与审计约定。
-5. [docs/monitoring.md](docs/monitoring.md) —— `/metrics` 指标、Prometheus、告警规则。
-6. [docs/maintenance.md](docs/maintenance.md) —— 维护手册：分层、迁移、配额、安全、测试与发布速查。
+4. [docs/horizontal-scaling.md](docs/horizontal-scaling.md) —— 多实例、负载均衡、数据库写入与扩容路线。
+5. [docs/operations.md](docs/operations.md) —— 运维手册：备份恢复、密钥轮换、容量与审计约定。
+6. [docs/monitoring.md](docs/monitoring.md) —— `/metrics` 指标、Prometheus、告警规则。
+7. [docs/maintenance.md](docs/maintenance.md) —— 维护手册：分层、迁移、配额、安全、测试与发布速查。
 
 ## 维护说明
 
