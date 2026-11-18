@@ -345,7 +345,57 @@ Turso 特性：
 - 故障注入：Worker 崩溃、Redis 重试、Turso busy；
 - 回滚验证。
 
-## 12. 推荐路线
+## 12. 150 账户测试配置
+
+当前生产已设置：
+
+```text
+SMTP_MAX_CONNECTIONS=64
+IMAP_MAX_CONNECTIONS=256
+```
+
+配置是连接准入上限，不会在启动时预打开连接；实际资源按真实连接数消耗。
+认证闸门仍为每实例 4 并发，数据库连接池仍为 16/4。
+
+Thunderbird 侧每个账户需要把 IMAP 缓存连接限制为 1：
+
+1. 设置 → 常规 → 配置编辑器（Config Editor）；
+2. 搜索 `mail.server.server` 和 `max_cached_connections`；
+3. 对每个测试账户设置：
+
+```text
+mail.server.serverN.max_cached_connections = 1
+```
+
+4. 也可以在创建账户前设置全局默认：
+
+```text
+mail.imap.max_cached_conns = 1
+```
+
+5. 重启 Thunderbird。
+
+测试节奏：
+
+```text
+150 个账户
+约 10 个/分钟
+15 分钟铺开
+```
+
+目标观察：
+
+- IMAP 连接被拒次数为 0；
+- 登录 p95、连接建立时间；
+- 内存/CPU、Swap；
+- 数据库连接池 wait；
+- Thunderbird 实际连接数不超过 256。
+
+如果 150 个账户全部保持在线，应看到约 150 条 IMAP 连接；如果客户端仍缓存
+多条连接，先检查每账户 `max_cached_connections` 是否生效，而不是继续盲目
+提高服务端上限。
+
+## 13. 推荐路线
 
 ```text
 现在：单实例，8 并发，2C/2GB
