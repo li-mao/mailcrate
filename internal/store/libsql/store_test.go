@@ -20,6 +20,17 @@ import (
 )
 
 // 若部分活跃批次索引被移除，此测试将失败。
+func TestOpenConfiguresBoundedConnectionPool(t *testing.T) {
+	db := openTestStore(t)
+	stats := db.db.Stats()
+	if stats.MaxOpenConnections != maxOpenConnections {
+		t.Fatalf("MaxOpenConnections = %d, want %d", stats.MaxOpenConnections, maxOpenConnections)
+	}
+	if stats.OpenConnections > maxIdleConnections {
+		t.Fatalf("OpenConnections = %d, want at most %d at idle", stats.OpenConnections, maxIdleConnections)
+	}
+}
+
 func TestDatabaseEnforcesOneActiveBatchPerUser(t *testing.T) {
 	db := openTestStore(t)
 	user := insertUser(t, db, domain.RoleUser)

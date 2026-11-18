@@ -159,6 +159,11 @@ The authoritative business rules are in
 - Expired batches are unavailable and cannot be restored; the cleanup worker
   permanently deletes them and their messages.
 
+The database client pool is capped at 16 open connections and 4 idle
+connections; `MaxOpenConns` is a ceiling, not a pre-opened count. The admin
+runtime panel shows open/max/idle/wait counts. SQLite/Turso still permits only
+one writer, which is serialized in the mail delivery path.
+
 SMTP quotas are enforced in Redis with compensation on storage failure and a
 periodic reconciliation worker (`QUOTA_RECONCILE_INTERVAL`, default 30m). Only
 advertise limits that match these enforced values.

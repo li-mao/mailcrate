@@ -52,6 +52,13 @@ type DatabaseStats struct {
 	ActivationCodes int64 `json:"activation_codes"`
 	RedeemedCodes   int64 `json:"redeemed_codes"`
 	AuditEvents     int64 `json:"audit_events"`
+
+	MaxOpenConnections int64 `json:"max_open_connections"`
+	OpenConnections    int64 `json:"open_connections"`
+	InUseConnections   int64 `json:"in_use_connections"`
+	IdleConnections    int64 `json:"idle_connections"`
+	WaitCount          int64 `json:"wait_count"`
+	WaitDurationMS     int64 `json:"wait_duration_ms"`
 }
 
 // Store 在一个数据库事务中执行函数。

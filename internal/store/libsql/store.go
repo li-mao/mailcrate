@@ -21,6 +21,13 @@ type Store struct {
 	db *sql.DB
 }
 
+// 连接池上限是并发上限，不是预打开数量。单用户空闲时通常只有 1 条连接；
+// 最多保留 4 条空闲连接，高并发时最多打开 16 条。
+const (
+	maxOpenConnections = 16
+	maxIdleConnections = 4
+)
+
 var _ store.Store = (*Store)(nil)
 
 // Open 连接 databaseURL，应用全部迁移后返回存储实例。authToken 仅用于远程
@@ -36,6 +43,10 @@ func Open(ctx context.Context, databaseURL, authToken string) (*Store, error) {
 	}
 	local := strings.HasPrefix(databaseURL, "file:")
 	db := sql.OpenDB(foreignKeyConnector{Connector: connector, local: local})
+	db.SetMaxOpenConns(maxOpenConnections)
+	db.SetMaxIdleConns(maxIdleConnections)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetConnMaxLifetime(30 * time.Minute)
 	if err := Migrate(ctx, db, local); err != nil {
 		db.Close()
 		return nil, err

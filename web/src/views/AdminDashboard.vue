@@ -29,7 +29,10 @@ interface AdminStats {
   database: {
     size_bytes: number; users: number; admins: number; batches: number;
     formal_batches: number; trial_batches: number; mailboxes: number; messages: number;
-    activation_codes: number; redeemed_codes: number; audit_events: number
+    activation_codes: number; redeemed_codes: number; audit_events: number;
+    max_open_connections?: number; open_connections?: number;
+    in_use_connections?: number; idle_connections?: number;
+    wait_count?: number; wait_duration_ms?: number
   }
   runtime: { cpu_percent: number; cores: number; memory_bytes: number }
   disk: { total_bytes: number; used_bytes: number; available_bytes: number }
@@ -312,7 +315,7 @@ onMounted(async () => {
             <div class="stats-card"><span>CPU</span><strong>{{ stats.runtime.cpu_percent.toFixed(1) }}%</strong><small>{{ stats.runtime.cores }} 核 / 进程内存 {{ formatBytes(stats.runtime.memory_bytes) }}</small></div>
             <div class="stats-card"><span>Redis</span><strong>{{ formatBytes(stats.redis.used_memory_bytes) }}</strong><small>{{ stats.redis.keys }} 键 / {{ stats.redis.connected_clients }} 连接</small></div>
             <div class="stats-card"><span>磁盘</span><strong>{{ formatBytes(stats.disk.used_bytes) }} 已用</strong><small>可用 {{ formatBytes(stats.disk.available_bytes) }} / 共 {{ formatBytes(stats.disk.total_bytes) }}</small></div>
-            <div class="stats-card"><span>数据库</span><strong>{{ formatBytes(stats.database.size_bytes) }}</strong><small>{{ stats.database.batches }} 批次 / {{ stats.database.mailboxes }} 邮箱</small></div>
+            <div class="stats-card"><span>数据库</span><strong>{{ formatBytes(stats.database.size_bytes) }}</strong><small>{{ stats.database.batches }} 批次 / {{ stats.database.mailboxes }} 邮箱</small><small>连接 {{ stats.database.open_connections ?? 0 }} / {{ stats.database.max_open_connections ?? 0 }}，空闲 {{ stats.database.idle_connections ?? 0 }}，等待 {{ stats.database.wait_count ?? 0 }}</small></div>
           </div>
           <div class="stats-counts">
             <span>用户 {{ stats.database.users }}</span>

@@ -227,6 +227,13 @@ func (s *Store) DatabaseStats(ctx context.Context) (store.DatabaseStats, error) 
 	if err := s.db.QueryRowContext(ctx, `SELECT page_count, page_size FROM pragma_page_count(), pragma_page_size()`).Scan(&pageCount, &pageSize); err == nil {
 		stats.SizeBytes = pageCount * pageSize
 	}
+	pool := s.db.Stats()
+	stats.MaxOpenConnections = int64(pool.MaxOpenConnections)
+	stats.OpenConnections = int64(pool.OpenConnections)
+	stats.InUseConnections = int64(pool.InUse)
+	stats.IdleConnections = int64(pool.Idle)
+	stats.WaitCount = pool.WaitCount
+	stats.WaitDurationMS = pool.WaitDuration.Milliseconds()
 	return stats, nil
 }
 

@@ -78,6 +78,12 @@ maximum total sending multiplier. A sending unit is a total layer, not an extra
 layer: `S=1` is 1x, `S=2` is 2x. A group send is prorated: one message to N
 recipients counts as N.
 
+The database pool is bounded in `internal/store/libsql`:
+
+- `MaxOpenConns=16`（并发上限，不会预先打开 16 条）
+- `MaxIdleConns=4`（空闲通常只保留 1–4 条）
+- `ConnMaxIdleTime=5m`、`ConnMaxLifetime=30m`
+
 The complete version, custom-capacity, and redemption rules are defined in
 [capacity-model.md](capacity-model.md).
 

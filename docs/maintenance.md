@@ -98,6 +98,8 @@
   行）后再读写。
 - 兑换码多码消耗：`SAVEPOINT` 保证失败回滚后外层事务可继续
   （`ConsumeCodes`/`rollbackConsumeCodes`）。
+- 数据库连接池：`MaxOpenConns=16`（并发上限，非预打开）、`MaxIdleConns=4`、
+  空闲 5 分钟回收、最长生命周期 30 分钟；管理面板显示连接/等待统计。
 - SMTP 投递写入：`mail.Service` 用进程内 `deliveryMu` 串行化
   `StoreDelivery`，避免多个客户端同时写 Turso 时直接返回
   `database is locked`；`StoreDelivery` 本身对 busy 错误做 5 次退避重试
