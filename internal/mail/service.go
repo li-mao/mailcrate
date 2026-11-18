@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -70,6 +71,12 @@ type Service struct {
 	quota      QuotaStore
 	now        func() time.Time
 	policy     domain.QuotaPolicy
+
+	// deliveryMu serializes message writes within this process. Turso/libSQL
+	// permits one writer; queueing here prevents concurrent SMTP clients from
+	// receiving "database is locked" errors. Multi-instance deployments still
+	// rely on StoreDelivery's bounded busy retry.
+	deliveryMu sync.Mutex
 }
 
 func NewService(repository Repository, quota QuotaStore, now func() time.Time, policy domain.QuotaPolicy) *Service {
@@ -126,10 +133,13 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 	if !reserved {
 		return ErrQuotaExceeded
 	}
-	if err := s.repository.StoreDelivery(ctx, Delivery{
+	s.deliveryMu.Lock()
+	err = s.repository.StoreDelivery(ctx, Delivery{
 		BatchID: authenticated.BatchID, Sender: authenticated.Address,
 		Recipients: resolved, Raw: append([]byte(nil), raw...), CreatedAt: s.now().UTC(),
-	}); err != nil {
+	})
+	s.deliveryMu.Unlock()
+	if err != nil {
 		_ = s.quota.ReleaseQuota(ctx, keys, units)
 		return err
 	}

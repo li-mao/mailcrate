@@ -40,14 +40,34 @@ func (s *Store) LookupMailbox(ctx context.Context, address string, now time.Time
 // StoreDelivery 在一个事务内持久化一条消息，并为每个收件人在 INBOX 中写入
 // 一份副本。协议层已完成策略校验；事务内重复校验批次，避免并发到期导致
 // 邮件泄漏。
+const deliveryWriteAttempts = 5
+
 func (s *Store) StoreDelivery(ctx context.Context, delivery mailservice.Delivery) error {
-	return s.WithTx(ctx, func(tx store.Tx) error {
-		databaseTx, ok := tx.(transaction)
-		if !ok {
-			return errors.New("protocol delivery requires libsql transaction")
+	var err error
+	for attempt := 0; attempt < deliveryWriteAttempts; attempt++ {
+		err = s.WithTx(ctx, func(tx store.Tx) error {
+			databaseTx, ok := tx.(transaction)
+			if !ok {
+				return errors.New("protocol delivery requires libsql transaction")
+			}
+			return databaseTx.storeDelivery(ctx, delivery)
+		})
+		if err == nil || !isBusy(err) {
+			return err
 		}
-		return databaseTx.storeDelivery(ctx, delivery)
-	})
+		if attempt == deliveryWriteAttempts-1 {
+			break
+		}
+		delay := 25 * time.Millisecond * time.Duration(1<<attempt)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return err
 }
 
 func (t transaction) storeDelivery(ctx context.Context, delivery mailservice.Delivery) error {

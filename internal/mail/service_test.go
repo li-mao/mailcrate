@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,11 +114,54 @@ func TestDeliverAcceptsManySameBatchRecipients(t *testing.T) {
 	}
 }
 
+type allowQuotaStore struct{}
+
+func (allowQuotaStore) ReserveQuota(context.Context, []string, []int64, int64, []time.Duration) (bool, error) {
+	return true, nil
+}
+func (allowQuotaStore) ReleaseQuota(context.Context, []string, int64) error { return nil }
+
+func TestDeliverSerializesConcurrentStoreWrites(t *testing.T) {
+	accounts := make(map[string]Account, 8)
+	for index := 0; index < 4; index++ {
+		sender := fmt.Sprintf("sender-%d@mail.test", index)
+		recipient := fmt.Sprintf("recipient-%d@mail.test", index)
+		accounts[sender] = Account{MailboxID: sender, BatchID: "batch-1", Address: sender}
+		accounts[recipient] = Account{MailboxID: recipient, BatchID: "batch-1", Address: recipient}
+	}
+	repository := &memoryRepository{accounts: accounts, quota: formalQuota(1, 2), storeDelay: 20 * time.Millisecond}
+	service := NewService(repository, allowQuotaStore{}, fixedNow(), testQuotaPolicy)
+	var group sync.WaitGroup
+	for index := 0; index < 4; index++ {
+		index := index
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			sender := fmt.Sprintf("sender-%d@mail.test", index)
+			recipient := fmt.Sprintf("recipient-%d@mail.test", index)
+			if err := service.Deliver(context.Background(), accounts[sender], sender, []string{recipient}, []byte("Subject: concurrent\r\n\r\nhello")); err != nil {
+				t.Errorf("Deliver(%d) error = %v", index, err)
+			}
+		}()
+	}
+	group.Wait()
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	if len(repository.deliveries) != 4 || repository.maxActive != 1 {
+		t.Fatalf("deliveries=%d maxConcurrentStoreWrites=%d, want 4/1", len(repository.deliveries), repository.maxActive)
+	}
+}
+
 type memoryRepository struct {
 	accounts   map[string]Account
 	deliveries []Delivery
 	quota      BatchQuota
 	storeErr   error
+
+	mu         sync.Mutex
+	storeDelay time.Duration
+	active     int
+	maxActive  int
 }
 
 func (r *memoryRepository) LookupMailbox(_ context.Context, address string, _ time.Time) (Account, error) {
@@ -132,7 +176,19 @@ func (r *memoryRepository) StoreDelivery(_ context.Context, delivery Delivery) e
 	if r.storeErr != nil {
 		return r.storeErr
 	}
+	r.mu.Lock()
+	r.active++
+	if r.active > r.maxActive {
+		r.maxActive = r.active
+	}
+	r.mu.Unlock()
+	if r.storeDelay > 0 {
+		time.Sleep(r.storeDelay)
+	}
+	r.mu.Lock()
 	r.deliveries = append(r.deliveries, delivery)
+	r.active--
+	r.mu.Unlock()
 	return nil
 }
 

@@ -98,6 +98,11 @@
   行）后再读写。
 - 兑换码多码消耗：`SAVEPOINT` 保证失败回滚后外层事务可继续
   （`ConsumeCodes`/`rollbackConsumeCodes`）。
+- SMTP 投递写入：`mail.Service` 用进程内 `deliveryMu` 串行化
+  `StoreDelivery`，避免多个客户端同时写 Turso 时直接返回
+  `database is locked`；`StoreDelivery` 本身对 busy 错误做 5 次退避重试
+  （25/50/100/200ms）。该锁是单进程方案；多应用实例部署时仍需依赖重试，
+  不能假设跨实例串行。
 - 清理类删除：按批次原子认领（`DELETE ... WHERE cleaned_at IS NULL`），
   并发实例不会重复清理。
 - `WithTx` 语义：回调返回错误即回滚；只读查询不要包事务（`BatchQuota`
@@ -195,6 +200,9 @@ make deploy          # 构建 → 打包 → 本地冒烟 → 上传（rsync -z�
 - 2026-08-20：按“仅大小限制”决策（方案 B）移除了 MIME/附件检查，测试与
   文档已同步。若未来恢复“拒绝附件”，必须同时覆盖 SMTP 投递与 IMAP APPEND
   两条写入路径，不能只查一处。
+- 2026-11-18：4 并发 SMTP 压测曾出现 Turso `database is locked`，导致
+  3/4 连接收到 554；已增加单写者投递锁和 busy 退避。不要移除这两个保护，
+  除非先完成写入队列/数据库并发方案并重跑并发测试。
 - 2026-08-20：IMAP 服务器从 go-imap v1 迁移到 go-imap/v2（v1 已停止维护）。
   迁移同时修正了 SMTP `MaxRecipients` 未真正放开的遗留问题（库层仍限 4
   个收件人），并新增 interop 多收件人回归测试。
