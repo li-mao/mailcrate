@@ -102,6 +102,12 @@
   `mailcrate:delivery`，单 Worker 落库；上限 10,000、重试 3 次、DLQ
   `mailcrate:delivery:dlq`。Worker 使用 30 秒长阻塞和独立 35 秒读超时；
   每轮空闲会用 `XAUTOCLAIM` 恢复超过 60 秒的 pending 消息。
+
+  2026-11-18 线上队列测试（单批 U5/S2，8 个并发 SMTP 客户端）：
+  50 封入队 1.7s、端到端约 6.0s；100 封入队 1.4s、约 9.1s；200 封
+  入队 1.7s、约 19.0s；0 错误，IMAP 数量全部匹配，Stream/Pending/DLQ
+  均为 0。异步队列显著降低 SMTP 响应时间，端到端落库仍受单写者约
+  10–12 封/秒限制。
 - 数据库连接池：`MaxOpenConns=16`（并发上限，非预打开）、`MaxIdleConns=4`、
   空闲 5 分钟回收、最长生命周期 30 分钟；管理面板显示连接/等待统计。
 - 认证并发闸门：Web 登录与 SMTP/IMAP 密码校验共享一个
