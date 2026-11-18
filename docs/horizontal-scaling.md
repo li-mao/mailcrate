@@ -24,17 +24,18 @@ Upstash；应用服务器不保存邮件数据。
   └── IMAP 1143 ────────── Go IMAP 服务
                          │
                          ├── Turso/libSQL（主库，单写者）
-                         └── Upstash Redis（Session/配额）
+                         └── Upstash Redis（Session/配额/投递 Stream）
 ```
 
 当前进程内状态：
 
-- `deliveryMu`：单进程投递写入串行化；
+- `deliveryMu`：单进程 Worker 的数据库写入串行化；
 - `authGate`：单进程最多 4 个 Argon2 密码校验；
+- `DELIVERY_QUEUE_ENABLED=true`：Redis Stream 异步队列 + 单 Worker；
 - 数据库连接池：每实例最多 16 条；
-- 无本地邮件、无本地 Session、无本地队列。
+- 无本地邮件、无本地 Session、无本地队列（队列在远程 Redis）。
 
-当前实测：
+同步模式：
 
 ```text
 4 客户端 / 100 封：约 12.8 封/秒，p95 469ms
@@ -42,7 +43,16 @@ Upstash；应用服务器不保存邮件数据。
 16 客户端 / 400 封：约 15.3 封/秒，p95 1186ms
 ```
 
+异步队列实测（8 并发，单批 U5/S2）：
+
+```text
+50 封：入队 1.7s，端到端 6.0s
+100 封：入队 1.4s，端到端 9.1s
+200 封：入队 1.7s，端到端 19.0s
+```
+
 8 个并发是当前 2GB 机器较稳的目标；16 个功能可用但 p95 略高于 1 秒。
+异步队列把 SMTP 响应降到毫秒级，但端到端落库仍约 10–12 封/秒。
 
 ## 3. 扩容阶段
 
@@ -84,8 +94,11 @@ Client ── LB ───────┼── App-2 ──┼── Turso
 
 注意：
 
-- 每个实例有自己的 `deliveryMu`，多实例会同时写 Turso；
+- 每个实例有自己的 `deliveryMu`；如果同时启用异步队列，每个实例也会启动
+  自己的 Worker；
+- Redis consumer group 会分配消息，但多个 Worker 会同时写 Turso；
 - `StoreDelivery` 有 busy 重试，但**不保证**跨实例写入不排队；
+- 当前没有 leader 选举；多实例部署必须只保留一个 Worker，或接受写入争用；
 - 不要把阶段 1 当成“发件写入线性扩容”。
 
 ### 阶段 2：并发写扩容
@@ -96,22 +109,31 @@ Client ── LB ───────┼── App-2 ──┼── Turso
 
 #### A. 跨实例写队列（保留 Turso）
 
+基础版本已经实现：
+
 ```text
-SMTP 实例 ── Redis Stream/Queue ── 单写 Worker ── Turso
+SMTP 实例 ── Redis Stream ── 单 Worker（当前进程） ── Turso
 ```
+
+当前限制：
+
+- Worker 是进程内的；多实例会启动多个 Worker；
+- 要做跨实例单写者，需要 leader 选举或独立 Worker 部署；
+- Redis Stream 的 consumer group 只负责分配，不负责数据库单写者；
+- SMTP 在入队后返回 250，不等待 Worker 完成，所以响应不受落库延迟影响；
+- 队列增加 Redis 命令和存储成本。
 
 优点：
 
 - 保持 SQLite/Turso；
-- 写入集中，避免多实例争锁；
-- 可以批量写，提升吞吐。
+- 写入集中，避免单个 SMTP 连接等待落库；
+- 可以吸收突发流量。
 
 缺点：
 
-- Redis Stream/队列增加组件和命令成本；
-- 需要幂等、ACK、重试、死信、监控；
-- SMTP 响应要等 Worker 完成，延迟增加；
-- 维护成本明显上升。
+- 需要 leader/单 Worker 运维；
+- 需要幂等、ACK、重试、DLQ、监控；
+- 不提升数据库最终写入吞吐。
 
 #### B. 迁移 Postgres
 

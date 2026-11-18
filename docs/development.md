@@ -91,6 +91,15 @@ The database pool is bounded in `internal/store/libsql`:
 The complete version, custom-capacity, and redemption rules are defined in
 [capacity-model.md](capacity-model.md).
 
+`DELIVERY_QUEUE_ENABLED` (default `false`) selects the optional asynchronous
+SMTP path. When true, SMTP validates the sender/recipients/quota, writes the
+job to the Redis Stream `mailcrate:delivery`, and returns 250; one worker
+persists it to Turso. The queue cap is 10,000, retries are 3 after the first
+attempt, terminal failures go to `mailcrate:delivery:dlq`, and
+`delivery_id` makes redelivery idempotent. The worker uses a 30-second block,
+a dedicated 35-second Redis read timeout, and `XAUTOCLAIM` for pending entries
+older than 60 seconds. Leave false for the original synchronous behavior.
+
 `ADMIN_STATS_INTERVAL` (default `30m`) controls how often the admin runtime
 panel refreshes its snapshot (Redis/database counts, CPU, disk).
 

@@ -181,7 +181,14 @@ returns 250. A single worker consumes the stream and persists to Turso.
 - A 30-second long block is used for the worker; the dedicated queue client
   has a 35-second read timeout. Pending entries older than 60 seconds are
   recovered with `XAUTOCLAIM` on the next idle cycle.
-- MySQL/Turso remains the single writer; the queue improves SMTP response time
+- Inspect `XLEN mailcrate:delivery`, `XPENDING`, and
+  `XLEN mailcrate:delivery:dlq` during an incident. The queue is empty when
+  those are all zero.
+- The worker is process-local. Do not enable the queue worker on multiple
+  application instances without a leader/only-one-worker policy; the Redis
+  consumer group can distribute jobs, but multiple workers would reintroduce
+  Turso write contention.
+- Turso remains the single writer; the queue improves SMTP response time
   and burst absorption, not write throughput.
 
 Messages are retained for at most 168 hours from `messages.created_at`. A
