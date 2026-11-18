@@ -168,6 +168,22 @@ SMTP quotas are enforced in Redis with compensation on storage failure and a
 periodic reconciliation worker (`QUOTA_RECONCILE_INTERVAL`, default 30m). Only
 advertise limits that match these enforced values.
 
+## Optional asynchronous delivery queue
+
+When `DELIVERY_QUEUE_ENABLED=true`, SMTP validates the sender, recipients, and
+quota, then writes the message to the Redis Stream `mailcrate:delivery` and
+returns 250. A single worker consumes the stream and persists to Turso.
+
+- Maximum queue length: 10,000; full queue returns a temporary SMTP error.
+- Retries: 3 after the first attempt; terminal failures go to
+  `mailcrate:delivery:dlq` and release the reserved quota.
+- `delivery_id` makes retries idempotent at the `messages.id` level.
+- The minimal version does not run `XAUTOCLAIM`; a worker crash can leave a
+  message pending in the consumer group. Inspect `XPENDING` and recover it
+  manually before relying on this in production.
+- MySQL/Turso remains the single writer; the queue improves SMTP response time
+  and burst absorption, not write throughput.
+
 Messages are retained for at most 168 hours from `messages.created_at`. A
 separate cleanup worker runs every `CLEANUP_INTERVAL` (default 30m) and deletes
 older message rows; mailbox copies cascade. Effective retention is the earlier

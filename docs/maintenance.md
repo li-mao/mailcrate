@@ -98,6 +98,10 @@
   行）后再读写。
 - 兑换码多码消耗：`SAVEPOINT` 保证失败回滚后外层事务可继续
   （`ConsumeCodes`/`rollbackConsumeCodes`）。
+- SMTP 异步队列（可选）：`DELIVERY_QUEUE_ENABLED=true` 时写 Redis Stream
+  `mailcrate:delivery`，单 Worker 落库；上限 10,000、重试 3 次、DLQ
+  `mailcrate:delivery:dlq`。最小版本不会自动 `XAUTOCLAIM`，Worker 崩溃后
+  pending 消息需人工处理。
 - 数据库连接池：`MaxOpenConns=16`（并发上限，非预打开）、`MaxIdleConns=4`、
   空闲 5 分钟回收、最长生命周期 30 分钟；管理面板显示连接/等待统计。
 - 认证并发闸门：Web 登录与 SMTP/IMAP 密码校验共享一个

@@ -39,6 +39,7 @@ type Config struct {
 	AdminStatsInterval     time.Duration
 	CleanupInterval        time.Duration
 	QuotaReconcileInterval time.Duration
+	DeliveryQueueEnabled   bool
 	BootstrapAdmin         BootstrapUser
 	BootstrapUsers         []BootstrapUser
 	GithubClientID         string
@@ -86,6 +87,7 @@ func Load() (Config, error) {
 		AdminStatsInterval:     envDurationOr("ADMIN_STATS_INTERVAL", 30*time.Minute),
 		CleanupInterval:        envDurationOr("CLEANUP_INTERVAL", 30*time.Minute),
 		QuotaReconcileInterval: envDurationOr("QUOTA_RECONCILE_INTERVAL", 30*time.Minute),
+		DeliveryQueueEnabled:   envBoolOr("DELIVERY_QUEUE_ENABLED", false),
 		BootstrapAdmin:         bootstrapUser("BOOTSTRAP_ADMIN"),
 		BootstrapUsers: []BootstrapUser{
 			bootstrapUser("BOOTSTRAP_USER_1"),
@@ -416,6 +418,14 @@ func envDurationOr(name string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return parsed
+}
+
+func envBoolOr(name string, fallback bool) bool {
+	value := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
+	if value == "" {
+		return fallback
+	}
+	return value == "1" || value == "true" || value == "yes" || value == "on"
 }
 
 func envIntOr(name string, fallback int) int {

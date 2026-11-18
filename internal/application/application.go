@@ -19,6 +19,7 @@ import (
 	rediscache "github.com/limao/mailcrate/internal/cache/redis"
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/config"
+	"github.com/limao/mailcrate/internal/deliveryqueue"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/httpapi"
 	"github.com/limao/mailcrate/internal/mail"
@@ -45,6 +46,7 @@ type Application struct {
 	imapMaxConnections int
 	cleanup            func(context.Context)
 	messageCleanup     func(context.Context)
+	deliveryWorker     func(context.Context)
 	reconcile          func(context.Context)
 	metrics            *metrics.Metrics
 	stats              *service.StatsService
@@ -144,6 +146,16 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		return fail(fmt.Errorf("construct stats service"))
 	}
 	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy, authGate)
+	var deliveryWorker func(context.Context)
+	if configuration.DeliveryQueueEnabled {
+		queue := deliveryqueue.NewRedis(sessionCache.Client())
+		mailService.WithDeliveryQueue(queue)
+		deliveryWorker = func(ctx context.Context) {
+			if err := queue.Consume(ctx, mailService.ProcessQueuedDelivery); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("delivery queue consumer: %v", err)
+			}
+		}
+	}
 	quotaReconciler, err := quotareconcile.NewReconciler(database, sessionCache, timeSource.Now)
 	if err != nil {
 		return fail(fmt.Errorf("construct quota reconciler"))
@@ -178,6 +190,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 		imapMaxConnections: configuration.IMAPMaxConnections,
 		cleanup:            newBatchCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
 		messageCleanup:     newMessageCleanupWorker(database, timeSource.Now, configuration.CleanupInterval),
+		deliveryWorker:     deliveryWorker,
 		reconcile:          newQuotaReconcilerWorker(quotaReconciler, configuration.QuotaReconcileInterval),
 		metrics:            registry, stats: statsService}, nil
 }
@@ -235,6 +248,9 @@ func (a *Application) Run(ctx context.Context, address string, shutdownTimeout t
 	}
 	if a.messageCleanup != nil {
 		go a.messageCleanup(ctx)
+	}
+	if a.deliveryWorker != nil {
+		go a.deliveryWorker(ctx)
 	}
 	if a.reconcile != nil {
 		go a.reconcile(ctx)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/limao/mailcrate/internal/deliveryqueue"
 	"github.com/limao/mailcrate/internal/domain"
 )
 
@@ -111,6 +112,69 @@ func TestDeliverAcceptsManySameBatchRecipients(t *testing.T) {
 	}
 	if len(quotaStore.amounts) != 1 || quotaStore.amounts[0] != 5 {
 		t.Fatalf("reserved amounts = %v, want [5] for five recipients", quotaStore.amounts)
+	}
+}
+
+type recordingDeliveryQueue struct {
+	jobs []deliveryqueue.Job
+	err  error
+}
+
+func (q *recordingDeliveryQueue) Enqueue(_ context.Context, job deliveryqueue.Job) error {
+	if q.err != nil {
+		return q.err
+	}
+	q.jobs = append(q.jobs, job)
+	return nil
+}
+
+func (q *recordingDeliveryQueue) Consume(context.Context, deliveryqueue.Handler) error { return nil }
+
+func TestDeliverEnqueuesInsteadOfWritingWhenQueueEnabled(t *testing.T) {
+	repository := &memoryRepository{accounts: map[string]Account{
+		"sender@mail.test": {MailboxID: "sender", BatchID: "batch-1", Address: "sender@mail.test"},
+		"one@mail.test":    {MailboxID: "one", BatchID: "batch-1", Address: "one@mail.test"},
+	}, quota: formalQuota(1, 1)}
+	queue := &recordingDeliveryQueue{}
+	service := NewService(repository, &fakeQuotaStore{reserved: true}, fixedNow(), testQuotaPolicy)
+	service.WithDeliveryQueue(queue)
+	if err := service.Deliver(context.Background(), repository.accounts["sender@mail.test"], "sender@mail.test", []string{"one@mail.test"}, []byte("Subject: queued\r\n\r\nbody")); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.deliveries) != 0 || len(queue.jobs) != 1 {
+		t.Fatalf("deliveries=%d jobs=%d, want 0/1", len(repository.deliveries), len(queue.jobs))
+	}
+	job := queue.jobs[0]
+	if job.ID == "" || job.BatchID != "batch-1" || job.QuotaAmount != 1 || len(job.QuotaKeys) == 0 {
+		t.Fatalf("queued job = %#v", job)
+	}
+	if err := service.ProcessQueuedDelivery(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	if len(repository.deliveries) != 1 || repository.deliveries[0].ID != job.ID {
+		t.Fatalf("processed deliveries = %#v", repository.deliveries)
+	}
+}
+
+func TestQueuedDeliveryTerminalFailureReleasesQuota(t *testing.T) {
+	repository := &memoryRepository{storeErr: errors.New("storage unavailable")}
+	quotaStore := &fakeQuotaStore{}
+	service := NewService(repository, quotaStore, fixedNow(), testQuotaPolicy)
+	job := deliveryqueue.Job{ID: "job-1", BatchID: "batch-1", Sender: "sender@mail.test", Recipients: []string{"one@mail.test"}, QuotaKeys: []string{"key"}, QuotaAmount: 1, Attempts: deliveryqueue.MaxRetries}
+	if err := service.ProcessQueuedDelivery(context.Background(), job); err == nil {
+		t.Fatal("expected terminal failure")
+	}
+	if len(quotaStore.releasedAmounts) != 1 || quotaStore.releasedAmounts[0] != 1 {
+		t.Fatalf("released amounts = %v", quotaStore.releasedAmounts)
+	}
+}
+
+func TestQueuedDeliveryDuplicateIsSuccess(t *testing.T) {
+	repository := &memoryRepository{storeErr: ErrDuplicateDelivery}
+	service := NewService(repository, &fakeQuotaStore{}, fixedNow(), testQuotaPolicy)
+	job := deliveryqueue.Job{ID: "job-1", BatchID: "batch-1", Sender: "sender@mail.test", Recipients: []string{"one@mail.test"}, Attempts: deliveryqueue.MaxRetries}
+	if err := service.ProcessQueuedDelivery(context.Background(), job); err != nil {
+		t.Fatalf("duplicate delivery error = %v", err)
 	}
 }
 

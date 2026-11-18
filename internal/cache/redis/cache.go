@@ -255,6 +255,12 @@ func (c *Cache) RepairQuotas(ctx context.Context, repairs []quota.Repair) error 
 
 // Close 释放所有池化 Redis 连接。具体缓存类型在此暴露生命周期控制，而
 // 不扩大共享的 cache.Cache 接口。
+// Client exposes the underlying go-redis client to the delivery queue. It is
+// not part of cache.Cache; callers must not use it for arbitrary commands.
+func (c *Cache) Client() *goredis.Client {
+	return c.client
+}
+
 func (c *Cache) Close() error {
 	return c.client.Close()
 }

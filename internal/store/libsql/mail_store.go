@@ -85,7 +85,18 @@ func (t transaction) storeDelivery(ctx context.Context, delivery mailservice.Del
 		}
 		return fmt.Errorf("validate protocol sender: %w", err)
 	}
-	messageID := uuid.NewString()
+	messageID := delivery.ID
+	if messageID == "" {
+		messageID = uuid.NewString()
+	} else {
+		var existing int
+		if err := t.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE id = ?`, messageID).Scan(&existing); err != nil {
+			return fmt.Errorf("check existing protocol message: %w", err)
+		}
+		if existing > 0 {
+			return mailservice.ErrDuplicateDelivery
+		}
+	}
 	if _, err := t.tx.ExecContext(ctx, `
 		INSERT INTO messages (id, batch_id, sender_address, raw_message, created_at)
 		VALUES (?, ?, ?, ?, ?)

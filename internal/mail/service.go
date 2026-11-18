@@ -9,7 +9,9 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/google/uuid"
 	"github.com/limao/mailcrate/internal/authgate"
+	"github.com/limao/mailcrate/internal/deliveryqueue"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/shanghai"
 )
@@ -21,6 +23,7 @@ var (
 	ErrInvalidMessage      = errors.New("mail: invalid message")
 	ErrQuotaUnavailable    = errors.New("mail: quota service unavailable")
 	ErrQuotaExceeded       = errors.New("mail: delivery quota exceeded")
+	ErrDuplicateDelivery   = errors.New("mail: delivery already stored")
 )
 
 const (
@@ -38,6 +41,7 @@ type Account struct {
 }
 
 type Delivery struct {
+	ID         string
 	BatchID    string
 	Sender     string
 	Recipients []string
@@ -68,11 +72,12 @@ type Repository interface {
 }
 
 type Service struct {
-	repository Repository
-	quota      QuotaStore
-	now        func() time.Time
-	policy     domain.QuotaPolicy
-	authGate   *authgate.Gate
+	repository    Repository
+	quota         QuotaStore
+	now           func() time.Time
+	policy        domain.QuotaPolicy
+	authGate      *authgate.Gate
+	deliveryQueue deliveryqueue.Queue
 
 	// deliveryMu serializes message writes within this process. Turso/libSQL
 	// permits one writer; queueing here prevents concurrent SMTP clients from
@@ -96,6 +101,13 @@ func NewService(repository Repository, quota QuotaStore, now func() time.Time, p
 		policy.MaxSendingMultiplier = 2
 	}
 	return &Service{repository: repository, quota: quota, now: now, policy: policy, authGate: gate}
+}
+
+// WithDeliveryQueue enables asynchronous SMTP delivery through the durable
+// Redis queue. A nil queue keeps the original synchronous behavior.
+func (s *Service) WithDeliveryQueue(queue deliveryqueue.Queue) *Service {
+	s.deliveryQueue = queue
+	return s
 }
 
 func (s *Service) Authenticate(ctx context.Context, address, password string) (Account, error) {
@@ -146,17 +158,49 @@ func (s *Service) Deliver(ctx context.Context, authenticated Account, from strin
 	if !reserved {
 		return ErrQuotaExceeded
 	}
-	s.deliveryMu.Lock()
-	err = s.repository.StoreDelivery(ctx, Delivery{
+	now := s.now().UTC()
+	delivery := Delivery{
 		BatchID: authenticated.BatchID, Sender: authenticated.Address,
-		Recipients: resolved, Raw: append([]byte(nil), raw...), CreatedAt: s.now().UTC(),
-	})
+		Recipients: resolved, Raw: append([]byte(nil), raw...), CreatedAt: now,
+	}
+	if s.deliveryQueue != nil {
+		job := deliveryqueue.Job{
+			ID: uuid.NewString(), BatchID: delivery.BatchID, Sender: delivery.Sender,
+			Recipients: delivery.Recipients, Raw: delivery.Raw, QuotaKeys: keys,
+			QuotaAmount: units, CreatedAt: now,
+		}
+		if err := s.deliveryQueue.Enqueue(ctx, job); err != nil {
+			_ = s.quota.ReleaseQuota(ctx, keys, units)
+			return fmt.Errorf("enqueue delivery: %w", err)
+		}
+		return nil
+	}
+	s.deliveryMu.Lock()
+	err = s.repository.StoreDelivery(ctx, delivery)
 	s.deliveryMu.Unlock()
 	if err != nil {
 		_ = s.quota.ReleaseQuota(ctx, keys, units)
 		return err
 	}
 	return nil
+}
+
+// ProcessQueuedDelivery is the worker side of the asynchronous path. The
+// delivery ID makes a redelivery after a successful commit idempotent.
+func (s *Service) ProcessQueuedDelivery(ctx context.Context, job deliveryqueue.Job) error {
+	s.deliveryMu.Lock()
+	err := s.repository.StoreDelivery(ctx, Delivery{
+		ID: job.ID, BatchID: job.BatchID, Sender: job.Sender,
+		Recipients: job.Recipients, Raw: job.Raw, CreatedAt: job.CreatedAt,
+	})
+	s.deliveryMu.Unlock()
+	if errors.Is(err, ErrDuplicateDelivery) {
+		return nil
+	}
+	if err != nil && job.Attempts >= deliveryqueue.MaxRetries {
+		_ = s.quota.ReleaseQuota(ctx, append([]string(nil), job.QuotaKeys...), job.QuotaAmount)
+	}
+	return err
 }
 
 // quotaPlan 按已文档化的试用与正式配额公式，为一次投递构建 Redis 计数器、
