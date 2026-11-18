@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/limao/mailcrate/internal/authgate"
 	"github.com/limao/mailcrate/internal/cache"
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/domain"
@@ -52,16 +53,24 @@ type AuthService struct {
 	dummyPasswordHash string
 	totps             *TOTPService
 	audit             *AuditService
+	authGate          *authgate.Gate
 }
 
 // NewAuthService 构造认证服务，并为未知用户的登录尝试准备相同成本的伪
 // 密码哈希。
-func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Clock, sessionTTL time.Duration) (*AuthService, error) {
+func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Clock, sessionTTL time.Duration, gates ...*authgate.Gate) (*AuthService, error) {
 	if users == nil || sessions == nil || timeSource == nil {
 		return nil, fmt.Errorf("authentication dependencies are required")
 	}
 	if sessionTTL <= 0 {
 		return nil, fmt.Errorf("session TTL must be positive")
+	}
+	if len(gates) > 1 {
+		return nil, fmt.Errorf("authentication accepts at most one password gate")
+	}
+	gate := authgate.New(authgate.DefaultLimit)
+	if len(gates) == 1 && gates[0] != nil {
+		gate = gates[0]
 	}
 	dummyHash, err := domain.Hash("mailcrate-invalid-login-dummy")
 	if err != nil {
@@ -69,7 +78,7 @@ func NewAuthService(users UserStore, sessions cache.Cache, timeSource clock.Cloc
 	}
 	return &AuthService{
 		users: users, sessions: sessions, clock: timeSource,
-		sessionTTL: sessionTTL, dummyPasswordHash: dummyHash,
+		sessionTTL: sessionTTL, dummyPasswordHash: dummyHash, authGate: gate,
 	}, nil
 }
 
@@ -90,14 +99,20 @@ func (s *AuthService) WithAudit(audit *AuditService) *AuthService {
 func (s *AuthService) Login(ctx context.Context, username, password, code string) (Session, error) {
 	user, err := s.users.GetUserByUsername(ctx, normalizeUsername(username))
 	if errors.Is(err, store.ErrNotFound) {
-		domain.Verify(s.dummyPasswordHash, password)
+		if _, verifyErr := s.verifyPassword(ctx, s.dummyPasswordHash, password); verifyErr != nil {
+			return Session{}, verifyErr
+		}
 		s.recordLoginFailure(ctx, "", username)
 		return Session{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return Session{}, fmt.Errorf("find login user: %w", err)
 	}
-	if !domain.Verify(user.PasswordHash, password) {
+	valid, err := s.verifyPassword(ctx, user.PasswordHash, password)
+	if err != nil {
+		return Session{}, err
+	}
+	if !valid {
 		s.recordLoginFailure(ctx, user.ID, user.Username)
 		return Session{}, ErrInvalidCredentials
 	}
@@ -121,6 +136,10 @@ func (s *AuthService) Login(ctx context.Context, username, password, code string
 	}
 	s.record(ctx, user.ID, "login", "user", user.ID, nil)
 	return session, nil
+}
+
+func (s *AuthService) verifyPassword(ctx context.Context, encoded, password string) (bool, error) {
+	return s.authGate.Run(ctx, func() bool { return domain.Verify(encoded, password) })
 }
 
 // LoginWithGithub 登录（或创建）与联邦身份绑定的账号。首次访问的 GitHub

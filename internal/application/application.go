@@ -15,6 +15,7 @@ import (
 	"time"
 
 	gosmtp "github.com/emersion/go-smtp"
+	"github.com/limao/mailcrate/internal/authgate"
 	rediscache "github.com/limao/mailcrate/internal/cache/redis"
 	"github.com/limao/mailcrate/internal/clock"
 	"github.com/limao/mailcrate/internal/config"
@@ -90,7 +91,8 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err := service.Bootstrap(ctx, database, bootstrapConfig(configuration), timeSource); err != nil {
 		return fail(fmt.Errorf("bootstrap accounts"))
 	}
-	auth, err := service.NewAuthService(database, sessionCache, timeSource, 24*time.Hour)
+	authGate := authgate.New(authgate.DefaultLimit)
+	auth, err := service.NewAuthService(database, sessionCache, timeSource, 24*time.Hour, authGate)
 	if err != nil {
 		return fail(fmt.Errorf("construct authentication service"))
 	}
@@ -141,7 +143,7 @@ func New(ctx context.Context, configuration config.Config) (*Application, error)
 	if err != nil {
 		return fail(fmt.Errorf("construct stats service"))
 	}
-	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy)
+	mailService := mail.NewService(database, sessionCache, timeSource.Now, quotaPolicy, authGate)
 	quotaReconciler, err := quotareconcile.NewReconciler(database, sessionCache, timeSource.Now)
 	if err != nil {
 		return fail(fmt.Errorf("construct quota reconciler"))

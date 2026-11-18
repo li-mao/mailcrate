@@ -9,6 +9,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/limao/mailcrate/internal/authgate"
 	"github.com/limao/mailcrate/internal/domain"
 	"github.com/limao/mailcrate/internal/shanghai"
 )
@@ -71,6 +72,7 @@ type Service struct {
 	quota      QuotaStore
 	now        func() time.Time
 	policy     domain.QuotaPolicy
+	authGate   *authgate.Gate
 
 	// deliveryMu serializes message writes within this process. Turso/libSQL
 	// permits one writer; queueing here prevents concurrent SMTP clients from
@@ -79,7 +81,11 @@ type Service struct {
 	deliveryMu sync.Mutex
 }
 
-func NewService(repository Repository, quota QuotaStore, now func() time.Time, policy domain.QuotaPolicy) *Service {
+func NewService(repository Repository, quota QuotaStore, now func() time.Time, policy domain.QuotaPolicy, gates ...*authgate.Gate) *Service {
+	gate := authgate.New(authgate.DefaultLimit)
+	if len(gates) == 1 && gates[0] != nil {
+		gate = gates[0]
+	}
 	if policy.MailboxHourlyBase <= 0 {
 		policy.MailboxHourlyBase = 15
 	}
@@ -87,14 +93,21 @@ func NewService(repository Repository, quota QuotaStore, now func() time.Time, p
 		policy.MailboxDailyUnitBase = 100
 	}
 	if policy.MaxSendingMultiplier <= 0 {
-		policy.MaxSendingMultiplier = 3
+		policy.MaxSendingMultiplier = 2
 	}
-	return &Service{repository: repository, quota: quota, now: now, policy: policy}
+	return &Service{repository: repository, quota: quota, now: now, policy: policy, authGate: gate}
 }
 
 func (s *Service) Authenticate(ctx context.Context, address, password string) (Account, error) {
 	account, err := s.repository.LookupMailbox(ctx, normalizeAddress(address), s.now().UTC())
-	if err != nil || !domain.Verify(account.PasswordHash, password) {
+	if err != nil {
+		return Account{}, ErrInvalidCredentials
+	}
+	valid, err := s.authGate.Run(ctx, func() bool { return domain.Verify(account.PasswordHash, password) })
+	if err != nil {
+		return Account{}, err
+	}
+	if !valid {
 		return Account{}, ErrInvalidCredentials
 	}
 	return account, nil

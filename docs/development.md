@@ -78,6 +78,10 @@ maximum total sending multiplier. A sending unit is a total layer, not an extra
 layer: `S=1` is 1x, `S=2` is 2x. A group send is prorated: one message to N
 recipients counts as N.
 
+Web login and SMTP/IMAP password verification share an `internal/authgate`
+semaphore capped at 4 concurrent Argon2 checks (about 256 MiB at 64 MiB each).
+Additional checks queue; capacity mailbox creation hashing is separate.
+
 The database pool is bounded in `internal/store/libsql`:
 
 - `MaxOpenConns=16`（并发上限，不会预先打开 16 条）

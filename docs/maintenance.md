@@ -100,12 +100,19 @@
   （`ConsumeCodes`/`rollbackConsumeCodes`）。
 - 数据库连接池：`MaxOpenConns=16`（并发上限，非预打开）、`MaxIdleConns=4`、
   空闲 5 分钟回收、最长生命周期 30 分钟；管理面板显示连接/等待统计。
+- 认证并发闸门：Web 登录与 SMTP/IMAP 密码校验共享一个
+  `internal/authgate` 信号量，最多 **4** 个 Argon2 校验同时执行；其余请求
+  排队。按 64 MiB/次计算，峰值约 256 MiB。容量兑换创建邮箱时的哈希不走
+  这个闸门，仍由邮箱准备 worker 限制为 2 并发。
 - SMTP 投递写入：`mail.Service` 用进程内 `deliveryMu` 串行化
   `StoreDelivery`，避免多个客户端同时写 Turso 时直接返回
   `database is locked`；`StoreDelivery` 本身对 busy 错误做 5 次退避重试
   （25/50/100/200ms）。该锁是单进程方案；多应用实例部署时仍需依赖重试，
   不能假设跨实例串行。
 
+  2026-11-18 8 客户端/200 封压测：200/200 成功、p95 约 600ms，但 8 个
+  并发 Argon2 登录使内存最低约 61 MB、Swap 约 32 MB；因此加入 4 并发
+  认证闸门后再测 16 认证/发件。
   2026-11-18 线上压测：4 个 SMTP 客户端并发、每账户 25 封，修复前仅
   25/100 成功（3 个连接收到 database is locked）；加锁后 100/100 成功，
   总耗时 7.8 秒（约 12.8 封/秒），p50 239ms、p95 469ms、最大 794ms，
